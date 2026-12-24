@@ -153,6 +153,15 @@ export function greet(): void {
   });
 }
 
+/**
+ * Enter at the prompt: what the line holds next, and the run. While a command is still going the line
+ * STAYS as typed, for the Enter after it: this shell takes one command at a time and queues nothing.
+ */
+export function enterLine(text: string): { line: string; done: Promise<void> } {
+  if (busyRef.value) return { line: text, done: Promise.resolve() };
+  return { line: "", done: runCommand(text) };
+}
+
 export async function runCommand(command: string): Promise<void> {
   const text = command.trim();
   const sh = terminal();

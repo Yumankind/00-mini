@@ -16,9 +16,9 @@ import TablerIcon from "./TablerIcon.vue";
 import {
   abortCommand,
   clearTerminal,
+  enterLine,
   greet,
   historyStep,
-  runCommand,
   terminalBusy,
   terminalCwd,
   terminalRows,
@@ -46,10 +46,16 @@ async function toBottom(): Promise<void> {
 watch(terminalRows, () => void toBottom());
 
 async function submit(): Promise<void> {
-  const text = line.value;
-  line.value = "";
-  await runCommand(text);
+  const { line: next, done } = enterLine(line.value);
+  line.value = next;
+  await done;
   await toBottom();
+}
+
+/** The Stop button goes away as it is pressed, and takes the cursor with it: hand it to the prompt. */
+function stop(): void {
+  abortCommand();
+  field.value?.focus();
 }
 
 function onKey(event: KeyboardEvent): void {
@@ -82,7 +88,7 @@ function onKey(event: KeyboardEvent): void {
           type="button"
           class="ia-btn h-6 px-2 text-[10px] flex items-center gap-1"
           title="Stop (Ctrl+C)"
-          @click.stop="abortCommand()"
+          @click.stop="stop()"
         >
           <TablerIcon name="player-stop" :size="12" />
           Stop
@@ -116,6 +122,7 @@ function onKey(event: KeyboardEvent): void {
       <div v-if="terminalBusy" class="text-[11px] text-[var(--color-ink-dim)] ia-pulse">running…</div>
     </div>
 
+    <!-- Never `disabled` while a command runs: a disabled field loses the cursor for good, and hears no Ctrl+C. -->
     <form class="flex items-center gap-1.5 px-3 py-2 border-t border-[var(--color-line)] shrink-0" @submit.prevent="submit()">
       <span class="font-mono text-[12px] text-[var(--color-phosphor)] shrink-0">{{ terminalCwd }} $</span>
       <input
@@ -127,7 +134,6 @@ function onKey(event: KeyboardEvent): void {
         autocomplete="off"
         autocorrect="off"
         spellcheck="false"
-        :disabled="terminalBusy"
         placeholder="ls -l"
         @keydown="onKey"
       />
