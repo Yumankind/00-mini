@@ -25,6 +25,9 @@ export const BOOTSTRAP_HTML = String.raw`<!doctype html>
 <title>00 preview host</title>
 <style>
   html, body { margin: 0; height: 100%; background: #fff; }
+  /* The script switches the two layers below with the hidden attribute, and any display rule of our
+     own beats the browser's. Without this line #say stays on top of every page we serve. */
+  [hidden] { display: none !important; }
   #view { display: block; width: 100%; height: 100%; border: 0; background: #fff; }
   #say {
     position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;

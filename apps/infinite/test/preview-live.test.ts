@@ -23,6 +23,7 @@ import {
   MSG_FILES,
   MSG_INSPECT,
   MSG_NAV,
+  MSG_NAVIGATE,
   MSG_PICK,
   MSG_PICK_CLEAR,
   MSG_PORT_REQUEST,
@@ -50,7 +51,9 @@ import {
 import { serveMimeFor } from "../src/lib/virtual-route.js";
 import { SELECTION_FENCE, selectionBlock, withSelection } from "../src/power/inspector-context.js";
 import { PREVIEW_SANDBOX, buildFileSet, createPreviewHost, hostUrl, reReadFile } from "../src/power/preview-host.js";
-// The very text the host Worker serves at /preview-sw.js — executed at the bottom of this file.
+// The two texts the host Worker serves, at / and at /preview-sw.js — both executed at the bottom of
+// this file.
+import { BOOTSTRAP_HTML } from "../../infinite-preview-site/src/bootstrap.js";
 import { PREVIEW_SW_SOURCE } from "../../infinite-preview-site/src/preview-sw.js";
 
 const here = (relative: string): string => fileURLToPath(new URL(relative, import.meta.url));
@@ -883,5 +886,126 @@ describe("the preview host's service worker, executed", () => {
     for (const url of ["https://preview.example/", "https://preview.example/preview-sw.js", "https://preview.example/__inspector.js", "https://elsewhere.example/s/abc/x.html"]) {
       expect((await fetchIt(url)).status, url).toBe(599); // 599 = respondWith was never called
     }
+  });
+});
+
+// ── The host page, run ───────────────────────────────────────────────────────────────────────────
+
+/**
+ * WHAT THE PERSON SEES, not only what was stored. The live preview never showed a page to anyone
+ * between 2026-09-11 and 2026-12-24, with every test above green: the files arrived, the service
+ * worker served them, and the host page's own "Ready" line stayed on top of the result. Its script
+ * said `say.hidden = true`, and its stylesheet said `#say { display: flex }`, and an author rule
+ * beats the browser's own `[hidden] { display: none }`. So the shipped page is run here with its
+ * shipped stylesheet, and the question asked is which of its two layers is displayed.
+ */
+describe("the preview host's page, executed", () => {
+  interface Layer {
+    id: string;
+    tag: string;
+    hidden: boolean;
+    textContent: string;
+    src: string;
+    contentWindow: { postMessage: (message: unknown) => void };
+  }
+
+  /**
+   * The `display` a browser computes, for the only selectors that page uses: `#id`, a tag, and
+   * `[hidden]`. The browser's own `[hidden]` rule comes first because ANY author rule beats it.
+   */
+  function displayOf(layer: Layer): string {
+    const css = /<style>([\s\S]*?)<\/style>/.exec(BOOTSTRAP_HTML)?.[1] ?? "";
+    let winner = { value: layer.hidden ? "none" : "block", rank: -1 };
+    for (const [, selectors, body] of css.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+      const declared = /(?:^|;)\s*display\s*:\s*([a-z-]+)\s*(!important)?/.exec(body!);
+      if (!declared) continue;
+      for (const selector of selectors!.split(",").map((s) => s.trim())) {
+        const weight =
+          selector === `#${layer.id}` ? 2 : selector === "[hidden]" && layer.hidden ? 1 : selector === layer.tag ? 0 : -1;
+        if (weight < 0) continue;
+        const rank = weight + (declared[2] ? 10 : 0);
+        if (rank >= winner.rank) winner = { value: declared[1]!, rank };
+      }
+    }
+    return winner.value;
+  }
+
+  async function bootHost(over: { register?: () => Promise<unknown> } = {}) {
+    const layer = (id: string, tag: string): Layer => {
+      const opening = new RegExp(`<${tag} id="${id}"[^>]*>`).exec(BOOTSTRAP_HTML)?.[0] ?? "";
+      expect(opening, `the host page has no <${tag} id="${id}">`).not.toBe("");
+      return { id, tag, hidden: /\shidden(?=[\s>])/.test(opening), textContent: "", src: "", contentWindow: { postMessage: () => undefined } };
+    };
+    const layers = { say: layer("say", "div"), view: layer("view", "iframe") };
+    const stored: string[] = [];
+    let port: MessagePort | null = null;
+    const window = {
+      addEventListener: () => undefined,
+      parent: {
+        postMessage: (message: { kind: string }, _origin: string, transfer?: MessagePort[]) => {
+          if (message.kind === MSG_READY) port = transfer![0]!;
+        },
+      },
+    };
+    const script = /<script>([\s\S]*?)<\/script>/.exec(BOOTSTRAP_HTML)![1]!;
+    new Function("window", "document", "location", "navigator", "caches", script)(
+      window,
+      { getElementById: (id: "say" | "view") => layers[id] },
+      { origin: "https://preview.example", hash: "#o=https%3A%2F%2Fmini.example" },
+      {
+        serviceWorker: {
+          register: over.register ?? (async () => undefined),
+          ready: Promise.resolve(),
+          addEventListener: () => undefined,
+        },
+      },
+      {
+        keys: async () => [],
+        delete: async () => true,
+        open: async () => ({ put: async (request: Request) => void stored.push(new URL(request.url).pathname) }),
+      },
+    );
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+    await settle();
+    const seen = () => ({ say: displayOf(layers.say), view: displayOf(layers.view) });
+    return { layers, stored, settle, seen, port: port as MessagePort | null };
+  }
+
+  it("shows its own line, and no empty frame, until a folder arrives", async () => {
+    const host = await bootHost();
+    expect(host.layers.say.textContent).toContain("Ready");
+    expect(host.seen()).toEqual({ say: "flex", view: "none" });
+    host.port?.close();
+  });
+
+  it("takes its line off the page once the posted page is served", async () => {
+    const host = await bootHost();
+    host.port!.postMessage({
+      kind: MSG_FILES,
+      v: PREVIEW_PROTOCOL,
+      siteId: "abc",
+      entry: "index.html",
+      files: [{ site: "index.html", mime: "text/html", bytes: new TextEncoder().encode("<h1>Hello</h1>") }],
+    });
+    await host.settle();
+    expect(host.stored).toEqual(["/s/abc/index.html"]);
+    expect(host.layers.view.src).toBe("/s/abc/index.html");
+    expect(host.seen()).toEqual({ say: "none", view: "block" });
+    host.port!.close();
+  });
+
+  it("takes its line off for a virtual port too", async () => {
+    const host = await bootHost();
+    host.port!.postMessage({ kind: MSG_NAVIGATE, v: PREVIEW_PROTOCOL, url: "https://preview.example/p/abc/3000/" });
+    await host.settle();
+    expect(host.seen()).toEqual({ say: "none", view: "block" });
+    host.port!.close();
+  });
+
+  it("keeps its line up when the worker cannot be registered", async () => {
+    const host = await bootHost({ register: () => Promise.reject(new Error("blocked")) });
+    expect(host.port).toBeNull();
+    expect(host.layers.say.textContent).toContain("blocked");
+    expect(host.seen()).toEqual({ say: "flex", view: "none" });
   });
 });

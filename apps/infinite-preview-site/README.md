@@ -76,6 +76,11 @@ app (origin A)  ──iframe──▶  bootstrap page (origin B)  ──▶  pre
    `MessagePort`. Everything after that travels on the port, which no third party can obtain.
 3. The app posts the folder (`{ site, mime, bytes, source }` per file); the page writes them into
    Cache Storage under `/s/<siteId>/…` and points its inner frame at the entry page.
+   The page has two layers, its own status line (`#say`) and the served page (`#view`), and it switches
+   them with the `hidden` attribute. Its stylesheet must keep `[hidden] { display: none !important; }`:
+   `#say` and `#view` set a `display` of their own, which beats the browser's rule for `hidden`. Without
+   that line the status line stays on top of every served page (found 2026-12-24), while the files
+   arrive and are served correctly underneath.
 4. The worker serves them back, injecting `<script src="/__inspector.js">` and
    `<meta name="00-source">` into every HTML response.
 5. A click in the page posts `00-pick` to the page above it; the page relays it to the app.
