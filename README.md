@@ -2,8 +2,8 @@
   <img src="assets/banner.webp" alt="00 Mini: an AI coding agent you don't install. Files, terminal, Git and Node in a browser tab. No account. One encrypted file you own." width="100%">
 </p>
 
-**An AI coding agent you don't install.** It has files, an editor, a terminal, Git, Node with npm and TypeScript, and its own
-memory, all inside a browser tab. It thinks on your own GPU or with your own keys. There is no account, and
+**An AI coding agent you don't install.** It has files, an editor, a terminal, Git, Node with npm and TypeScript, a page
+preview and its own memory, all inside a browser tab. It thinks on your own GPU or with your own keys. There is no account, and
 it works offline after the first load.
 
 ### [Open 00 Mini](https://mini.0-0.chat/app)
@@ -46,7 +46,7 @@ It prints `86400000`, the number of milliseconds in a day. `help` lists every co
 
 <sub>The same app in a wide window: threads, conversation and workspace.</sub>
 
-- **A whole workspace in a tab.** Files, an editor, a terminal and Git, side by side with the conversation.
+- **A whole workspace in a tab.** Files, an editor, a terminal, Git and a preview of the page you are making, side by side with the conversation.
 - **Runs your code.** JavaScript and TypeScript, and packages from npm.
 - **Your choice of brain.** On your own GPU, or with your own keys.
 - **Yours to carry.** The whole agent (files, memory and conversations) downloads as one encrypted file. Back it up, restore
@@ -110,7 +110,7 @@ owner's setup is a step-by-step wizard behind the gear in the widget.
 | `packages/shared` | A pinned copy of the contracts shared with the 00 engine (`scripts/check-shared.sh`) |
 | `apps/infinite` | The PWA (Vue 3): the landing page, the floating widget, the full app, and the embed loader for any website |
 | `apps/infinite-site` | The static Worker that serves the app, the embed at `/e/<ref>.js`, the model weights and a read-only fetch proxy |
-| `apps/infinite-preview-site` | A second origin for the live preview with element picking |
+| `apps/infinite-preview-site` | A second origin for the page preview, with element picking |
 | `docs/` | The plan and contract ([`HANDOFF-infinite-agent.md`](docs/HANDOFF-infinite-agent.md)); the design brief is [`apps/infinite/DESIGN.md`](apps/infinite/DESIGN.md) |
 
 00 Mini is part of the 00 platform: [0-0.chat](https://0-0.chat).
