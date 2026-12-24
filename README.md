@@ -46,7 +46,7 @@ It prints `86400000`, the number of milliseconds in a day. `help` lists every co
 
 <sub>The same app in a wide window: threads, conversation and workspace.</sub>
 
-- **A whole workspace in a tab.** Files, an editor, a terminal, Git and a preview of the page you are making, side by side with the conversation.
+- **A whole workspace in a tab.** Files, an editor, a terminal, Git and a preview of the page you are making, side by side with the conversation. The preview follows by itself when the agent changes the page.
 - **Runs your code.** JavaScript and TypeScript, and packages from npm.
 - **Your choice of brain.** On your own GPU, or with your own keys.
 - **Yours to carry.** The whole agent (files, memory and conversations) downloads as one encrypted file. Back it up, restore

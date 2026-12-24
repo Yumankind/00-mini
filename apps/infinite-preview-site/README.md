@@ -80,6 +80,13 @@ app (origin A)  ──iframe──▶  bootstrap page (origin B)  ──▶  pre
    `#say` and `#view` set a `display` of their own, which beats the browser's rule for `hidden`. Without
    that line the status line stays on top of every served page (found 2026-12-24), while the files
    arrive and are served correctly underneath.
+   A file that changes later is posted alone (`00-preview-file`; `bytes: null` for a deletion). The page
+   stores it and reloads the inner frame once per burst, in place, so the scroll position survives. It
+   leaves the frame alone on a virtual port or on another site. WHAT changed is the app's business
+   (`apps/infinite/src/power/preview-watch.ts`): it lists the files on the page again after each write by
+   the agent's file tools and after each command in its shell, and posts the difference. A folder on a
+   virtual port has no files here, so there the app asks for the same address again
+   (`00-preview-navigate`), which also reloads in place. A script on a port is never reloaded.
 4. The worker serves them back, injecting `<script src="/__inspector.js">` and
    `<meta name="00-source">` into every HTML response.
 5. A click in the page posts `00-pick` to the page above it; the page relays it to the app.
@@ -102,14 +109,7 @@ curl -s  http://127.0.0.1:8795/ | head -3                       # the bootstrap 
 curl -so /dev/null -w '%{http_code}\n' http://127.0.0.1:8795/s/abc/index.html   # 503, by design
 ```
 
-See it in a real Chrome (starts this host itself, needs no `wrangler`; exits 1 when the served page is
-not what the person sees):
-
-```sh
-cd apps/infinite && node scripts/check-preview.mjs
-```
-
-And the app against it:
+See the app against it:
 
 ```sh
 cd apps/infinite && VITE_PREVIEW_ORIGIN=http://localhost:8795 pnpm build:app && pnpm preview --port 5298
@@ -126,13 +126,9 @@ zone as mini.0-0.chat), and `apps/infinite-site/scripts/build-site.sh` exports t
 because `*.workers.dev` is blocked by common privacy blockers and the pane then showed "refused to
 connect" and fell back to the snapshot (2026-09-18).
 
-After every deploy, look at the live one the same way:
-
-```sh
-cd apps/infinite && node scripts/check-preview.mjs https://preview.0-0.chat
-```
-
-A change to this folder alone needs only this deploy, not a new build of the app.
+A change to this folder alone needs only this deploy, not a new build of the app. When both change,
+deploy this host first: an app and a host of different ages still show the page, and only the refresh
+waits for the pair.
 
 On a NEW origin, set `VITE_PREVIEW_ORIGIN` in the app's build environment to the resulting origin (the code's
 default is `https://infinite-preview.powerhouse.workers.dev`), and rebuild the app — Vite inlines the

@@ -20,6 +20,7 @@ import { MemoryFs } from "@00/agent-fs";
 import {
   INSPECTOR_SOURCE,
   MAX_FILE_SET_BYTES,
+  MSG_FILE,
   MSG_FILES,
   MSG_INSPECT,
   MSG_NAV,
@@ -1035,7 +1036,38 @@ describe("the preview host's page, executed", () => {
     hidden: boolean;
     textContent: string;
     src: string;
-    contentWindow: { postMessage: (message: unknown) => void };
+    contentWindow: { postMessage: (message: unknown) => void; location: FrameLocation };
+  }
+
+  /** The served page's own `location`: where the frame is, and how often it was reloaded. */
+  interface FrameLocation {
+    href: string;
+    origin: string;
+    pathname: string;
+    reload: () => void;
+    reloads: number;
+  }
+
+  function frameLocation(): FrameLocation {
+    let at = new URL("https://preview.example/");
+    return {
+      get href() {
+        return at.href;
+      },
+      set href(url: string) {
+        at = new URL(url, "https://preview.example/");
+      },
+      get origin() {
+        return at.origin;
+      },
+      get pathname() {
+        return at.pathname;
+      },
+      reloads: 0,
+      reload() {
+        this.reloads++;
+      },
+    };
   }
 
   /**
@@ -1063,7 +1095,22 @@ describe("the preview host's page, executed", () => {
     const layer = (id: string, tag: string): Layer => {
       const opening = new RegExp(`<${tag} id="${id}"[^>]*>`).exec(BOOTSTRAP_HTML)?.[0] ?? "";
       expect(opening, `the host page has no <${tag} id="${id}">`).not.toBe("");
-      return { id, tag, hidden: /\shidden(?=[\s>])/.test(opening), textContent: "", src: "", contentWindow: { postMessage: () => undefined } };
+      const location = frameLocation();
+      let src = "";
+      return {
+        id,
+        tag,
+        hidden: /\shidden(?=[\s>])/.test(opening),
+        textContent: "",
+        get src() {
+          return src;
+        },
+        set src(url: string) {
+          src = url;
+          location.href = url;
+        },
+        contentWindow: { postMessage: () => undefined, location },
+      };
     };
     const layers = { say: layer("say", "div"), view: layer("view", "iframe") };
     const stored: string[] = [];
@@ -1091,7 +1138,10 @@ describe("the preview host's page, executed", () => {
       {
         keys: async () => [],
         delete: async () => true,
-        open: async () => ({ put: async (request: Request) => void stored.push(new URL(request.url).pathname) }),
+        open: async () => ({
+          put: async (request: Request) => void stored.push(new URL(request.url).pathname),
+          delete: async () => true,
+        }),
       },
     );
     const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
@@ -1136,5 +1186,86 @@ describe("the preview host's page, executed", () => {
     expect(host.port).toBeNull();
     expect(host.layers.say.textContent).toContain("blocked");
     expect(host.seen()).toEqual({ say: "flex", view: "none" });
+  });
+
+  /** Longer than the host's own pause between the last file of a burst and the reload. */
+  const pause = () => new Promise((resolve) => setTimeout(resolve, 260));
+  const bytes = (text: string) => new TextEncoder().encode(text);
+  const files = (port: MessagePort, siteId = "abc") =>
+    port.postMessage({
+      kind: MSG_FILES,
+      v: PREVIEW_PROTOCOL,
+      siteId,
+      entry: "index.html",
+      files: [{ site: "index.html", mime: "text/html", bytes: bytes("<h1>Hello</h1>") }],
+    });
+  const file = (port: MessagePort, site: string, body: Uint8Array | null) =>
+    port.postMessage({ kind: MSG_FILE, v: PREVIEW_PROTOCOL, file: { site, mime: "text/html", bytes: body } });
+
+  it("reloads the open page once for a burst of changed files, a deletion included", async () => {
+    const host = await bootHost();
+    files(host.port!);
+    await host.settle();
+    const at = host.layers.view.contentWindow.location;
+    expect(at.reloads).toBe(0);
+    file(host.port!, "index.html", bytes("<h1>Changed</h1>"));
+    file(host.port!, "app.css", bytes("h1{}"));
+    file(host.port!, "old.js", null);
+    await pause();
+    expect(at.reloads).toBe(1);
+    expect(host.seen()).toEqual({ say: "none", view: "block" });
+    host.port!.close();
+  });
+
+  it("reloads the page the person walked to, and stays on it", async () => {
+    const host = await bootHost();
+    files(host.port!);
+    await host.settle();
+    const at = host.layers.view.contentWindow.location;
+    at.href = "/s/abc/about.html#team";
+    file(host.port!, "app.css", bytes("h1{}"));
+    await pause();
+    expect(at.reloads).toBe(1);
+    expect(at.href).toBe("https://preview.example/s/abc/about.html#team");
+    host.port!.close();
+  });
+
+  it("leaves a virtual port, and a page on another site, alone", async () => {
+    const host = await bootHost();
+    files(host.port!);
+    await host.settle();
+    const at = host.layers.view.contentWindow.location;
+    at.href = "https://preview.example/p/abc/3000/";
+    file(host.port!, "app.css", bytes("h1{}"));
+    await pause();
+    at.href = "https://elsewhere.example/s/abc/index.html";
+    file(host.port!, "app.css", bytes("h1{}"));
+    await pause();
+    expect(at.reloads).toBe(0);
+    host.port!.close();
+  });
+
+  it("drops a waiting reload when a new folder is posted", async () => {
+    const host = await bootHost();
+    files(host.port!);
+    await host.settle();
+    file(host.port!, "index.html", bytes("<h1>Changed</h1>"));
+    await host.settle();
+    files(host.port!, "def");
+    await pause();
+    expect(host.layers.view.src).toBe("/s/def/index.html");
+    expect(host.layers.view.contentWindow.location.reloads).toBe(0);
+    host.port!.close();
+  });
+
+  it("reloads in place when asked to go where it already is, so the scroll position survives", async () => {
+    const host = await bootHost();
+    const url = "https://preview.example/p/abc/3000/";
+    host.port!.postMessage({ kind: MSG_NAVIGATE, v: PREVIEW_PROTOCOL, url });
+    await host.settle();
+    host.port!.postMessage({ kind: MSG_NAVIGATE, v: PREVIEW_PROTOCOL, url });
+    await host.settle();
+    expect(host.layers.view.contentWindow.location.reloads).toBe(1);
+    host.port!.close();
   });
 });

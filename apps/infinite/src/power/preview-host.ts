@@ -37,6 +37,7 @@ import {
 } from "../lib/pick.js";
 import { collectRefs } from "../lib/preview-resolve.js";
 import { serveMimeFor } from "../lib/virtual-route.js";
+import type { SeenFile } from "./preview-watch.js";
 import { handleVirtualRequest, type VirtualResponse } from "./virtual-ports.js";
 
 /**
@@ -229,6 +230,39 @@ export interface FileSetResult {
    * goes looking for named files and can come back without one.
    */
   missing: string[];
+  /** The listing this set was read from: what `createPreviewWatch` compares later listings with. */
+  seen: SeenFile[];
+}
+
+type Caps = { maxBytes?: number; maxFiles?: number };
+
+/** What of a listing is on the page: the plan's own choice, so a dotfile is no more followed than posted. */
+function seenIn(plan: FileSetPlan, listed: SeenFile[]): SeenFile[] {
+  const chosen = new Set(plan.entries.map((entry) => entry.path));
+  return listed.filter((file) => chosen.has(file.path));
+}
+
+async function listFolder(fs: AgentFs, root: string): Promise<SeenFile[]> {
+  const listed: SeenFile[] = [];
+  for await (const entry of fs.walk(root, { maxEntries: 5000 })) {
+    listed.push({ path: entry.path, size: entry.stat.size, mtime: entry.stat.mtime });
+  }
+  return listed;
+}
+
+/** The files a folder preview is made of now, or `null` once it is past the caps. */
+export async function lookAtFolder(fs: AgentFs, root: string, caps: Caps = {}): Promise<SeenFile[] | null> {
+  const listed = await listFolder(fs, root);
+  const plan = planFileSet(root, listed, serveMimeFor, caps);
+  return plan.refusal ? null : seenIn(plan, listed);
+}
+
+/** The same for a page posted by reference: itself and what it names NOW. Empty once it is deleted. */
+export async function lookAtPage(fs: AgentFs, entryPath: string, caps: Caps = {}): Promise<SeenFile[] | null> {
+  if (!(await fs.stat(entryPath))) return [];
+  const { listed } = await listPage(fs, entryPath);
+  const plan = planFileSet(folderOf(entryPath), listed, serveMimeFor, caps);
+  return plan.refusal ? null : seenIn(plan, listed);
 }
 
 /**
@@ -245,13 +279,11 @@ export async function buildFileSet(
   root: string,
   opts: { entry?: string; maxBytes?: number; maxFiles?: number } = {},
 ): Promise<FileSetResult> {
-  const listed: { path: string; size: number }[] = [];
-  for await (const entry of fs.walk(root, { maxEntries: 5000 })) {
-    listed.push({ path: entry.path, size: entry.stat.size });
-  }
+  const listed = await listFolder(fs, root);
   const plan = planFileSet(root, listed, serveMimeFor, opts);
-  if (plan.refusal) return { plan, files: [], entry: "", missing: [] };
-  return { plan, files: await readPlanned(fs, plan), entry: entryPageFor(plan, opts.entry), missing: [] };
+  const seen = seenIn(plan, listed);
+  if (plan.refusal) return { plan, files: [], entry: "", missing: [], seen };
+  return { plan, files: await readPlanned(fs, plan), entry: entryPageFor(plan, opts.entry), missing: [], seen };
 }
 
 /**
@@ -278,11 +310,24 @@ export async function buildPageSet(
   entryPath: string,
   opts: { maxBytes?: number; maxFiles?: number } = {},
 ): Promise<FileSetResult> {
-  const root = folderOf(entryPath);
-  const name = fileOf(entryPath);
-  const html = await fs.readText(entryPath);
+  const { listed, missing } = await listPage(fs, entryPath);
+  const plan = planFileSet(folderOf(entryPath), listed, serveMimeFor, opts);
+  const seen = seenIn(plan, listed);
+  if (plan.refusal) return { plan, files: [], entry: "", missing, seen };
+  return { plan, files: await readPlanned(fs, plan), entry: entryPageFor(plan, fileOf(entryPath)), missing, seen };
+}
+
+/** The references a page names that are not in the workspace now. Nothing for a page that is gone. */
+export async function missingOn(fs: AgentFs, entryPath: string): Promise<string[]> {
+  return (await fs.stat(entryPath)) ? (await listPage(fs, entryPath)).missing : [];
+}
+
+/** The entry page and the local files it names, and the references it names that are not there. */
+async function listPage(fs: AgentFs, entryPath: string): Promise<{ listed: SeenFile[]; missing: string[] }> {
+  // The stat comes BEFORE the read: a write between the two is then seen as a change, never missed.
   const entryStat = await fs.stat(entryPath);
-  const listed: { path: string; size: number }[] = [{ path: entryPath, size: entryStat?.size ?? html.length }];
+  const html = await fs.readText(entryPath);
+  const listed: SeenFile[] = [{ path: entryPath, size: entryStat?.size ?? html.length, mtime: entryStat?.mtime ?? 0 }];
   const missing: string[] = [];
   const seen = new Set<string>([entryPath]);
 
@@ -294,12 +339,9 @@ export async function buildPageSet(
       missing.push(ref.ref);
       continue;
     }
-    listed.push({ path: ref.path, size: stat.size });
+    listed.push({ path: ref.path, size: stat.size, mtime: stat.mtime });
   }
-
-  const plan = planFileSet(root, listed, serveMimeFor, opts);
-  if (plan.refusal) return { plan, files: [], entry: "", missing };
-  return { plan, files: await readPlanned(fs, plan), entry: entryPageFor(plan, name), missing };
+  return { listed, missing };
 }
 
 async function readPlanned(fs: AgentFs, plan: FileSetPlan): Promise<PreviewFile[]> {

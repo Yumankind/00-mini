@@ -46,10 +46,15 @@ import {
   fileOf,
   folderOf,
   isWholeWorkspace,
+  lookAtFolder,
+  lookAtPage,
+  missingOn,
   reReadFile,
   type FileSetResult,
   type PreviewHost,
 } from "../power/preview-host.js";
+import { createPreviewWatch, type Apply, type Change } from "../power/preview-watch.js";
+import { FILES_ROOT } from "../power/virtual-ports.js";
 import { isPreviewablePath } from "../lib/files-tree.js";
 import {
   MSG_INSPECT,
@@ -99,14 +104,10 @@ const liveFrame = ref<HTMLIFrameElement | null>(null);
 const snapshotFrame = ref<HTMLIFrameElement | null>(null);
 const siteId = ref(newSiteId());
 let host: PreviewHost | null = null;
-/** The folder currently posted to the host — what a `file_changed` is compared against. */
-let postedRoot: string | null = null;
-/**
- * The exact workspace paths posted, when the post was BY REFERENCE (`buildPageSet`) rather than a
- * folder. `null` means "a whole folder is on the host", and then everything under `postedRoot`
- * belongs to the preview. See `onFileChanged`.
- */
-let postedFiles: Set<string> | null = null;
+/** What refreshes the page on screen, on every road. See "Keeping the live copy in step". */
+const watching = createPreviewWatch();
+/** The caps are about what is POSTED to the host; a port and a snapshot post nothing. */
+const NO_CAPS = { maxBytes: Infinity, maxFiles: Infinity };
 
 /**
  * Whether the LIVE ROAD IS OPEN: this build has a host and the handshake did not fail. It is not the
@@ -142,6 +143,7 @@ async function render(): Promise<void> {
   const port = openPort.value;
   error.value = null;
   noteLines.value = [];
+  watching.stop();
   // Nothing is on the live frame until this run puts it there. Every road out of here either posts
   // and says so, or leaves the frame hidden and lets the app's own words through.
   setServed(false);
@@ -154,9 +156,10 @@ async function render(): Promise<void> {
       if (port !== null) {
         setAddress(host.portUrl(siteId.value, port));
         host.navigate(host.portUrl(siteId.value, port));
-        postedRoot = null;
-        postedFiles = null;
         setServed(true);
+        void followPort(port, () => {
+          if (previewAddress.value) host?.navigate(previewAddress.value);
+        });
         return;
       }
       loading.value = true;
@@ -190,16 +193,27 @@ async function render(): Promise<void> {
         await renderSnapshot();
         return;
       }
-      postedRoot = root;
-      postedFiles = byReference ? new Set(set.files.map((file) => file.source ?? "")) : null;
+      const leftOut = set.plan.skipped.slice(0, 6).map((s) => s.path);
+      const notesWith = (missing: string[]): string[] => [
+        ...notes,
+        ...(missing.length ? [`Not found: ${missing.slice(0, 6).join(", ")}.`] : []),
+        ...(leftOut.length ? [`Left out: ${leftOut.join(", ")}.`] : []),
+      ];
+      watching.follow(
+        set.seen,
+        () => (byReference ? lookAtPage(owned!.fs, target!) : lookAtFolder(owned!.fs, root)),
+        async (changes, isCurrent) => {
+          await postChanges(root, changes, isCurrent);
+          if (!changes || !byReference) return;
+          // The page may name other files now, and a file it lacked may have arrived.
+          const missing = await missingOn(owned!.fs, target!);
+          if (isCurrent()) noteLines.value = notesWith(missing);
+        },
+      );
       host.send(set.files, siteId.value, set.entry);
       setAddress(host.siteUrl(siteId.value, set.entry));
       setServed(true);
-      if (set.missing.length) notes.push(`Not found: ${set.missing.slice(0, 6).join(", ")}.`);
-      if (set.plan.skipped.length) {
-        notes.push(`Left out: ${set.plan.skipped.slice(0, 6).map((s) => s.path).join(", ")}.`);
-      }
-      noteLines.value = notes;
+      noteLines.value = notesWith(set.missing);
       build.value = null;
       return;
     } catch (err) {
@@ -214,15 +228,25 @@ async function render(): Promise<void> {
   await renderSnapshot();
 }
 
-async function renderSnapshot(): Promise<void> {
+/**
+ * `again` makes it a refresh of the page already on screen: that page stays up until the new one is
+ * ready, and the new one is dropped if the person has moved on by then.
+ */
+async function renderSnapshot(again?: () => boolean): Promise<void> {
   const owned = agent.value;
   const target = path.value;
   const port = openPort.value;
-  build.value = null;
+  if (!again) {
+    build.value = null;
+    loading.value = true;
+  }
   posting.value = false;
-  loading.value = true;
   try {
+    // Listed before it is built, so a write that lands in between is a change and not a miss.
+    const seen = !again && port === null ? await lookAtPage(owned!.fs, target!, NO_CAPS) : null;
     const made = port === null ? await buildPreview(owned!.fs, target!) : await buildPortPreview(port);
+    if (again && !again()) return;
+    error.value = null;
     // The picker goes in here rather than in `power/preview.ts` because it is a property of the PANE
     // — a document opened in a new tab has no parent to tell, and inlining a listener into it would
     // be a script the person did not ask for in a page they are about to look at on its own.
@@ -231,10 +255,14 @@ async function renderSnapshot(): Promise<void> {
       html: withInspector(made.html, { target: location.origin, source: port === null ? target : null }),
     };
     setAddress(port === null ? target : `/~/${port}/`);
+    if (again) return;
+    if (seen) watching.follow(seen, () => lookAtPage(owned!.fs, target!, NO_CAPS), (_changes, isCurrent) => renderSnapshot(isCurrent));
+    else if (port !== null) void followPort(port, (_changes, isCurrent) => renderSnapshot(isCurrent));
   } catch (err) {
+    if (again && !again()) return;
     error.value = err instanceof Error ? err.message : String(err);
   } finally {
-    loading.value = false;
+    if (!again) loading.value = false;
   }
 }
 
@@ -293,6 +321,7 @@ onBeforeUnmount(() => {
   window.removeEventListener("message", onSnapshotMessage);
   detachFiles?.();
   detachFiles = null;
+  watching.stop();
   host?.destroy();
   host = null;
 });
@@ -331,25 +360,50 @@ function onInspectClick(): void {
 let detachFiles: (() => void) | null = null;
 
 /**
- * The agent wrote a file; the preview follows. ONE file at a time rather than the whole folder,
- * because a re-post of twenty megabytes on every keystroke of an `edit` tool is a stutter the person
- * would blame on the page they are looking at.
- *
- * WHEN THE POST WAS BY REFERENCE, only what was posted is followed: `postedFiles` holds those exact
- * paths (the entry page among them), and a write to anything else under the root is not this
- * preview's business, because the root in that case is the whole workspace, and every note the agent saves
- * would otherwise be pushed to another origin. A file the page starts referencing only NOW is picked
- * up on the next full render (the Reload button, or selecting the page again), which is a smaller
- * price than re-reading the page's references on every write.
+ * The agent changed something; the page on screen follows (`power/preview-watch.ts` decides what, if
+ * anything, changed). Its file tools name the path. Its shell only says that a command ended, and a
+ * command writes files as often as a tool does.
  */
 function onFileChanged(event: AgentEvent): void {
-  if (event.type !== "file_changed" || !host || postedRoot === null) return;
-  if (postedFiles && !postedFiles.has(event.path)) return;
+  if (event.type === "file_changed") watching.touch(event.path);
+  else if (event.type === "command_completed") watching.touch();
+}
+
+/**
+ * Only the files that changed go over, not the folder: a re-post of twenty megabytes on every `edit`
+ * is a stutter the person would blame on the page. The host reloads its frame once for the lot.
+ *
+ * Everything is READ first and then sent in one go, after asking whether this is still the page on
+ * the host. The host files an update under whatever it is showing, so an `index.html` that arrived
+ * late would land on top of the next page's own.
+ */
+async function postChanges(root: string, changes: Change[] | null, isCurrent: () => boolean): Promise<void> {
   const owned = agent.value;
   if (!owned) return;
-  void reReadFile(owned.fs, postedRoot, event.path).then((file) => {
-    if (file) host?.update(file);
-  });
+  if (!changes) {
+    // Grown past the caps: the full paint knows what to do about that, and says so.
+    await render();
+    return;
+  }
+  const files = await Promise.all(changes.map((change) => reReadFile(owned.fs, root, change.path)));
+  if (!isCurrent()) return;
+  for (const file of files) if (file) host?.update(file);
+}
+
+/**
+ * A folder on a virtual port (`serve`) is files too, so it is followed like one. A SCRIPT on a port is
+ * not: what it answers is its own business, and reloading it for every write would throw away the
+ * state of the page the person is trying out.
+ */
+async function followPort(port: number, apply: Apply): Promise<void> {
+  const owned = agent.value;
+  const entry = livePorts.value.find((live) => live.port === port);
+  if (!owned || entry?.kind !== "folder") return;
+  const root = entry.label === "/" ? FILES_ROOT : `${FILES_ROOT}${entry.label}`;
+  const look = () => lookAtFolder(owned.fs, root, NO_CAPS);
+  // A folder too big to walk is served all the same; it is only not followed.
+  const seen = await look().catch(() => null);
+  if (seen && openPort.value === port) watching.follow(seen, look, apply);
 }
 
 // ── The ports half ────────────────────────────────────────────────────────────────────────────────

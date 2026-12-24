@@ -50,6 +50,7 @@ export const BOOTSTRAP_HTML = String.raw`<!doctype html>
   var siteId = null;
   var pending = new Map();
   var nextId = 1;
+  var reloadTimer = 0;
 
   function tell(text) {
     say.textContent = text;
@@ -57,10 +58,34 @@ export const BOOTSTRAP_HTML = String.raw`<!doctype html>
     view.hidden = true;
   }
 
+  // Where the frame is, or null when that is another site's page and not ours to read.
+  function shownAt() {
+    try {
+      var at = view.contentWindow.location;
+      return at.origin === location.origin ? at : null;
+    } catch (err) {
+      return null;
+    }
+  }
+
   function show(url) {
+    var was = view.hidden ? null : shownAt();
     say.hidden = true;
     view.hidden = false;
-    view.src = url;
+    // Already there: a reload in place keeps the scroll position, and setting src would lose it.
+    if (was && was.href === new URL(url, location.origin).href) was.reload();
+    else view.src = url;
+  }
+
+  // A changed file is no use to the person while the page on screen is the old one. One reload for a
+  // whole burst (an agent writes a page, its stylesheet and its script in one go), and only when the
+  // frame is on a page of this folder: a virtual port or another site has nothing to do with it.
+  function reloadSoon() {
+    clearTimeout(reloadTimer);
+    reloadTimer = setTimeout(function () {
+      var at = shownAt();
+      if (at && at.pathname.indexOf("/s/" + siteId + "/") === 0) at.reload();
+    }, 120);
   }
 
   function appOrigin() {
@@ -101,6 +126,7 @@ export const BOOTSTRAP_HTML = String.raw`<!doctype html>
   async function onControl(message) {
     if (!message || message.v !== V) return;
     if (message.kind === "00-preview-files") {
+      clearTimeout(reloadTimer);
       await wipe();
       siteId = message.siteId;
       for (var i = 0; i < message.files.length; i++) await putFile(siteId, message.files[i]);
@@ -113,6 +139,7 @@ export const BOOTSTRAP_HTML = String.raw`<!doctype html>
       if (message.file.bytes === null) await dropFile(siteId, message.file.site);
       else await putFile(siteId, message.file);
       send({ kind: "00-preview-stored", v: V, siteId: siteId, count: 1 });
+      reloadSoon();
       return;
     }
     if (message.kind === "00-preview-navigate") {
