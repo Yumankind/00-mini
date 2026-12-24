@@ -1,15 +1,4 @@
 /**
- * The frame protocol of a live transfer — docs/HANDOFF-infinite-agent.md §7.1.
- *
- * WHY A PROTOCOL AT ALL, WHEN THE PAYLOAD IS ONE FILE. A DataChannel is a message pipe, not a stream:
- * every `send` is one datagram with a size limit far below an agent bundle, and the far side is told
- * nothing about how many are coming or whether the last one arrived. So the bytes need a header that
- * says how many and which, a terminator, and an answer — otherwise "the transfer finished" means "the
- * sender stopped sending", which is also what a dropped connection looks like. The three-frame shape
- * (hello, chunks, done → ack) is the smallest thing that can tell those two apart, and the `ack` is
- * what §7's one-live-residence rule hangs on: the source only locks itself once the far side has said
- * it has the agent.
- *
  * TWO ENCODINGS, ON PURPOSE. Control frames are JSON text messages, chunks are binary ones, and the
  * receiver tells them apart by the type the transport hands it rather than by peeking inside. That
  * means a chunk of ciphertext can never be mistaken for a control frame no matter what bytes the
@@ -22,7 +11,6 @@
  * the transfer that sends more than one message in a row.
  */
 
-/** 16 KB — §7.1's chunk size, and comfortably under the 64 KB message ceiling every browser agrees on. */
 export const CHUNK_BYTES = 16 * 1024;
 
 /** Stop feeding the channel above this many queued bytes … */

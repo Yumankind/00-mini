@@ -340,3 +340,84 @@ describe("a TypeScript entry through the process wire (the runner warms the grap
     expect(result.err).toMatch(/TypeScript transform/);
   });
 });
+
+/**
+ * OUTPUT A SCRIPT WRITES AFTER ITS MAIN MODULE RETURNED (2026-09-24, the Mini: "Node is running but
+ * stdout isn't coming through"). The process must outlive the network door and a library's own clock,
+ * or it settles first and the line is never written.
+ */
+describe("the runner waits for the work it cannot count as well as the work it can", () => {
+  /** A network door whose answer, and whose body, each take a real macrotask or several. */
+  const slowNetwork = {
+    async fetch(url: string): Promise<Response> {
+      await new Promise((resolve) => setTimeout(resolve, 15));
+      return new Response(new ReadableStream({
+        start(controller) {
+          setTimeout(() => {
+            controller.enqueue(new TextEncoder().encode(`body of ${url}`));
+            controller.close();
+          }, 10);
+        },
+      }));
+    },
+  };
+
+  function netHarness(source: string, globals: Record<string, unknown> = {}): ProcessManager {
+    const fs = new MemoryFs();
+    const loaderFs = snap({ "/main.js": source });
+    const factory = createInlineWorkerFactory({
+      configure(spec: ProcessSpec): CreateLoaderOptions {
+        return {
+          fs: loaderFs,
+          cwd: spec.cwd,
+          root: "/",
+          backend: new NodeFsBackend({ fs, root: "", cwd: () => spec.cwd }),
+          network: slowNetwork,
+          globals: { fetch: (input: string) => slowNetwork.fetch(input), ...globals },
+        };
+      },
+    });
+    return new ProcessManager({ createWorker: factory, cwd: "/" });
+  }
+
+  it("prints what a fetch answered, body and all, before it exits", async () => {
+    const manager = netHarness("fetch('https://a.test/x').then((r) => r.text()).then((t) => console.log('got', t));");
+    const r = await collect(manager.spawn("node", ["/main.js"]));
+    expect(r.out).toBe("got body of https://a.test/x\n");
+    expect(r.code).toBe(0);
+  });
+
+  it("prints what an https.get answered, through the host's network bridge", async () => {
+    const manager = netHarness(
+      "require('https').get('https://a.test/y', (res) => { let b = ''; res.on('data', (c) => (b += c)); res.on('end', () => console.log('end', res.statusCode, b)); });",
+    );
+    const r = await collect(manager.spawn("node", ["/main.js"]));
+    expect(r.out).toBe("end 200 body of https://a.test/y\n");
+  });
+
+  it("keeps a clone's body read alive too", async () => {
+    const manager = netHarness("fetch('https://a.test/c').then((r) => r.clone().text()).then((t) => process.stdout.write(t + '\\n'));");
+    const r = await collect(manager.spawn("node", ["/main.js"]));
+    expect(r.out).toBe("body of https://a.test/c\n");
+  });
+
+  it("outlives a library that schedules on its own macrotask clock (a stream's nextTick in a browser)", async () => {
+    // `libTick` is what the `process/` polyfill's nextTick is in a browser: a plain setTimeout the
+    // runner never sees. Two hops of it, after the last counted thing, is a stream's `finish`.
+    const manager = netHarness(
+      "require('fs').promises.writeFile('/f.txt', 'x').then(() => libTick(() => libTick(() => console.log('finished'))));",
+      { libTick: (fn: () => void) => void setTimeout(fn, 0) },
+    );
+    const r = await collect(manager.spawn("node", ["/main.js"]));
+    expect(r.out).toBe("finished\n");
+    expect(r.code).toBe(0);
+  });
+
+  it("still ends a script with nothing pending, and keeps its synchronous output in order", async () => {
+    const manager = netHarness("console.log('a'); process.stdout.write('b\\n'); console.error('c');");
+    const r = await collect(manager.spawn("node", ["/main.js"]));
+    expect(r.out).toBe("a\nb\n");
+    expect(r.err).toBe("c\n");
+    expect(r.code).toBe(0);
+  });
+});

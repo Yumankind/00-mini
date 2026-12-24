@@ -2,8 +2,8 @@
  * THE LANDING AGENT'S FIVE TOOLS, against a fake page — the same trick `test/embed/tools.test.ts`
  * plays, and for the same reason: the whole table is policy, and policy does not need a browser.
  *
- * The section resolver is the interesting half. A person asks "where do I set the vault?", and the
- * model answers with whatever word it heard; if `vault`, `#vault` and the section's own heading do
+ * The section resolver is the interesting half. A person asks "where do I see the journey?", and the
+ * model answers with whatever word it heard; if `journey`, `#journey` and the section's own heading do
  * not all land on the same anchor, the page does not move and the demo is a paragraph.
  */
 import { describe, expect, it, vi } from "vitest";
@@ -16,9 +16,8 @@ import {
   uninstallPageTools,
   landingContext,
   resolveSection,
-  splitLandingContext,
-  withLandingContext,
 } from "../src/mini/page-tools.js";
+import { currentRunContext, setRunContext } from "../src/state/conversation.js";
 import { LANDING_SECTIONS, sectionMapLine } from "../src/landing/sections.js";
 
 function fakePage(overrides: Partial<PageBridge> = {}): PageBridge & { calls: string[] } {
@@ -33,7 +32,7 @@ function fakePage(overrides: Partial<PageBridge> = {}): PageBridge & { calls: st
   return {
     calls,
     current: () => current,
-    open: (url) => {
+    open: async (url) => {
       calls.push(`open ${url}`);
       return { ok: true, message: `opening ${url}` };
     },
@@ -45,7 +44,7 @@ function fakePage(overrides: Partial<PageBridge> = {}): PageBridge & { calls: st
       calls.push(`highlight ${target}${note ? ` "${note}"` : ""}`);
       return target.startsWith("#");
     },
-    describe: (target) => (target === "#vault" ? `section "Encrypted at rest"` : null),
+    describe: (target) => (target === "#journey" ? `section "Every step, and what broke"` : null),
     clearHighlights: () => calls.push("clear"),
     ...overrides,
   } as PageBridge & { calls: string[] };
@@ -59,10 +58,10 @@ const run = (tools: Tool[], name: string, args: Record<string, unknown> = {}) =>
 
 describe("resolveSection", () => {
   it("takes the anchor, the id, the heading, or a sentence that contains one", () => {
-    expect(resolveSection("#vault")?.id).toBe("vault");
-    expect(resolveSection("vault")?.id).toBe("vault");
-    expect(resolveSection("Encrypted at rest")?.id).toBe("vault");
-    expect(resolveSection("the brains section")?.id).toBe("brains");
+    expect(resolveSection("#journey")?.id).toBe("journey");
+    expect(resolveSection("journey")?.id).toBe("journey");
+    expect(resolveSection("Every step, and what broke")?.id).toBe("journey");
+    expect(resolveSection("the install section")?.id).toBe("install");
   });
 
   it("says no rather than guessing at something the page does not have", () => {
@@ -87,14 +86,14 @@ describe("the landing page tools", () => {
 
   it("page_current hands over the section map as well as the tree", async () => {
     const result = await run(buildPageTools({ page: fakePage() }), "page_current");
-    expect(result.output).toContain("#vault — Encrypted at rest");
+    expect(result.output).toContain("#journey — Every step, and what broke");
     expect(result.output).toContain("e1 heading 1: An AI agent you don't install");
   });
 
   it("page_scroll turns a section name into its anchor", async () => {
     const page = fakePage();
-    const result = await run(buildPageTools({ page }), "page_scroll", { target: "the vault" });
-    expect(page.calls).toContain("scroll #vault");
+    const result = await run(buildPageTools({ page }), "page_scroll", { target: "the journey" });
+    expect(page.calls).toContain("scroll #journey");
     expect(result.isError).toBeUndefined();
   });
 
@@ -106,16 +105,16 @@ describe("the landing page tools", () => {
   });
 
   it("page_describe answers about a section it can find", async () => {
-    const result = await run(buildPageTools({ page: fakePage() }), "page_describe", { target: "vault" });
-    expect(result.output).toContain("Encrypted at rest");
+    const result = await run(buildPageTools({ page: fakePage() }), "page_describe", { target: "journey" });
+    expect(result.output).toContain("Every step, and what broke");
   });
 
   it("page_open scrolls for an anchor and navigates for a path", async () => {
     const page = fakePage();
     const tools = buildPageTools({ page });
-    await run(tools, "page_open", { url: "#brains" });
+    await run(tools, "page_open", { url: "#install" });
     await run(tools, "page_open", { url: "/app" });
-    expect(page.calls).toEqual(["scroll #brains", "open /app"]);
+    expect(page.calls).toEqual(["scroll #install", "open /app"]);
   });
 
   it("refuses an empty argument by name", async () => {
@@ -132,18 +131,26 @@ describe("the landing context line", () => {
     expect(landingContext()).toContain(sectionMapLine(LANDING_SECTIONS));
   });
 
-  it("rides on the first message of a thread and not the ones after it", () => {
-    const first = withLandingContext("where is the vault?", false);
-    expect(first.startsWith("[You are the 00 Mini widget")).toBe(true);
-    expect(withLandingContext("and the brains?", true)).toBe("and the brains?");
+  /**
+   * The QA pass found it inside the visitor's own bubble and, through `sessionTitle`, as the name
+   * of the thread. It is context now: the only thing that may carry it is the run's context road,
+   * and a line that is not a bracketed aside cannot be mistaken for one either.
+   */
+  it("is a plain sentence, not a block bolted onto a message", () => {
+    const line = landingContext();
+    expect(line.startsWith("[")).toBe(false);
+    expect(line.includes("\n\n")).toBe(false);
   });
 
-  it("splits back off for drawing, without changing what was said", () => {
-    const sent = withLandingContext("where is the vault?", false);
-    const split = splitLandingContext(sent);
-    expect(split.message).toBe("where is the vault?");
-    expect(split.context).toContain("#vault");
-    expect(splitLandingContext("plain words").context).toBeNull();
+  it("travels as run context, is replaced rather than appended, and can be taken away", () => {
+    setRunContext(landingContext());
+    expect(currentRunContext()).toBe(landingContext());
+    setRunContext("  somewhere else  ");
+    expect(currentRunContext()).toBe("somewhere else");
+    setRunContext(null);
+    expect(currentRunContext()).toBeNull();
+    setRunContext("   ");
+    expect(currentRunContext()).toBeNull();
   });
 });
 

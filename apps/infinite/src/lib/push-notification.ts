@@ -11,15 +11,6 @@
  *
  * ── THE PAYLOAD IS THE WORKER'S, VERBATIM ──────────────────────────────────────────────────────
  *
- * `worker/src/infinite/push-send.ts` in moltworker sends exactly
- * `{ kind: 'inbox' | 'digest', appId, count, title, body, url }`, RFC 8291-sealed, with `title`
- * clamped to 120 characters and `body` to 200, and `url` RELATIVE (`/?app=<id>`) because a
- * subscription only exists for the origin whose service worker took it — the worker deliberately does
- * not know the product origin (§12.1 is still open). Everything here reads that shape defensively all
- * the same: a push whose payload is empty, unparseable or from an older sender must still show a
- * notification, because a browser that is handed a push and shows nothing has its subscription
- * REVOKED (`userVisibleOnly: true` is a promise, and Chrome enforces it).
- *
  * ── WHY A TAG, AND WHY IT IS PER APP ───────────────────────────────────────────────────────────
  *
  * The sender coalesces by count ("3 new messages on shop.example"), so the second notification

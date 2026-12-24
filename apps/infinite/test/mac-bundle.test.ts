@@ -14,8 +14,6 @@ import {
 import { newMoveCode } from "../src/lib/move.js";
 
 /**
- * Restore has to open what the MAC wrote — docs/HANDOFF-infinite-agent.md §3.2 and §7.
- *
  * The PWA's Restore is `importBundleInto`, and the engine's export is the same container with
  * `host: "mac"`. This suite is the browser side of the round trip the Status section says Phase 0
  * still lacks: it cannot run the engine, so it builds exactly what the engine builds — a version 1,

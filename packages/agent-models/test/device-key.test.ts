@@ -1,9 +1,3 @@
-/**
- * The canonical string is a CONTRACT WITH THE WORKER (`worker/src/sponsored/app-devices.ts`), so
- * these tests do what that repo's own do: sign with a real keypair and verify with real WebCrypto.
- * A hand-rolled fake could never tell us whether what a browser produces verifies against what the
- * verifier stores — which is the only question worth asking here.
- */
 import { describe, expect, it } from "vitest";
 import {
   bodyHashHex,

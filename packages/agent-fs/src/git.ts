@@ -7,16 +7,6 @@
 // time, and the fact that every call wants `fs` and `dir` repeated — into the vocabulary the tools
 // use.
 //
-// CLONE, PUSH AND PULL NEED A ROAD OUT OF THE TAB, and when there is none they are absent LOUDLY.
-// Reaching a git host from a browser needs a proxy (github.com sends no `Access-Control-Allow-Origin`),
-// which is a server, an origin and a trust decision. §14 of docs/HANDOFF-infinite-agent.md took it:
-// the proxy is the person's OWN 00 engine in companion mode, on this same computer, and the browser
-// hands it to this package as a `GitRemote` — isomorphic-git's web http client behind whatever
-// signing wrapper the host wants, plus the `corsProxy` base to send every smart-HTTP call through.
-// WITHOUT one the four remote operations still refuse BY NAME (`git_remote_not_available`), because a
-// stub that returned an empty result, or one that quietly used somebody's public proxy, is worse than
-// a sentence a caller can repeat.
-//
 // The remote is INJECTED and never constructed here: this package must run in node (where the http
 // client is a different module), in a Worker and in a tab, and it must not decide who signs.
 
@@ -116,13 +106,29 @@ export interface GitStatusEntry {
   staged: boolean;
 }
 
+/** What the shell and the panel say when `git status` was asked outside a repository (QA G7). */
+export const GIT_NO_REPO = "there is no git repository here — `git init` makes one";
+/** …and when there IS one but HEAD points at nothing yet. Both are "no commits yet", differently. */
+export const GIT_NO_COMMITS = "no commits yet — `git add .` then `git commit -m \"first\"` makes the first one";
+
 /**
  * `git status`, one row per file. isomorphic-git returns a matrix of `[head, workdir, stage]` where
  * 0/1/2 mean absent / same-as-HEAD / different; this is that table read once, here, so no caller has
  * to hold it in their head.
+ *
+ * AND IT REFUSES BY NAME (QA 2026-09-11, G7). Asked outside a repository, isomorphic-git resolves
+ * HEAD, fails, and throws `NotFoundError: Could not find HEAD.` — which the terminal printed
+ * verbatim as `git status: Could not find HEAD.`. That is the library's sentence about its own
+ * internals, in a shell where every other refusal names the thing and the fix (`npm install` with no
+ * package.json is the model). So the one error this call can raise on its own is caught and
+ * answered: which of the two "no HEAD" states this is, and what to type next.
  */
 export async function gitStatus(fs: AgentFs, root: string): Promise<GitStatusEntry[]> {
-  const matrix = await isogit.statusMatrix(ctx(fs, root));
+  const matrix = await isogit.statusMatrix(ctx(fs, root)).catch(async (err: unknown) => {
+    if (!/could not find head/i.test(err instanceof Error ? err.message : "")) throw err;
+    const dotGit = await fs.stat(`${root}/.git`).catch(() => null);
+    throw new AgentFsError(dotGit ? "git_no_commits" : "git_no_repo", dotGit ? GIT_NO_COMMITS : GIT_NO_REPO);
+  });
   const out: GitStatusEntry[] = [];
   for (const [path, head, workdir, stage] of matrix) {
     let status: GitFileStatus;
@@ -169,11 +175,6 @@ export async function gitDiffNames(fs: AgentFs, root: string, opts: { from?: str
 
 /**
  * The road out of the tab, handed in by the host.
- *
- * `http` is isomorphic-git's own `HttpClient` shape (`request({url, method, headers, body})`), so the
- * web client, the node client and a signing wrapper around either all fit. `corsProxy` is the base
- * every smart-HTTP call is rewritten onto — isomorphic-git spells that `<corsProxy>/<host>/<path>` —
- * and for §14 it is `<engine base>/api/companion/git`.
  *
  * `headers` ride on every request (a static credential, a device id); `onAuth` is git's own
  * username/password callback, for a host that asks the person. Neither is filled in this package.

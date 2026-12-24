@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   brainLabel,
+  bytesOnDevice,
   downloadPercent,
   formatBytes,
   isUsable,
@@ -11,7 +12,7 @@ import {
 } from "../src/lib/readiness.js";
 
 describe("readiness → status line", () => {
-  it("labels the four peers of §6.1", () => {
+  it("labels the four peers of the plan", () => {
     expect(brainLabel("local")).toBe("Local AI");
     expect(brainLabel("sponsored")).toBe("Sponsored");
     expect(brainLabel("overblast")).toBe("Overblast");
@@ -22,7 +23,7 @@ describe("readiness → status line", () => {
     expect(brainLabel("something-else")).toBe("something-else");
   });
 
-  it("says the three lines §4.1 asks for, verbatim", () => {
+  it("says the three lines the plan asks for, verbatim", () => {
     expect(statusLine("local", { ready: true })).toBe("Local AI · ready");
     expect(statusLine("local", { ready: false, reason: "download", detail: "42%" })).toBe(
       "Local AI · downloading 42%",
@@ -31,8 +32,46 @@ describe("readiness → status line", () => {
   });
 
   it("drops the percentage rather than inventing one", () => {
-    expect(readinessPhrase({ ready: false, reason: "download" })).toBe("downloading");
-    expect(readinessPhrase({ ready: false, reason: "download", detail: "fetching shards" })).toBe("downloading");
+    // G4 of the QA pass: `download` with NO `progress` is not a download in flight — the contract
+    // sets `progress` "while the provider is actually fetching", so its absence is the answer rather
+    // than a reason to guess, and the card said "downloading" before a byte had moved.
+    expect(readinessPhrase({ ready: false, reason: "download" })).toBe("not downloaded yet");
+    expect(readinessPhrase({ ready: false, reason: "download", detail: "fetching shards" })).toBe("not downloaded yet");
+    // A percentage in `detail` IS a claim of progress (the older providers had nowhere else to put
+    // one), and keeps the sentence it always had.
+    expect(readinessPhrase({ ready: false, reason: "download", detail: "42%" })).toBe("downloading 42%");
+  });
+
+  /**
+   * G4: "Local AI · downloading" with nothing downloading, "· ready" with the weights absent, and
+   * "· downloading 37%" after a Stop while the chip below it said paused. The card reads this
+   * function, the chip reads `lib/model-chip.ts`, and both now read `progress.phase`.
+   */
+  it("tells the three still-not-here states apart, the way the chip already did", () => {
+    const at = (phase: "download" | "load" | "paused") => ({
+      ready: false as const,
+      reason: "download" as const,
+      progress: { loadedBytes: 37, totalBytes: 100, percent: 37, phase },
+    });
+    // 1. Nothing chosen, nothing moving.
+    expect(statusLine("local", { ready: false, reason: "download" })).toBe("Local AI · not downloaded yet");
+    // 2. Bytes really arriving.
+    expect(statusLine("local", at("download"))).toBe("Local AI · downloading 37%");
+    // 3. Stopped at 37 %, bytes kept — the card used to say it was still downloading.
+    expect(statusLine("local", at("paused"))).toBe("Local AI · paused at 37%");
+    expect(readinessPhrase({ ready: false, reason: "download", progress: { loadedBytes: 9, phase: "paused" } })).toBe(
+      "paused — resumes with your next message",
+    );
+    // And the compile, which has no percentage to give.
+    expect(statusLine("local", at("load"))).toBe("Local AI · loading into the GPU");
+    // The one seen live on 2026-09-11: every byte in, nothing compiled, `progress` never cleared.
+    expect(
+      statusLine("local", {
+        ready: false,
+        reason: "download",
+        progress: { loadedBytes: 700_000_000, totalBytes: 700_000_000, percent: 100 },
+      }),
+    ).toBe("Local AI · downloaded, not loaded yet");
   });
 
   it("reads a percentage out of whatever a provider put in `detail`", () => {
@@ -115,5 +154,38 @@ describe("readiness → status line", () => {
   it("only calls a provider usable when it says it is ready", () => {
     expect(isUsable({ ready: true })).toBe(true);
     expect(isUsable({ ready: false, reason: "download", detail: "99%" })).toBe(false);
+  });
+
+  /**
+   * ARE THE BYTES HERE — a different question from "can it answer" (2026-09-13).
+   *
+   * The picker's tick and its "Remove from this device" action both ask this one, and both used to
+   * read `readiness.ready` — right for LiteRT and ONNX, which answer `ready` straight off Cache
+   * Storage, and wrong for web-llm, whose engine has to be BUILT before it can say yes. So a person
+   * with 700 MB of downloaded weights saw no tick and was offered no way to get the disk back.
+   */
+  describe("bytes on the device", () => {
+    it("counts a loaded provider, because loaded implies downloaded", () => {
+      expect(bytesOnDevice({ ready: true })).toBe(true);
+    });
+
+    it("counts web-llm's paused 100 %, which is how it says `here, not loaded`", () => {
+      expect(bytesOnDevice({ ready: false, reason: "download", progress: { loadedBytes: 0, percent: 100, phase: "paused" } })).toBe(true);
+    });
+
+    it("does not count a download that merely stopped part-way", () => {
+      expect(bytesOnDevice({ ready: false, reason: "download", progress: { loadedBytes: 37, totalBytes: 100, phase: "paused" } })).toBe(false);
+      // Nor one that is still running at 100 % — `download` is the phase of bytes in flight, and the
+      // provider does not clear `progress` when the last chunk lands (see `loadIsMoving`).
+      expect(bytesOnDevice({ ready: false, reason: "download", progress: { loadedBytes: 0, percent: 100, phase: "download" } })).toBe(false);
+      expect(bytesOnDevice({ ready: false, reason: "download" })).toBe(false);
+    });
+
+    it("says nothing about a provider that is refused rather than absent", () => {
+      // A crash-latched or WebGPU-less provider answers `unsupported`; whether its bytes are on the
+      // disk is a question it is not being asked and cannot answer.
+      expect(bytesOnDevice({ ready: false, reason: "unsupported", detail: "no WebGPU" })).toBe(false);
+      expect(bytesOnDevice({ ready: false, reason: "offline" })).toBe(false);
+    });
   });
 });

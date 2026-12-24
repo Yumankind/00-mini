@@ -1,0 +1,234 @@
+/*
+ * Until this file the site wore three palettes that had grown up separately: the Code half's signal
+ * orange on near-black, the Websites half's coral on warm paper, and a demo bar in a third dark with
+ * an orange button over a teal shop. `/features` was near-black in both themes. None of it was wrong
+ * on its own; together it read as three products.
+ *
+ * So there is ONE neutral base, in light and dark, and TWO product accents that only ever mean their
+ * product: ORANGE is Mini Code, CORAL is Mini for Websites. Everything that is neither (the header,
+ * the page, the demo bar's frame, `/features`' rows) is the neutral, and a button that belongs to no
+ * product is the INK, not a third colour. Overblast's violet is deliberately absent: this is not an
+ * Overblast page (the 2026-09-25 ruling reverses the proposal's palette recommendation).
+ *
+ * ── HOW IT IS READ ─────────────────────────────────────────────────────────────────────────────
+ *
+ * `--mini-*` are the system. The scenes and the reels still read the four `--half-*` names they were
+ * written against (`--half-ground`, `--half-ink`, `--half-accent`, `--half-warm`, plus
+ * `--half-on-accent` and `--half-accent-text`), and `.mini-code` / `.mini-web` below map those onto
+ * the system, so a scene never names a colour and reads correctly in whichever product frame it is
+ * mounted in. A new surface picks a product class, or none.
+ *
+ * ── LIGHT IS DECLARED TWICE, LIKE `src/style.css` ──────────────────────────────────────────────
+ *
+ * Once for a system that asks for light and has not been overruled, once for the explicit
+ * `data-theme="light"` a person chose in the app (`state/install.ts`). Dark is the default block so a
+ * page painted before this sheet has loaded (index.html paints `#0f0f10` / `#f7f6f3` itself) agrees
+ * with it in both themes.
+ *
+ * ── MEASURED, NOT GUESSED (WCAG 2.2 contrast, computed from the hex values) ────────────────────
+ *
+ *   light: muted #6b6872 on bg #f7f6f3 5.05:1 · code text #b93f0b on bg 5.14:1 · web text #b5323c
+ *          on bg 5.57:1 · on-accent #17161a on orange 6.30:1, on coral 5.29:1
+ *   dark:  muted #8e8e98 on bg #0f0f10 5.91:1, on surface 5.51:1 · code text #ff7a3d 7.39:1 ·
+ *          web text #f4717a 6.83:1 (6.38:1 on surface)
+ *
+ * The accents themselves are fills and headings, never small text: small accent text uses
+ * `--mini-code-text` / `--mini-web-text`, which is what those numbers are for.
+ *
+ * The typeface stays the system stack (`--font-sans` in `src/style.css`). Inter was allowed if it
+ * were self-hosted, and no copy of it is in this repository; a font fetched from a CDN would break the
+ * offline shell and the COEP the page runs under, so the one-line swap is left for the day the files
+ * are checked in.
+ */
+
+:root {
+  --mini-bg: #0f0f10;
+  --mini-surface: #17171a;
+  --mini-surface-2: #1f1f23;
+  --mini-ink: #ededef;
+  --mini-ink-2: #c3c3ca;
+  --mini-muted: #8e8e98;
+  --mini-line: rgb(237 237 239 / 10%);
+  --mini-line-strong: rgb(237 237 239 / 18%);
+  --mini-shadow: 0 1px 2px rgb(0 0 0 / 40%), 0 12px 32px rgb(0 0 0 / 28%);
+
+  /* Mini Code. The terminal ground is dark in BOTH themes — a terminal is dark — and a step off the
+     page in dark so the card still has an edge. */
+  --mini-code: #ff6a2a;
+  --mini-code-text: #ff7a3d;
+  --mini-code-ground: #141416;
+  --mini-code-ink: #ededef;
+
+  /* Mini for Websites. */
+  --mini-web: #f0555f;
+  --mini-web-text: #f4717a;
+  --mini-web-ground: #17171a;
+  --mini-web-ink: #ededef;
+
+  /* The ink that goes ON either accent. It does not move with the theme: dark on both fills. */
+  --mini-on-accent: #17161a;
+  /* Highlights inside the scenes (a lit line of page copy). Shared by both products. */
+  --mini-warm: #ecc36b;
+}
+
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) {
+    --mini-bg: #f7f6f3;
+    --mini-surface: #ffffff;
+    --mini-surface-2: #efede8;
+    --mini-ink: #17161a;
+    --mini-ink-2: #4a4750;
+    --mini-muted: #6b6872;
+    --mini-line: rgb(23 22 26 / 10%);
+    --mini-line-strong: rgb(23 22 26 / 18%);
+    --mini-shadow: 0 1px 2px rgb(23 22 26 / 6%), 0 12px 32px rgb(23 22 26 / 8%);
+    --mini-code-text: #b93f0b;
+    --mini-web-text: #b5323c;
+    --mini-web-ground: #ffffff;
+    --mini-web-ink: #17161a;
+  }
+}
+:root[data-theme="light"] {
+  --mini-bg: #f7f6f3;
+  --mini-surface: #ffffff;
+  --mini-surface-2: #efede8;
+  --mini-ink: #17161a;
+  --mini-ink-2: #4a4750;
+  --mini-muted: #6b6872;
+  --mini-line: rgb(23 22 26 / 10%);
+  --mini-line-strong: rgb(23 22 26 / 18%);
+  --mini-shadow: 0 1px 2px rgb(23 22 26 / 6%), 0 12px 32px rgb(23 22 26 / 8%);
+  --mini-code-text: #b93f0b;
+  --mini-web-text: #b5323c;
+  --mini-web-ground: #ffffff;
+  --mini-web-ink: #17161a;
+}
+
+/*
+ * THE TWO PRODUCT FRAMES. Each maps the scenes' `--half-*` vocabulary onto the system, so the same
+ * scene component reads correctly in a hero card, a story band or the tour.
+ */
+.mini-code {
+  --half-ground: var(--mini-code-ground);
+  --half-ink: var(--mini-code-ink);
+  --half-accent: var(--mini-code);
+  --half-on-accent: var(--mini-on-accent);
+  /* On the dark terminal ground the accent itself is legible text (7.1:1). */
+  --half-accent-text: #ff7a3d;
+  --half-warm: var(--mini-warm);
+}
+.mini-web {
+  --half-ground: var(--mini-web-ground);
+  --half-ink: var(--mini-web-ink);
+  --half-accent: var(--mini-web);
+  --half-on-accent: var(--mini-on-accent);
+  --half-accent-text: var(--mini-web-text);
+  --half-warm: var(--mini-warm);
+}
+/* A Websites frame that sits straight on the page (the story below the hero) takes the page's ground. */
+.mini-web.mini-on-page {
+  --half-ground: var(--mini-bg);
+  --half-ink: var(--mini-ink);
+}
+
+/* ── the shared parts of the site's own chrome ───────────────────────────────────────────────── */
+
+/* The header every marketing screen shares: the wordmark, two links, and the one door into the app. */
+.mini-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px 20px;
+  width: 100%;
+  max-width: 76rem;
+  margin: 0 auto;
+  padding: 16px 20px;
+  color: var(--mini-ink);
+}
+.mini-bar-mark {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35em;
+  margin-inline-end: auto;
+  border: 0;
+  background: none;
+  padding: 0;
+  color: inherit;
+  cursor: pointer;
+  text-decoration: none;
+  font: 600 16px/1.2 var(--font-sans);
+  letter-spacing: -0.01em;
+}
+.mini-bar-link {
+  color: var(--mini-ink-2);
+  text-decoration: none;
+  font: 500 14px/1.4 var(--font-sans);
+}
+.mini-bar-link:hover {
+  color: var(--mini-ink);
+}
+.mini-bar-link[aria-current="page"] {
+  color: var(--mini-ink);
+}
+
+/* The button that belongs to no product: ink on the page, page on the ink. */
+.mini-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4em;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  padding: 9px 16px;
+  cursor: pointer;
+  text-decoration: none;
+  white-space: nowrap;
+  font: 600 14px/1.2 var(--font-sans);
+  transition:
+    opacity 0.16s ease-out,
+    border-color 0.16s ease-out;
+}
+.mini-btn-ink {
+  background: var(--mini-ink);
+  color: var(--mini-bg);
+}
+.mini-btn-ink:hover {
+  opacity: 0.86;
+}
+.mini-btn-quiet {
+  border-color: var(--mini-line-strong);
+  background: transparent;
+  color: var(--mini-ink);
+}
+.mini-btn-quiet:hover {
+  border-color: var(--mini-ink-2);
+}
+/* A product's own primary: its accent, with the ink that reads on it. */
+.mini-btn-accent {
+  background: var(--half-accent);
+  color: var(--half-on-accent);
+}
+.mini-btn-accent:hover {
+  opacity: 0.88;
+}
+
+.mini-focus :focus-visible,
+.mini-bar :focus-visible {
+  outline: 2px solid var(--mini-ink);
+  outline-offset: 3px;
+  border-radius: 6px;
+}
+
+@media (max-width: 520px) {
+  .mini-bar {
+    padding: 12px 16px;
+    gap: 8px 14px;
+  }
+  .mini-bar-link {
+    font-size: 13.5px;
+  }
+  /* The door into the app keeps its words; the two links make room. */
+  .mini-bar .mini-btn {
+    padding: 7px 12px;
+    font-size: 13px;
+  }
+}

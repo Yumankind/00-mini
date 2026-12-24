@@ -5,7 +5,7 @@
  * brains (WebLLM's small models and every LiteRT model), which is why it is tested on its own.
  */
 import { describe, expect, it } from "vitest";
-import { FALLBACK_DESC_MAX, fallbackToolPrompt, parseFallbackToolCalls, toolSignature } from "../src/tool-fallback.js";
+import { FALLBACK_DESC_MAX, fallbackToolPrompt, parseFallbackToolCalls, parseTaggedToolCalls, toolSignature } from "../src/tool-fallback.js";
 import type { ToolSchema } from "../src/types.js";
 
 // ── The fallback ────────────────────────────────────────────────────────────────────────────────
@@ -173,5 +173,87 @@ describe("a model that repeats itself (2026-09-11)", () => {
       '{"tool_call": {"name": "read", "arguments": {"path": "b.md"}}}',
     ].join("\n");
     expect(parseFallbackToolCalls(raw).calls.map((c) => c.arguments.path)).toEqual(["a.md", "b.md"]);
+  });
+});
+
+describe("a stray quote in the prose before a call", () => {
+  it("does not swallow the object that follows it", () => {
+    // Gemma 4 E4B, 2026-09-17: the sentence before every call ended with `."` and the whole call
+    // went unparsed, so the person read raw JSON and nothing ran.
+    const raw =
+      'First, I\'ll write to USER.md."\n{"tool_call": {"name": "write", "arguments": {"path": "USER.md", "content": "# User\\n\\nSam"}}}';
+    const { text, calls } = parseFallbackToolCalls(raw);
+    expect(calls.map((c) => [c.name, c.arguments])).toEqual([["write", { path: "USER.md", content: "# User\n\nSam" }]]);
+    expect(text).toBe('First, I\'ll write to USER.md."');
+  });
+
+  it("still keeps a brace inside a JSON string from opening a second object", () => {
+    const raw = '{"tool_call": {"name": "write", "arguments": {"path": "a.json", "content": "{\\"k\\": 1}"}}}';
+    const { calls } = parseFallbackToolCalls(raw);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.arguments).toEqual({ path: "a.json", content: '{"k": 1}' });
+  });
+});
+
+// ── The native parser (2026-09-17) ──────────────────────────────────────────────────────────────
+
+/**
+ * WHAT A GRANITE ANSWER LOOKS LIKE, and why this is a different parser from the one above.
+ *
+ * The sample is the shape `onnx-community/granite-4.0-1b-ONNX-web`'s own `chat_template.jinja`
+ * teaches the model: the declarations go in as `tools` and the call comes back inside a
+ * `<tool_call>` tag. The fallback parser would find this JSON too, because it finds JSON anywhere,
+ * and that is exactly the reason to have both: the native one takes ONLY what is inside the tag, so
+ * a model that quotes a JSON object in its prose is not read as having called something.
+ */
+const GRANITE_ANSWER = [
+  "I will write the identity file now.",
+  "<tool_call>",
+  '{"name": "write", "arguments": {"path": "AGENT.md", "content": "# 00\\nI am your agent."}}',
+  "</tool_call>",
+].join("\n");
+
+describe("the native `<tool_call>` parser", () => {
+  it("reads the call Granite's own template asks for, and leaves the prose behind", () => {
+    const parsed = parseTaggedToolCalls(GRANITE_ANSWER);
+    expect(parsed.calls).toHaveLength(1);
+    expect(parsed.calls[0]).toMatchObject({
+      id: "call_0",
+      name: "write",
+      arguments: { path: "AGENT.md", content: "# 00\nI am your agent." },
+    });
+    expect(parsed.text).toBe("I will write the identity file now.");
+  });
+
+  it("takes a call whose closing tag never came, because `max_new_tokens` cuts wherever it lands", () => {
+    const cut = '<tool_call>\n{"name": "read", "arguments": {"path": "AGENT.md"}}';
+    expect(parseTaggedToolCalls(cut).calls.map((c) => c.name)).toEqual(["read"]);
+  });
+
+  it("reads TWO calls in one answer, and numbers them", () => {
+    const raw = [
+      '<tool_call>\n{"name": "read", "arguments": {"path": "a.md"}}\n</tool_call>',
+      '<tool_call>\n{"name": "read", "arguments": {"path": "b.md"}}\n</tool_call>',
+    ].join("\n");
+    const parsed = parseTaggedToolCalls(raw);
+    expect(parsed.calls.map((c) => c.id)).toEqual(["call_0", "call_1"]);
+    expect(parsed.calls.map((c) => c.arguments.path)).toEqual(["a.md", "b.md"]);
+  });
+
+  it("runs one call for a repeated spelling, as the fallback does", () => {
+    const one = '<tool_call>\n{"name": "remember", "arguments": {"note": "hi"}}\n</tool_call>';
+    expect(parseTaggedToolCalls(`${one}\n${one}`).calls).toHaveLength(1);
+  });
+
+  it("takes JSON only from inside the tag: an object in the prose is prose", () => {
+    const raw = 'A config looks like {"name": "write", "arguments": {}} in the docs.';
+    expect(parseTaggedToolCalls(raw).calls).toEqual([]);
+    // The same string through the fallback IS a call, which is the difference between the two roads.
+    expect(parseFallbackToolCalls(raw).calls.map((c) => c.name)).toEqual(["write"]);
+  });
+
+  it("leaves a tag with nothing parseable in it exactly where it was", () => {
+    const raw = "<tool_call>not json</tool_call>";
+    expect(parseTaggedToolCalls(raw)).toEqual({ text: raw, calls: [] });
   });
 });

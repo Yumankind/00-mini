@@ -1,9 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
-import { LITERT_CATALOG, LOCAL_MODEL_CATALOG, TRANSFORMERS_CATALOG, mergeMirrorCatalog } from "@00/agent-models";
+import { LITERT_CATALOG, LOCAL_MODEL_CATALOG, TRANSFORMERS_CATALOG, WEBLLM_CATALOG, WEBLLM_DEFAULT_MODEL_ID, mergeMirrorCatalog } from "@00/agent-models";
 import {
   CATALOG_TTL_MS,
+  agentRow,
   catalogUrl,
   defaultRow,
+  fallthroughRow,
   isPhone,
   loadLiteRtCatalog,
   phoneRow,
@@ -77,7 +79,12 @@ describe("the mirror's catalogue, fetched and cached", () => {
 
     const first = await loadLiteRtCatalog(opts);
     expect(first.source).toBe("live");
-    expect(first.rows.map((r) => r.id)).toEqual(["gemma3-270m-it-q4_0-web", "gemma-3n-E2B-it-int4-Web"]);
+    // THE MIRROR'S ROWS FIRST, THEN WEB-LLM'S (2026-09-13). `litert/catalog.json` decides the first
+    // group and is what this test's `DOC` describes; the WebLLM rows are compiled in, so they are the
+    // same on every answer and are checked by their own group rather than spelled out again here.
+    expect(first.rows.slice(0, 2).map((r) => r.id)).toEqual(["gemma3-270m-it-q4_0-web", "gemma-3n-E2B-it-int4-Web"]);
+    expect(first.rows.slice(2).every((r) => r.runtime === "webllm")).toBe(true);
+    expect(first.rows.length).toBe(2 + WEBLLM_CATALOG.length);
     expect(net.calls).toEqual([`${BASE}/catalog.json`]);
 
     clock += CATALOG_TTL_MS - 1;
@@ -98,21 +105,27 @@ describe("the mirror's catalogue, fetched and cached", () => {
     clock += CATALOG_TTL_MS * 10;
     const offline = await loadLiteRtCatalog({ modelBaseUrl: BASE, fetch: fetcher({ fail: true }).fetch, now: () => clock, ...kv });
     expect(offline.source).toBe("cached");
-    expect(offline.rows).toHaveLength(2);
+    expect(offline.rows).toHaveLength(2 + WEBLLM_CATALOG.length);
   });
 
   it("falls back to the package's own rows when nothing has ever been fetched", async () => {
     const offline = await loadLiteRtCatalog({ modelBaseUrl: BASE, fetch: fetcher({ fail: true }).fetch, ...store() });
     expect(offline.source).toBe("offline");
     // EVERY local row, across all three runtimes (2026-09-11): the offline list must hold the same
-    // rows the mirror serves, or the picker shrinks when the network drops and reads as broken.
-    expect(offline.rows).toHaveLength(LOCAL_MODEL_CATALOG.length);
+    // rows the mirror serves, or the picker shrinks when the network drops and reads as broken. And
+    // since 2026-09-13 that includes web-llm's, which is the group a phone's rows are all in.
+    expect(offline.rows).toHaveLength(LOCAL_MODEL_CATALOG.length + WEBLLM_CATALOG.length);
     expect(LOCAL_MODEL_CATALOG.length).toBe(LITERT_CATALOG.length + TRANSFORMERS_CATALOG.length);
-    expect(offline.rows.every((r) => r.onMirror === false)).toBe(true);
-    // The ONNX row is there, and it says which runtime it needs — the only thing that marks it out.
-    const onnx = offline.rows.find((r) => r.runtime === "transformers");
-    expect(onnx?.id).toBe("gemma-4-E2B-it-onnx-q4f16");
-    expect(onnx?.vision).toBe(true);
+    // `onMirror` is about `litert/catalog.json`, which did not answer — so every row joined to it
+    // says `false`. The WebLLM rows answer for THEIR mirror, which is a different document and a
+    // different publish, and the ones whose bytes really are on it say so whatever the network did.
+    expect(offline.rows.filter((r) => r.runtime !== "webllm").every((r) => r.onMirror === false)).toBe(true);
+    expect(offline.rows.some((r) => r.runtime === "webllm" && r.onMirror)).toBe(true);
+    // The ONNX rows are there, and they say which runtime they need, the thing that marks them out.
+    // The agent rows lead them since 2026-09-17, and the vision row is still in the list behind them.
+    const onnx = offline.rows.filter((r) => r.runtime === "transformers");
+    expect(onnx[0]?.id).toBe("granite-4.0-1b-onnx-q4");
+    expect(onnx.find((r) => r.id === "gemma-4-E2B-it-onnx-q4f16")?.vision).toBe(true);
   });
 
   it("treats a non-200 and a document that is not a catalogue the same way: as no answer", async () => {
@@ -149,7 +162,7 @@ describe("the mirror's catalogue, fetched and cached", () => {
   });
 });
 
-describe("which harness this tab is, and which rows it may be shown (§12.6, rewritten 2026-09-11)", () => {
+describe("which harness this tab is, and which rows it may be shown", () => {
   /**
    * THE RULE: a coarse pointer AND a narrow window. Either alone is a device this gate would get
    * wrong — a touchscreen laptop is a desktop, and a desktop browser dragged thin can still hold a
@@ -175,24 +188,40 @@ describe("which harness this tab is, and which rows it may be shown (§12.6, rew
     expect(isPhone({})).toBe(false);
   });
 
-  it("filters the rows by `hosts` and by nothing else — the one gate, before any size rule", () => {
+  it("filters the rows by `hidden` and `hosts` and by nothing else — the one gate, before any size rule", () => {
     const rows = mergeMirrorCatalog(null, LOCAL_MODEL_CATALOG);
     const phone = rowsForHost(rows, "browser-phone");
-    // Two rows on a phone today: the 270m, and the 0.67 GB Qwen3.5 that can see a picture.
-    expect(phone.map((r) => r.id)).toEqual(["gemma3-270m-it-q4_0-web", "gemma3-1b-it-int4-web", "qwen3.5-0.8B-onnx-q4f16"]);
-    expect(rowsForHost(rows, "browser-desktop")).toHaveLength(rows.length);
+    // ONE row on a phone today: the 0.67 GB Qwen3.5 that can see a picture. The two Gemma 3 rows that
+    // used to stand beside it are hidden (2026-09-12), and `hidden` is read before `hosts`.
+    expect(phone.map((r) => r.id)).toEqual(["qwen3.5-0.8B-onnx-q4f16"]);
+    const hidden = rows.filter((r) => r.hidden).map((r) => r.id);
+    expect(hidden).toEqual(["gemma3-270m-it-q4_0-web", "gemma3-1b-it-int4-web"]);
+    // The rows are still IN the merged list — that is what makes a saved choice resolve — they are
+    // simply offered nowhere, on either harness.
+    expect(rowsForHost(rows, "browser-desktop")).toHaveLength(rows.length - hidden.length);
+    for (const id of hidden) expect(rows.some((r) => r.id === id)).toBe(true);
     // A row that names no harness is desktop-only. Said in a test because it is the rule a mirror row
     // this app has never heard of falls under, and the reason it cannot land on a phone.
-    const unclassified = [{ ...rows[0]!, id: "unknown", hosts: undefined }];
+    const unclassified = [{ ...rows[0]!, id: "unknown", hosts: undefined, hidden: undefined }];
     expect(rowsForHost(unclassified, "browser-phone")).toEqual([]);
     expect(rowsForHost(unclassified, "browser-desktop")).toHaveLength(1);
+    // And the two are independent: hiding an unclassified row takes the desktop away as well.
+    expect(rowsForHost([{ ...unclassified[0]!, hidden: true }], "browser-desktop")).toEqual([]);
   });
 
-  it("starts a phone on the SMALLEST row offered to a phone, never a guessed one", () => {
+  it("starts a phone on the SMALLEST row offered to a phone, never a guessed or hidden one", () => {
     const rows = mergeMirrorCatalog(null, LOCAL_MODEL_CATALOG);
     const row = phoneRow(rows);
-    expect(row?.id).toBe("gemma3-270m-it-q4_0-web");
+    // Qwen3.5 0.8B on Transformers.js since 2026-09-12: the 270m was smaller and is hidden, and a
+    // hidden row cannot be the answer to "what does a phone that has never chosen download".
+    expect(row?.id).toBe("qwen3.5-0.8B-onnx-q4f16");
+    expect(row!.runtime).toBe("transformers");
+    expect(row!.vision).toBe(true);
     expect(row!.vramMb).toBeLessThanOrEqual(PHONE_VRAM_CAP_MB);
+    // The hidden row IS smaller and IS listed on a phone; it loses on `hidden` and nothing else.
+    const gemma = rows.find((r) => r.id === "gemma3-270m-it-q4_0-web")!;
+    expect(gemma.vramMb).toBeLessThan(row!.vramMb);
+    expect(gemma.hosts).toContain("browser-phone");
 
     // A row whose numbers were derived from a file size is not the one to keep a promise with.
     const guessed = [{ ...rows[0]!, id: "guess", vramMb: 100, estimated: true, hosts: ["browser-phone" as const] }];
@@ -209,12 +238,87 @@ describe("which harness this tab is, and which rows it may be shown (§12.6, rew
     expect(phoneRow(smallButDesktop)).toBeNull();
   });
 
-  it("opens a desktop on the person's choice, and otherwise on the smallest row", () => {
-    const rows = mergeMirrorCatalog(null);
+  /**
+   * THE FIRST DOWNLOAD, CHOSEN BY WHAT A ROW CAN DO (2026-09-17).
+   *
+   */
+  describe("the row a first visit downloads (2026-09-17)", () => {
+    const rows = () => mergeMirrorCatalog(null, LOCAL_MODEL_CATALOG);
+
+    it("hands a computer the row the catalogue marks for agent work", () => {
+      const chosen = agentRow(rows(), "browser-desktop", "desktop", undefined, false);
+      expect(chosen?.id).toBe("granite-4.0-1b-onnx-q4");
+      expect(chosen?.agentDefault).toBe(true);
+      expect(chosen?.hidden).toBeUndefined();
+      // And it is NOT the smallest row, which is the whole difference from `defaultRow`: the 713 MB
+      // 350M is smaller, and is what a device the 1B cannot go on falls back to.
+      expect(defaultRow(rows(), undefined, "desktop", undefined, false)?.id).toBe("granite-4.0-350m-onnx-fp16");
+    });
+
+    it("falls back to the smallest row that can still call a tool when the marked one cannot run", () => {
+      const withoutBig = rows().filter((r) => r.id !== "granite-4.0-1b-onnx-q4");
+      expect(agentRow(withoutBig, "browser-desktop", "desktop", undefined, false)?.id).toBe("granite-4.0-350m-onnx-fp16");
+      // The same answer where the 1B is simply unmarked: `agentDefault` is a preference, and what is
+      // left is the smallest row that can still act.
+      const unmarked = rows().map((r) => {
+        if (r.id !== "granite-4.0-1b-onnx-q4") return r;
+        const { agentDefault: _marked, ...rest } = r;
+        return rest;
+      });
+      expect(agentRow(unmarked, "browser-desktop", "desktop", undefined, false)?.id).toBe("granite-4.0-350m-onnx-fp16");
+    });
+
+    it("answers null where nothing offered can call a tool, rather than naming a brain that cannot", () => {
+      // A phone: every row offered there is web-llm's or LiteRT's, and all of them take the fallback.
+      expect(agentRow(rows(), "browser-phone", "phone", 4, false)).toBeNull();
+      // Safari, on a computer: ONNX Runtime Web is refused outright (`runsHere`), and the two rows
+      // that call tools natively are ONNX rows.
+      expect(agentRow(rows(), "browser-desktop", "desktop", undefined, true)).toBeNull();
+      // A device whose budget cannot hold either of them: a 1 GB Android is lent 384 MB, and the
+      // smaller Granite peaks at about 709. (An iPhone's 780 MB WOULD hold it, which is why the
+      // WebKit gate above is the one that refuses it there, and not the memory one.)
+      expect(agentRow(rows(), "browser-desktop", "phone", 1, false)).toBeNull();
+      expect(agentRow([], "browser-desktop", "desktop", undefined, false)).toBeNull();
+    });
+
+    it("never hands somebody a row whose numbers the package only derived", () => {
+      const invented = rows().map((r) => (r.id === "granite-4.0-1b-onnx-q4" ? { ...r, estimated: true } : r));
+      expect(agentRow(invented, "browser-desktop", "desktop", undefined, false)?.id).toBe("granite-4.0-350m-onnx-fp16");
+      const allInvented = rows().map((r) => ({ ...r, estimated: true }));
+      expect(agentRow(allInvented, "browser-desktop", "desktop", undefined, false)).toBeNull();
+    });
+  });
+
+  it("opens a desktop on the person's choice, and otherwise on the smallest row still offered", () => {
+    const rows = mergeMirrorCatalog(null, LOCAL_MODEL_CATALOG);
     expect(defaultRow(rows, "gemma-4-E4B-it-web")?.id).toBe("gemma-4-E4B-it-web");
-    // A remembered choice the mirror no longer serves falls back rather than breaking the screen.
-    expect(defaultRow(rows, "gone")?.id).toBe("gemma3-270m-it-q4_0-web");
+    // A remembered choice the mirror no longer serves falls back rather than breaking the screen —
+    // and the fallback skips the hidden rows, which are the two smallest in the list.
+    // The smallest offered row is Granite 4.0 350M since 2026-09-17 (700 MB of estimated VRAM against
+    // the ONNX Qwen's 1,500). `defaultRow` is the SECOND question the boot asks now, after
+    // `agentRow`, so what this pins is the fallback, and the fallback is still "the smallest that fits".
+    expect(defaultRow(rows, "gone")?.id).toBe("granite-4.0-350m-onnx-fp16");
+    expect(defaultRow(rows)?.id).toBe("granite-4.0-350m-onnx-fp16");
+    expect(defaultRow(rows)?.hidden).toBeUndefined();
     expect(defaultRow([])).toBeNull();
+    // Every row hidden ⇒ nothing to open on, rather than a withdrawn row handed to somebody new.
+    expect(defaultRow(rows.map((r) => ({ ...r, hidden: true as const })))).toBeNull();
+  });
+
+  /**
+   * THE ASYMMETRY THAT IS THE POINT OF `hidden` (2026-09-12). A name is looked UP; a default is
+   * CHOSEN. Somebody who picked the 270m has a quarter of a gigabyte of it on the device, and
+   * resolving their id to `null` would boot them with no brain to punish them for somebody else's
+   * decision — so the lookup answers, and only the choosing skips it.
+   */
+  it("still resolves a saved id that has since been hidden", () => {
+    const rows = mergeMirrorCatalog(null, LOCAL_MODEL_CATALOG);
+    for (const id of ["gemma3-270m-it-q4_0-web", "gemma3-1b-it-int4-web"]) {
+      const row = defaultRow(rows, id);
+      expect(row?.id, `${id} no longer resolves for the person who chose it`).toBe(id);
+      expect(row?.hidden).toBe(true);
+      expect(row?.assetFile).toBeTruthy();
+    }
   });
 });
 
@@ -225,5 +329,24 @@ describe("what a row says it costs", () => {
     expect(rowSize({ ...row, bytes: 2_003_697_664 })).toEqual({ text: "2.0 GB", exact: true });
     expect(rowSize({ ...row, bytes: undefined, vramMb: 600 })).toEqual({ text: "~600 MB", exact: false });
     expect(rowSize({ ...row, bytes: undefined, vramMb: 3600 })).toEqual({ text: "~3.6 GB", exact: false });
+  });
+});
+
+/**
+ * THE ROW A DEPLOY WITH NO WEIGHTS OF ITS OWN STILL HAS (2026-09-13).
+ *
+ */
+describe("the fallthrough brain, as a row", () => {
+  it("is the id the package names as its own default, in the row shape a picker draws", () => {
+    const row = fallthroughRow();
+    expect(row).toBeTruthy();
+    expect(row!.id).toBe(WEBLLM_DEFAULT_MODEL_ID);
+    expect(row!.runtime).toBe("webllm");
+    // The four facts a card needs before somebody starts a 705 MB download.
+    expect(row!.label).toBe("Llama 3.2 1B");
+    expect(row!.bytes).toBe(704_519_428);
+    expect(row!.license.name).toBe("Llama 3.2 Community License");
+    // The Llama 3.2 Community License asks for this line to be DISPLAYED rather than linked.
+    expect(row!.license.attribution).toBe("Built with Llama");
   });
 });

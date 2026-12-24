@@ -1,5 +1,5 @@
 /**
- * The brain that thinks on the person's own Mac (docs/HANDOFF-infinite-agent.md §8.4).
+ * The brain that thinks on the person's own Mac.
  *
  * What is worth pinning here is not "does it call the transport" but the two rules that make a far
  * AGENT usable as a brain at all: WHAT ONE SENTENCE IS SENT to something that already remembers the

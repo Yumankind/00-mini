@@ -1,11 +1,6 @@
 /**
- * The browser as an engine (§8.5) — the half the shipped Flutter app talks to.
+ * The browser as an engine — the half the shipped Flutter app talks to.
  *
- * Every test here drives it the way a phone does: a real signed `req` frame handed to `handleFrame`,
- * and the assertion is on the SIGNED ANSWER that comes back out. That is the only shape of test worth
- * writing for this module, because the whole promise of §8.5 is that the phone needs no change — so
- * what matters is not that our handlers ran but that what left the browser is a frame a phone will
- * verify and understand.
  */
 import { describe, expect, it, vi } from "vitest";
 import { SESSION_TTL_MS } from "@00/shared";

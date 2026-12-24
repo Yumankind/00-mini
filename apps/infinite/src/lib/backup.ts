@@ -1,6 +1,4 @@
 /**
- * The Backup file — docs/HANDOFF-infinite-agent.md §3.3 and §7.2.
- *
  * WHY THE NAME IS A RULE AND NOT A TEMPLATE STRING AT THE CALL SITE. This file is the thing a person
  * has after Safari evicts the origin, and it lands in a Downloads folder next to a year of other
  * files. It has to sort by date, say which agent it is, and survive being renamed by a share sheet —

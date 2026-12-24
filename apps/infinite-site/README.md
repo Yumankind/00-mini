@@ -1,9 +1,5 @@
 # infinite-site — the static Worker for Infinite Agent
 
-Serves two things and holds no data: the **embed loader** at `/e/<ref>.js` (one file, every ref) and
-the **owned agent's PWA** at `/`. See [`docs/HANDOFF-infinite-agent.md`](../../docs/HANDOFF-infinite-agent.md)
-§5 (the embed), §9.1 (why this needs no backend) and §10 (the repository layout).
-
 ## It is outside the pnpm workspace, and has no node_modules
 
 `pnpm-workspace.yaml` excludes `apps/infinite-site`, the same call as `apps/skills-site`,
@@ -32,14 +28,31 @@ It runs the two vite builds in `apps/infinite` (the embed config and the PWA con
 
 `m/` is megabytes and `e.js` is 32 KB gzipped, which is the point of them being two files: the
 loader every page fetches carries the runtime and the site tools, and the WebGPU model arrives only
-when somebody asks for it (§5.2.3).
+when somebody asks for it.
 
 `public/` is generated and cleared on every build; nothing is edited there by hand.
 
+### Our own website chat, and the demo's cloud brain (2026-09-25)
+
+The site carries the website chat of ONE Overblast workspace we own — the same one 0-0.chat carries
+(`landing/`, `NUXT_PUBLIC_SITE_AGENT_ID`). It is a build fact, never a constant in the code:
+
+```sh
+MINI_SITE_AGENT_ID=iaa_…          # the snippet's public app id. UNSET: nothing is embedded.
+MINI_SITE_AGENT_REF=ia_…          # optional; without it the page reads the ref from the public card once.
+MINI_DEMO_AGENT_ID=iaa_…          # optional; the app /demo's cloud brain spends (per-site daily cap
+MINI_DEMO_AGENT_REF=ia_…          #   at the brain door). Unset: /demo uses the site agent's.
+```
+
+`build-site.sh` exports them to vite as `VITE_MINI_SITE_AGENT_ID` / `_REF` and `VITE_MINI_DEMO_AGENT_ID`
+/ `_REF` (read by `apps/infinite/src/landing/site-agent.ts`), and `scripts/stamp-site-agent.mjs` writes
+the app id (and the ref) into the BUILT `/.well-known/infinite-agent.json`. None of them is a secret:
+an app id and a ref are printed in every snippet. With neither set, `/` and `/features` carry no widget
+and `/demo` answers from its shops' own pages with the local model on offer.
+
 ## Why there is a Worker at all
 
-The ref in the snippet (`ia_…`) is minted **offline, in the owner's browser, with no server call**
-(§5.1). The server therefore never knows a ref, and there can never be a file per ref. `src/index.ts`
+The ref in the snippet (`ia_…`) is minted **offline, in the owner's browser, with no server call**. The server therefore never knows a ref, and there can never be a file per ref. `src/index.ts`
 is one rewrite rule: any `/e/<ref>.js` answers with the single built `e.js`. Everything else is a
 real file (fetched from the asset binding) or an SPA route that gets `index.html`. Since
 `run_worker_first` was turned on for the isolation headers, the Worker sees every request first and
@@ -49,26 +62,40 @@ the asset layer answers through `env.ASSETS` — see "Cross-origin isolation" be
 layer would answer `/e/<ref>.js` with `index.html` before this Worker ever ran, and every embed on
 the web would load an HTML page as a script.
 
-There is **one binding**, `MODELS` → the public bucket `00-downloads`, and the Worker only reads
-from it (the section below). No D1, no KV, no secrets. Phases 0–2 need no backend (§9.1);
-registration, the inbox and push arrive in Phase 3, in moltworker or in a second Worker (§9.4).
+## The SPA routes, and what each one is called
+
+A path the PWA answers with a screen of its own gets `index.html` from this Worker **whoever asks for
+it** — a navigation, or a `fetch` in `cors` mode from the site agent's page reader
+(`apps/infinite/embed/src/crawl/crawler.ts::fetchPage`), which walks `/features` and the demo shops'
+pages and used to be answered 404 because it is not a navigation. An unknown path gets the shell only
+when it is a navigation (unchanged); any other miss, and any miss under a build prefix (`/assets/`,
+`/m/`, `/esbuild/`, `/ort/`), is `404 text/plain`.
+
+Every shell carries the route's own `<title>`, `<meta name="description">`, `<link rel="canonical">`,
+`og:title` / `og:url` / `og:description` and `twitter:title` / `twitter:description`, written into the
+built `index.html` by string replacement (`src/route-meta.ts::injectRouteMeta`), because unfurlers,
+most crawlers and the page reader parse the HTML and never run the app. The table is a copy of
+`apps/infinite/src/mini/route-meta.ts` (the app applies the same words on every client-side move);
+`apps/infinite/test/site-route-meta.test.ts` holds the two equal.
+
+| Path | Known (shell to any reader) | `<title>` |
+|---|---|---|
+| `/` | yes (served as the file) | 00 Mini — an AI agent you don't install |
+| `/features` | yes | Everything 00 Mini does |
+| `/demo`, `/demo/portfolio`, `/demo/sessions`, `/demo/about`, `/demo/faq`, `/demo/contact` | yes | Studio Vela, a demo website with 00 Mini |
+| `/demo/cafe`, `/demo/cafe/menu`, `/demo/cafe/visit` | yes | Café Mira, a demo website with 00 Mini |
+| `/avatars` | yes | Faces — 00 Mini |
+| `/app`, `/app/…`, `/inbox`, `/stats`, `/connect/overblast`, `/connect/sponsored` | yes | 00 Mini |
+| anything else | navigations only | 00 Mini |
+
+The canonical URL is `https://mini.0-0.chat` + the path, with no query and no trailing slash (except
+`/`). `/` is written with its own words, which are the file's, so its bytes and its ETag are exactly
+what was built; every other shell drops `etag` and `content-length` (they describe `index.html`, not
+the rewritten page), and the fallback never forwards a browser's `if-none-match` to the asset layer,
+whose 304 for `/` is not `ok` and would fall through to a 404. A page added to Studio Vela's `DEMO_ROUTES`
+(`apps/infinite/src/demo/pages.ts`) needs a row in BOTH copies of the table — `site-route-meta.test.ts` fails until it has one.
 
 ## The one thing the asset layer cannot carry: MediaPipe's wasm
-
-The PWA's preferred local brain (LiteRT, `packages/agent-models/src/litert.ts`) loads Google's LLM
-Inference runtime from `/mediapipe/genai/wasm/*` on this origin, never from a CDN. Those are three
-~27 MB binaries plus their loaders, and Cloudflare caps a static asset at 25 MiB, so `build-site.sh`
-deliberately leaves `dist/mediapipe/` out of `public/`. They live on the public bucket already
-(`00-downloads`, custom domain `dl.0-0.chat`, read-only CORS for any origin), under
-`mediapipe/genai/0.10.29/wasm/<file>`, beside the model weights under `litert/` — both published
-by `scripts/publish-litert-models.sh` and the plan's §12.7.
-
-**Decided: same-origin, through this Worker.** The alternative was to build the PWA with
-`VITE_LITERT_WASM_BASE=https://dl.0-0.chat/mediapipe/genai/0.10.29/wasm` and take the bytes
-cross-origin. That was rejected because `public/sw.js` caches only `response.type === "basic"` — a
-cross-origin wasm is never in the service worker's cache, and offline would rest on the browser's
-own HTTP cache honouring an `immutable` header. §4.4 promises the local model works with the
-network gone, so the runtime has to be same-origin.
 
 So `wrangler.jsonc` carries `r2_buckets: [{ binding: "MODELS", bucket_name: "00-downloads" }]` and
 `src/index.ts` answers two prefixes from it, before the SPA fallback and never through the asset
@@ -78,6 +105,16 @@ layer (nothing under them exists in `public/`):
 |---|---|---|---|
 | `/mediapipe/genai/wasm/<name>` | `mediapipe/genai/<MEDIAPIPE_VERSION>/wasm/<name>` | `immutable`, a year | the six known files only; anything else 404 |
 | `/litert/<file>` | `litert/<file>` | `immutable`, a year | `*.task`, `*.litertlm`, `NOTICE.txt`, `GEMMA_TERMS.md` |
+| `/webllm/<model-id>/resolve/main/<file>` | the same key | `immutable`, a year | a shape: one directory, the `resolve/main` segment, one file |
+| `/webllm/libs/<file>.wasm` | the same key | `immutable`, a year | `*.wasm` only |
+| `/webllm/catalog.json`, `/webllm/LICENSES.md` | the same key | five minutes | the two names |
+
+`/webllm/*` arrived on 2026-09-12 with the phone tier: web-llm's MLC weights and the compiled WebGPU
+libraries beside them, so a phone — and an embed's customer's Content-Security-Policy — talks to one
+host rather than to Hugging Face and raw.githubusercontent as well. The `resolve/main/` segment in
+the middle of a weights key is **web-llm's**, not a taste: its `cleanModelUrl` appends that path to
+any model base which is not already a Hub resolve URL, so the mirror carries the Hub's own shape and
+a catalogue row can name the model directory plainly.
 | `/litert/catalog.json` | `litert/catalog.json` | 5 minutes | — |
 
 `MEDIAPIPE_VERSION` is one constant in `src/index.ts` and **must track `@mediapipe/tasks-genai` in
@@ -97,6 +134,11 @@ host too.
 In `apps/infinite/.env.local` (or the deploy's environment), for a build served by this Worker:
 
 ```sh
+# SET BY build-site.sh when the caller leaves it unset: the production worker's registry. Unset,
+# the app talks to an unroutable placeholder and the landing keeps apologising that registration
+# is dark (src/landing/registry-live.ts probes this base once a load).
+VITE_INFINITE_API_BASE=https://brain.deployd.network/infinite
+
 # EMPTY / unset on purpose: the app then uses LITERT_DEFAULT_WASM_PATH = "/mediapipe/genai/wasm",
 # which is this Worker's R2 door on the app's own origin. Setting it would take the bytes
 # cross-origin and lose the service-worker cache.
@@ -131,24 +173,23 @@ runs it and this Worker against a stub bucket:
 | `/`, `/index.html`, any SPA route (the shell) | `same-origin` | `credentialless` | `same-origin` |
 | `/sw.js` | `same-origin` | `credentialless` | `same-origin` |
 | `/assets/*`, icons, `/manifest.webmanifest`, `/robots.txt` | — | — | `same-origin` |
+| `/og.png` (the share card `og:image` names) | — | — | `cross-origin` |
 | `/e/<ref>.js` (the embed loader) | — | — | `cross-origin` |
 | `/m/*` (the loader's local-model chunk) | — | — | `cross-origin` |
 | `/mediapipe/genai/wasm/*`, `/litert/*` (the R2 mirror) | — | — | `cross-origin` |
 | `/~/*` (a virtual port or served folder) | — | — | — |
 
-Three of those rows are deliberate exceptions and none of them may become `same-origin`:
+Four of those rows are deliberate exceptions and none of them may become `same-origin`:
 
 - **`/e/<ref>.js` and `/m/*` are somebody else's page's business.** The loader is a `<script>` on a
   third-party site; `same-origin` there would break every embed on the web at once. They keep
   `access-control-allow-origin: *` as well.
 - **The mirror is published to be fetched from anywhere** (`dl.0-0.chat` is the same bucket).
+- **`/og.png` is drawn on other people's pages.** An unfurl that renders `og:image` from this URL
+  in a browser (a web chat, a docs tool, the console's link preview) is a cross-origin image load
+  (2026-09-25; `apps/infinite/test/site-images.test.ts`).
 - **`/~/*` is a page a script in the app's tab is serving**, not a document this Worker is deciding a
   policy for. It reaches the network only when the service worker is not controlling the load.
-
-`assets.run_worker_first: true` in `wrangler.jsonc` is new and load-bearing. By default the asset
-layer answers a request that matches a real file WITHOUT invoking the Worker, so `/` and `/sw.js`
-would go out with none of these headers and the page would silently not be isolated. Two headers can
-only come from code, so the code has to run; the cost is one Worker invocation per asset.
 
 `apps/infinite/vite.config.ts` sends the same two headers from `server.headers` and
 `preview.headers`, so `pnpm dev` and `vite preview` are the same app as the deploy. A difference
@@ -165,18 +206,12 @@ Still works, and was checked live:
 - **The LiteRT wasm** — same-origin (`/mediapipe/genai/wasm/*`, this Worker's R2 door). Same-origin
   subresources are never subject to COEP.
 - **The model weights from `dl.0-0.chat`** — a plain `fetch()` of a cross-origin URL is CORS mode,
-  and that bucket answers `Access-Control-Allow-Origin: *` (§12.7). Ranged reads and the streaming
+  and that bucket answers `Access-Control-Allow-Origin: *`. Ranged reads and the streaming
   download with its progress bar both work unchanged.
 - **The relay, the rooms/SFU and the sponsoredtokens device API** — all `fetch`/WebSocket, all CORS.
-- **web-llm's weights** (Hugging Face, GitHub raw) — `Cache.add()` and `fetch` are CORS mode too.
-
-Would NOT work, and none of it exists in this app: a no-cors `<img>`, `<video>`, `<audio>` or
-stylesheet from a host that sends no `Cross-Origin-Resource-Policy` — the request would be sent
-credentialless and, for an opaque response, silently fail. There are no external images, no web
-fonts and no third-party stylesheets in the PWA (its icons are same-origin, its type is the system
-stack). A cross-origin IFRAME is the other case: under `credentialless` a framed document must send
-COEP itself, which matters for the separate preview origin of §12.1 when that lands — that origin
-has to send `Cross-Origin-Embedder-Policy` too, or be framed from a page that is not isolated.
+- **web-llm's weights** — on the mirror since 2026-09-12 (`dl.0-0.chat/webllm/*`), and CORS mode
+  either way: `Cache.add()` and `fetch` both are. The rows that are NOT phone-tier still resolve to
+  Hugging Face and GitHub raw from web-llm's own prebuilt config, and still work.
 
 ### The live check
 
@@ -338,6 +373,4 @@ cd apps/infinite-site && wrangler deploy
 ```
 
 No custom domain is claimed yet — the workers.dev URL is what a snippet points at until the hostname
-is decided (§12). Adding a `routes` entry to `wrangler.jsonc` later changes nothing else.
-
-Deploys are Bruno's call, per round, like every other production deploy in this repo.
+is decided. Adding a `routes` entry to `wrangler.jsonc` later changes nothing else.

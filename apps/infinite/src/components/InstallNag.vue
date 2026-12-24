@@ -1,11 +1,4 @@
 <script setup lang="ts">
-/**
- * The install nag, ONCE — §3.3.
- *
- * It leads with the reason rather than the ask, because "add to home screen" means nothing and
- * "Safari clears storage for sites you have not opened in seven days" means everything. Dismissing it
- * is remembered; Backup is offered in Settings either way, and needs no permission from anyone.
- */
 import TablerIcon from "./TablerIcon.vue";
 import { canInstall, dismissNag, installReason, promptInstall, showInstallNag } from "../state/install.js";
 </script>

@@ -1,17 +1,12 @@
 /**
  * The shapes the embed's three halves agree on — crawler, index, tools.
  *
- * WHY here and not in `@00/shared`: none of this leaves the visitor's browser. A `PageEntry` is
- * what one same-origin GET produced on THIS person's device in THIS session, and §5.2.1 is explicit
- * that it is never uploaded anywhere. Keeping the shape local to `embed/` is the reminder.
- *
- * See docs/HANDOFF-infinite-agent.md §5.2.1.
  */
 
 /** The session the page was seen in. Every entry carries it, because the purge is keyed on it. */
 export type AuthState = "anon" | "authed" | "unknown";
 
-/** How a URL entered the frontier. `hint` means a targeted round (§5.2.1, "deeper on demand"). */
+/** How a URL entered the frontier. `hint` means a targeted round. */
 export type CrawlSource = "sitemap" | "link" | "hint";
 
 /** A form as the crawler is allowed to see it: labels and the action path, never a value. */
@@ -21,7 +16,6 @@ export interface FormSummary {
   /** Same-origin action path, or "" when the form posts to itself. */
   action: string;
   method: string;
-  /** Field LABELS only. §13: the embed never fills, submits or reads a field's value. */
   fields: string[];
 }
 
@@ -39,7 +33,6 @@ export interface LinkOut {
   text: string;
 }
 
-/** One crawled page. The field list is §5.2.1's, in its order. */
 export interface PageEntry {
   url: string;
   title: string;
@@ -50,7 +43,7 @@ export interface PageEntry {
   text: string;
   /** Same-origin URLs this page links to. */
   linksIn: string[];
-  /** Off-origin links, recorded so the agent can mention them. Never fetched (§5.2.1). */
+  /** Off-origin links, recorded so the agent can mention them. Never fetched. */
   linksOut: LinkOut[];
   forms: FormSummary[];
   landmarks: Landmark[];
@@ -64,7 +57,7 @@ export interface PageEntry {
   source: CrawlSource;
 }
 
-/** One line of the site map the agent gets at the top of its context (§5.2.2). */
+/** One line of the site map the agent gets at the top of its context. */
 export interface SiteMapLine {
   path: string;
   title: string;

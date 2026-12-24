@@ -1,5 +1,5 @@
 /**
- * SUBSCRIBING THIS BROWSER FOR NOTIFICATIONS (§5.7) — and where the key comes from.
+ * SUBSCRIBING THIS BROWSER FOR NOTIFICATIONS — and where the key comes from.
  *
  * `PushManager.subscribe()` takes an `applicationServerKey`: the PUBLIC half of a VAPID keypair. A
  * subscription is minted AGAINST that key, so a key introduced later invalidates every subscription
@@ -21,12 +21,6 @@
  * cached global would leave the button disabled a round behind the answer.
  *
  * ── WHAT IS STILL NOT ON ───────────────────────────────────────────────────────────────────────
- *
- * SENDING. `worker/src/infinite/push.ts` stores subscriptions and every one of its routes answers
- * `"sending": false`; the private half and the sender are a later round. So subscribing is real as
- * soon as a key exists — it takes a real permission and mints a real subscription — and the panel
- * says out loud that nothing will arrive yet, reading `sending` from the answer rather than from a
- * belief of its own.
  *
  * ── AND THE THING iOS MAKES US SAY ─────────────────────────────────────────────────────────────
  *
@@ -77,13 +71,29 @@ export function pushPossible(fromCard?: string | null): boolean {
   return !!vapidPublicKey(fromCard) && pushApiAvailable();
 }
 
-/** The sentence to show when it is not possible — the two reasons are not the same problem. */
-export function pushRefusal(fromCard?: string | null): string | null {
+/**
+ * The sentence to show when it is not possible — the two reasons are not the same problem.
+ *
+ * `t` IS OPTIONAL AND DEFAULTS TO THE ENGLISH, the way `retentionSentence` takes it (`lib/inbox.ts`).
+ * `OwnerPanel.vue` is deliberately unkeyed (the Languages section records it) and passes nothing;
+ * `InboxPane.vue`, which is keyed, passes `t` — and because the two calls below wrap a plain string
+ * literal, `scripts/i18n-keys.mjs` reads both sentences out of this file and every language file
+ * answers for them. One wording, two panes: the iPhone caveat in particular is a sentence that must
+ * not exist twice, because the second copy is the one that never gets reworded.
+ */
+export function pushRefusal(
+  fromCard?: string | null,
+  t: (text: string) => string = (text) => text,
+): string | null {
   if (!vapidPublicKey(fromCard)) {
-    return "This registry publishes no notification key yet, so there is nothing to subscribe against. It comes with a later worker round.";
+    return t(
+      "This registry publishes no notification key yet, so there is nothing to subscribe against. It comes with a later worker round.",
+    );
   }
   if (!pushApiAvailable()) {
-    return "This browser has no Web Push. On iPhone, add this app to the Home Screen first — iOS delivers notifications only to an installed app.";
+    return t(
+      "This browser has no Web Push. On iPhone, add this app to the Home Screen first — iOS delivers notifications only to an installed app.",
+    );
   }
   return null;
 }

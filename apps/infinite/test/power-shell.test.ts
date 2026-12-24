@@ -3,6 +3,7 @@ import { MemoryFs } from "@00/agent-fs";
 import {
   BuiltinShell,
   GIT_REMOTE_LINE,
+  browserLabel,
   NO_NODE_LINE,
   expandSet,
   parse,
@@ -33,7 +34,11 @@ async function seed(): Promise<void> {
   await fs.writeFile("workspace/projects/site/app.js", "console.log(1)\n");
   // Outside the sandbox on purpose: the agent's own record, which nothing here may reach.
   await fs.writeFile("vault.json", '{"secret":true}');
-  shell = new BuiltinShell(fs, { now: () => new Date("2026-09-10T11:22:33Z") });
+  shell = new BuiltinShell(fs, {
+    now: () => new Date("2026-09-10T11:22:33Z"),
+    agent: () => ({ id: "ag_7k2", displayName: "Nova" }),
+    browser: "Safari",
+  });
 }
 
 async function run(command: string): Promise<{ out: string; err: string; code: number }> {
@@ -476,5 +481,152 @@ describe("git, delegated", () => {
     const r = await bare.exec("git status", { cwd: "workspace" });
     expect(r.exitCode).toBe(127);
     expect(r.stderr).toContain("no git backend");
+  });
+});
+
+
+/**
+ * WHAT THE AGENT IN THE TAB COULD NOT DO (2026-09-18).
+ *
+ * An agent living in the Mini wrote its own notes about this shell, and four of its entries were
+ * this shell's fault rather than its own: `2>` and `2>&1` were not lexed, so `ls -la 2>/dev/null`
+ * answered `ls: 2: No such file or directory` and the note read "ls -la is broken"; `command -v`,
+ * the thing a careful script probes with, was not a command; `id`, `whoami` and `uname` — the three
+ * questions you ask a shell you have just met — were all `command not found`; and `help | head -20`
+ * failed because the count in `head -20` was read as a filename.
+ */
+describe("stderr has a descriptor", () => {
+  it("2> sends only stderr to a file, and leaves stdout alone", async () => {
+    const r = await run("ls notes.txt nope 2> errors.txt");
+    expect(r.out).toBe("notes.txt\n");
+    expect(r.err).toBe("");
+    expect(await fs.readText("workspace/errors.txt")).toContain("nope: No such file or directory");
+  });
+
+  it("2>> appends to it", async () => {
+    await run("ls nope 2> errors.txt");
+    await run("ls also-nope 2>> errors.txt");
+    const written = await fs.readText("workspace/errors.txt");
+    expect(written).toContain("nope:");
+    expect(written).toContain("also-nope:");
+  });
+
+  it("2>&1 folds stderr into stdout, so it pipes", async () => {
+    const r = await run("ls nope 2>&1");
+    expect(r.out).toContain("No such file or directory");
+    expect(r.err).toBe("");
+    expect((await run("ls nope 2>&1 | wc -l")).out).toBe("1\n");
+  });
+
+  it("> out 2>&1 puts both in the file, whatever order they are written in", async () => {
+    await run("ls notes.txt nope > both.txt 2>&1");
+    const written = await fs.readText("workspace/both.txt");
+    expect(written).toContain("notes.txt");
+    expect(written).toContain("nope: No such file");
+  });
+
+  it("2>/dev/null is silence and not a file called dev/null", async () => {
+    const r = await run("ls -la 2>/dev/null");
+    expect(r.err).toBe("");
+    expect(r.out).toContain("AGENTS.md");
+    expect(await fs.stat("workspace/dev/null")).toBeNull();
+    expect(await fs.stat("workspace/dev")).toBeNull();
+  });
+
+  it("all four spellings of ls still list, with -a showing the dotfile", async () => {
+    expect((await run("ls -l")).out).toContain("AGENTS.md");
+    expect((await run("ls -a")).out).toContain(".hidden");
+    for (const command of ["ls -la", "ls -al", "ls -la .", "ls -l -a"]) {
+      const r = await run(command);
+      expect(r.code, command).toBe(0);
+      expect(r.err, command).toBe("");
+      expect(r.out, command).toContain(".hidden");
+      expect(r.out, command).toMatch(/^- +\d+ /m);
+    }
+  });
+
+  it("keeps a digit that is a word: `echo 2 > f` writes a 2", async () => {
+    await run("echo 2 > two.txt");
+    expect(await fs.readText("workspace/two.txt")).toBe("2\n");
+    expect(tokenize("ls nope 2>&1")).toEqual([
+      { kind: "word", text: "ls", quoted: false },
+      { kind: "word", text: "nope", quoted: false },
+      { kind: "op", op: "2>&1" },
+    ]);
+  });
+});
+
+describe("the three questions you ask a shell you have just met", () => {
+  it("id names the agent this shell belongs to", async () => {
+    expect((await run("id")).out).toBe("agent ag_7k2 (Nova)\n");
+    // A shell told nothing still answers something true.
+    const bare = new BuiltinShell(fs);
+    expect((await bare.exec("id", { cwd: "workspace" })).stdout).toBe("agent\n");
+  });
+
+  it("whoami and uname answer plainly, with the browser this page is in", async () => {
+    expect((await run("whoami")).out).toBe("agent\n");
+    expect((await run("uname")).out).toBe("00-mini Safari\n");
+  });
+
+  it("browserLabel names the browser and never the user-agent string", () => {
+    expect(browserLabel("Mozilla/5.0 (Macintosh) AppleWebKit/605 Version/18.0 Safari/605.1.15")).toBe("Safari");
+    expect(browserLabel("Mozilla/5.0 Chrome/140.0.0.0 Safari/537.36")).toBe("Chrome");
+    expect(browserLabel("Mozilla/5.0 Chrome/140 Safari/537.36 Edg/140")).toBe("Edge");
+    expect(browserLabel("Mozilla/5.0 Firefox/142.0")).toBe("Firefox");
+    expect(browserLabel(null)).toBe("browser");
+  });
+
+  it("command -v is which under its other name", async () => {
+    expect((await run("command -v grep")).out).toBe("grep: shell builtin\n");
+    expect((await run("which grep")).out).toBe("grep: shell builtin\n");
+    const missing = await run("command -v nothing-here");
+    expect(missing.code).toBe(1);
+    expect(missing.err).toContain("not found");
+    // The refusals keep their sentence through both doors.
+    expect((await run("command -v python")).err).toContain("no Python");
+  });
+
+  it("says what it cannot do instead of pretending, for command's other form", async () => {
+    const r = await run("command ls");
+    expect(r.code).toBe(1);
+    expect(r.err).toContain("no shell functions and no PATH here to bypass");
+  });
+});
+
+describe("head and tail count in every spelling", () => {
+  it("takes -20, -n20 and -n 20 alike", async () => {
+    await run("printf x > /dev/null");
+    expect((await run("head -2 notes.txt")).out).toBe("beta\nalpha\n");
+    expect((await run("head -n2 notes.txt")).out).toBe("beta\nalpha\n");
+    expect((await run("head -n 2 notes.txt")).out).toBe("beta\nalpha\n");
+    expect((await run("tail -1 notes.txt")).out).toBe("gamma\n");
+  });
+
+  it("pipes help through head, which is how the agent first read it", async () => {
+    const r = await run("help | head -3");
+    expect(r.code).toBe(0);
+    expect(r.err).toBe("");
+    expect(r.out.split("\n")).toHaveLength(4);
+    expect(r.out).toContain("browser shell");
+  });
+
+  it("points a bundler at the one this tab has, and tsc at the Mac", async () => {
+    const vite = await run("vite build");
+    expect(vite.code).toBe(127);
+    expect(vite.err).toContain("bundle <entry> -o <out.js>");
+    // `tsc` is not a bundler: esbuild strips types, it does not check them, so nothing is offered.
+    const tsc = await run("tsc");
+    expect(tsc.err).toContain(NO_NODE_LINE);
+    expect(tsc.err).not.toContain("bundle <entry>");
+  });
+
+  it("help names the new ones and the limits it has", async () => {
+    const help = (await run("help")).out;
+    expect(help).toContain("command -v");
+    expect(help).toContain("uname");
+    expect(help).toContain("2>&1");
+    expect(help).toContain("Not POSIX");
+    expect(help).toContain("bundle app.ts -o out.js");
   });
 });

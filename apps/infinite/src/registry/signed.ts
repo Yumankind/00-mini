@@ -1,5 +1,5 @@
 /**
- * THE SIGNED REQUEST — five lines, four headers, one signature (moltworker `docs/infinite/API.md` §1).
+ * THE SIGNED REQUEST — five lines, four headers, one signature.
  *
  * Every owner call to the registry carries a signature over its OWN method, path, timestamp, body
  * and nonce. There are no cookies and no bearer tokens on that surface at all, which is what lets
@@ -21,15 +21,6 @@
  *     (`e3b0c442…`) rather than an empty field, so "no body" and "the field is missing" are
  *     different strings and neither substitutes for the other.
  *   · NONCE is ours, 8–64 characters, single-use per app inside the window (`replayed_signature`).
- *
- * ── THE FIFTH LINE IS WHY THIS FILE IS NOT §24'S ───────────────────────────────────────────────
- *
- * sponsoredtokens' developer-apps §24 latches replays on the signature itself, arguing it is unique
- * by construction because ECDSA's `k` is random. That is true of P-256 and FALSE of ed25519, which
- * is deterministic by design (RFC 8032): this key signing the same method, path, timestamp and body
- * produces the same 64 bytes every time, so a signature latch would refuse an owner's second
- * identical request inside one second — two panel refreshes, a retry after a dropped connection — as
- * a replay. Hence a caller-chosen nonce, hence a fifth line, hence `X-Infinite-Nonce`.
  *
  * ── BINARY BODIES ──────────────────────────────────────────────────────────────────────────────
  *
@@ -130,7 +121,7 @@ export async function signedHeaders(input: SignInput): Promise<Record<string, st
 }
 
 /**
- * THE CLAIM MESSAGE, which is NOT a signed request (§5.4).
+ * THE CLAIM MESSAGE, which is NOT a signed request.
  *
  * `appId ‖ origin ‖ nonce`, plain concatenation, no separators — `registry.ts::claimApp` builds
  * `` `${app.id}${origin}${nonce}` `` and verifies against that string and no other. Two things about

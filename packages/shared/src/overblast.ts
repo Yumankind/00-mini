@@ -94,9 +94,6 @@ export interface OverblastKnowledgeConflict {
 // ---------------------------------------------------------------------------
 
 /**
- * The families that travel. A new one is a row in the engine's kind table and a value here — see
- * `entity-sync.ts` and the P3 section of `docs/local-entities.md`.
- *
  * The two group families are here and their rows exist, but the workspace half of their doors does
  * NOT yet: until it ships, both routes answer 404, the loop parks the kind on its backoff ladder and
  * says so on the status route. That is the honest shape for a contract whose two sides land in
@@ -332,6 +329,67 @@ export interface OverblastHostingRefused {
 }
 
 // ---------------------------------------------------------------------------
+// Moving the MAIN agent to the cloud (upload, or a `full` burst): what happens to its channels
+// ---------------------------------------------------------------------------
+
+/** An Overblast channel whose answerer changes hands: the local light agent stops, the workspace's
+ *  cloud auto-reply starts (the flip runs first, as part of the move). */
+export interface CloudMovePlanMove {
+  channel: string;
+  from: "local-light-agent";
+  to: "overblast-cloud";
+  label: string;
+  toLabel: string;
+}
+
+/** A Mac-only channel that PAUSES while the main agent lives in the cloud (kept installed, recorded in
+ *  `profile.pausedChannels`, answered by nobody until the agent comes home). */
+export interface CloudMovePlanPause {
+  channel: string;
+  label: string;
+  why: string;
+  /** An Overblast channel that could reach the same kind of people — a suggestion, never applied. */
+  equivalent?: string;
+}
+
+/**
+ * `GET /api/cloud/agents/:id/channel-plan`, and the `plan` of a 409 `needsConfirm: "channels"`.
+ *
+ * `converts` is ALWAYS EMPTY and kept only so clients that read it keep working: a personal Telegram
+ * or WhatsApp account and the workspace's Overblast account are different identities, so nothing a
+ * Mac-only channel's contacts write can be "converted" onto the workspace. Such a channel pauses, and
+ * its pause carries the Overblast `equivalent` as a suggestion.
+ */
+export interface CloudMovePlan {
+  moves: CloudMovePlanMove[];
+  pauses: CloudMovePlanPause[];
+  converts: [];
+  /** Overblast channels whose answerer does NOT change (already hosted, or answering nothing). */
+  keeps: string[];
+  /** True when the move runs the public-agent flip (local → Overblast cloud) before anything else. */
+  flipsPublic: boolean;
+}
+
+/** The move needs the operator to acknowledge the plan (body flag `acceptChannelPlan: true`). */
+export interface CloudMoveNeedsChannels {
+  ok: false;
+  needsConfirm: "channels";
+  error: string;
+  plan: CloudMovePlan;
+}
+
+/** The public-agent flip the move runs first needs its own confirmation (body flag
+ *  `acceptSendMode: true`): the cloud sends directly, and these channels were not on "send". */
+export interface CloudMoveNeedsModes {
+  ok: false;
+  needsConfirm: "modes";
+  error: string;
+  channels: { channel: string; mode: string }[];
+  warnings: string[];
+  plan: CloudMovePlan;
+}
+
+// ---------------------------------------------------------------------------
 // The backup: a dated copy of what the platform holds
 // ---------------------------------------------------------------------------
 
@@ -345,9 +403,7 @@ export interface OverblastBackupSkip {
 }
 
 /** `POST /api/agents/:id/overblast/backup` — an on-demand, dated archive of the workspace's data.
- *
- *  Never read back by the engine (docs/cloud-public-agent.md, "Overblast keeps its data"): the
- *  platform stays the source of truth and this is a copy an operator can keep, read or hand over. */
+ */
 export interface OverblastBackupResult {
   ok: true;
   /** Absolute path of the folder that was written. */
@@ -482,7 +538,10 @@ export const TOKENS_PER_IMAGE = 1290;
  */
 export const CLOUD_CREDIT_VIDEO_MODELS: { id: string; label: string; note: string; needsImage: boolean }[] = [
   { id: "seedance-1-lite", label: "Seedance 1 Lite", note: "cheap default — 4–12s, prompt or start frame", needsImage: false },
-  { id: "fal-ltx", label: "LTX Video", note: "the cheapest clip there is — fixed length, silent", needsImage: false },
+  // `ltx-video` since 2026-10-01 (it was `fal-ltx`, the host's name). A worker that only knows the old
+  // id refuses this one by name, and the engine asks again under the old spelling
+  // (apps/00d/src/cloud-brain.ts, HOUSE_VIDEO_RENAMES).
+  { id: "ltx-video", label: "LTX Video", note: "the cheapest clip there is — fixed length, silent", needsImage: false },
   { id: "kling-v2.5-turbo-pro", label: "Kling 2.5 Turbo Pro", note: "fast and sharp — 5s or 10s, start+end frame", needsImage: false },
   { id: "ltx-2-fast", label: "LTX-2 Fast", note: "long-form — up to 20s at 1080p, with sound", needsImage: false },
   { id: "veo-3.1-fast", label: "Google Veo 3.1 Fast", note: "premium motion at the fast tier — 4/6/8s", needsImage: false },
@@ -558,6 +617,21 @@ export const OVERBLAST_TOOLS = [
     label: "playbook list",
     hint: "Read which conversation programs this workspace has, and the latest version of each.",
   },
+  {
+    name: "overblast_website",
+    label: "website chat",
+    hint:
+      "Run the chat on your website: its snippet and settings, the sites it answers on, visitors and " +
+      "stats, the messages visitors left, and handing a conversation to a person. Opening it to anyone, " +
+      "allowing a site and replying to a visitor wait for your yes.",
+  },
+  {
+    name: "overblast_business",
+    label: "hours, menu and branding",
+    hint:
+      "Edit the opening hours, the menu and the branding the website chat answers from, and read the " +
+      "payments customers made. Menu changes wait for your yes; it never makes payment links or refunds.",
+  },
 ] as const;
 
 export type OverblastToolName = (typeof OVERBLAST_TOOLS)[number]["name"];
@@ -594,9 +668,6 @@ export interface SpendProposal {
   amount_cents: number;
   currency: string;
   reason: string;
-  /** JSON string of whatever the supplier needs to be paid ({iban, link, reference}), or null. A
-   *  string, not an object: it is captured text the worker stores verbatim, so a reader parses it
-   *  defensively rather than trusting a shape. */
   payment_details_json: string | null;
   status:
     | "proposed"
@@ -778,7 +849,7 @@ export interface TaskShareMeta {
 // ── Entity objects: the shape a task IS, wherever it lives ───────────────────────────────────────
 //
 // The worker mirrors every task and template into its bucket as a folder with an `object.json` at the
-// top (`computers/{cid}/tasks/{taskId}/object.json`, see moltworker `entity-r2.ts`). The engine writes
+// top. The engine writes
 // the SAME document into a local agent's workspace — `workspace/tasks/{uuid}/object.json` — for agents
 // that have no Overblast workspace behind them. One shape, two homes.
 //
@@ -852,6 +923,103 @@ export interface TaskTemplateSnapshot {
   fields: Array<{ fieldId: string; label: string; type: string; value: unknown }>;
 }
 
+// ── Task pricing, as the worker answers it ─────────────────────────────────────
+//
+// The worker's `TaskPricing` / `TaskPricingItem`,
+// written down here for the readers on this side: the engine's task-pricing view, its money tools and
+// the web app's ledger. Every total comes from the worker's one function (`pricing.ts::priceTask`), so
+// nothing here computes one; these are the names a reader may rely on. The two key lists below are
+// what `apps/00d/test/task-pricing-wire.test.ts` holds against the worker's interfaces when the sibling
+// checkout is present, so a field the worker adds or drops fails there by name.
+//
+// `discount` is gone (2026-09-29): it was never applied to any total, and a reader that showed it
+// showed money nobody was charged or refunded.
+
+/** Money as the worker stores a price: `amount` in the currency's smallest unit, `currency` lower case. */
+export interface TaskMoneyWire {
+  amount: number;
+  currency: string;
+}
+
+/** A line is priced, waiting for a person to price it, or priced by a person's quote. */
+export type TaskPricingLineStatus = "calculated" | "pending_quote" | "quoted";
+
+/** One priced line. `components` and the legacy single-component fields are carried as the worker
+ *  sends them; a reader shows `totalPrice` and never re-adds components. */
+export interface TaskPricingItemWire {
+  catalogItemId: string;
+  catalogItemName: string;
+  sectionName?: string;
+  components?: Record<string, unknown>;
+  pricingType?: string;
+  quantity?: number;
+  unitPrice?: TaskMoneyWire;
+  durationMinutes?: number;
+  /** Absent while the line is `pending_quote`. Includes `taxAmount` when `taxInclusive`, not otherwise. */
+  totalPrice?: TaskMoneyWire;
+  status: TaskPricingLineStatus;
+  /** The customer's option picks. They survive every re-price, so a writer need not restate them. */
+  selectedModifiers?: Array<{ groupId: string; optionIds: string[] }>;
+  /** The rate this line was taxed at, as a fraction (0.23 for 23%): the item's own, else the catalogue's. */
+  taxRate?: number;
+  /** True: `totalPrice` already contains `taxAmount`. False: the tax is added on top. */
+  taxInclusive?: boolean;
+  /** The line's tax, rounded once. */
+  taxAmount?: TaskMoneyWire;
+  stripeInvoiceItemId?: string;
+}
+
+/** A task's price. `total = subtotal + taxAmount`, with `subtotal` net of tax. */
+export interface TaskPricingWire {
+  items: TaskPricingItemWire[];
+  subtotal?: TaskMoneyWire;
+  taxAmount?: TaskMoneyWire;
+  total?: TaskMoneyWire;
+  needsQuote: boolean;
+  quotedBy?: string;
+  quotedAt?: string;
+  quoteExpiresAt?: string;
+  /** Stamped by the first payment link. A locked price is never re-priced by `refresh-pricing`. */
+  priceLockedAt?: string;
+  /** A stated quote no line carries: untaxed, already inside `subtotal` and `total`. */
+  quotedAmount?: TaskMoneyWire;
+  currency: string;
+  paidAmount?: TaskMoneyWire;
+  paymentStatus?: string;
+  paymentStatusUpdatedAt?: string;
+  stripeInvoiceId?: string;
+  stripePaymentIntentId?: string;
+}
+
+/** One line a writer sends. Picks left out keep the ones the line already has. */
+export interface TaskPricingInputItemWire {
+  catalogItemId: string;
+  quantity?: number;
+  selectedModifiers?: Array<{ groupId: string; optionIds: string[] }>;
+  templateItemId?: string;
+}
+
+/** Every key of {@link TaskPricingWire}, for the drift guard. */
+export const TASK_PRICING_WIRE_KEYS = [
+  "items", "subtotal", "taxAmount", "total", "needsQuote", "quotedBy", "quotedAt", "quoteExpiresAt",
+  "priceLockedAt", "quotedAmount", "currency", "paidAmount", "paymentStatus", "paymentStatusUpdatedAt",
+  "stripeInvoiceId", "stripePaymentIntentId",
+] as const satisfies ReadonlyArray<keyof TaskPricingWire>;
+
+/** Every key of {@link TaskPricingItemWire}, for the drift guard. */
+export const TASK_PRICING_ITEM_WIRE_KEYS = [
+  "catalogItemId", "catalogItemName", "sectionName", "components", "pricingType", "quantity", "unitPrice",
+  "durationMinutes", "totalPrice", "status", "selectedModifiers", "taxRate", "taxInclusive", "taxAmount",
+  "stripeInvoiceItemId",
+] as const satisfies ReadonlyArray<keyof TaskPricingItemWire>;
+
+// The other direction: a key added to either interface and not to its list fails to compile here.
+type MissingKeys<T, L extends ReadonlyArray<keyof T>> = Exclude<keyof T, L[number]>;
+const _pricingKeysComplete: [MissingKeys<TaskPricingWire, typeof TASK_PRICING_WIRE_KEYS>] extends [never] ? true : never = true;
+const _itemKeysComplete: [MissingKeys<TaskPricingItemWire, typeof TASK_PRICING_ITEM_WIRE_KEYS>] extends [never] ? true : never = true;
+void _pricingKeysComplete;
+void _itemKeysComplete;
+
 /**
  * A TASK, as stored in its folder's `object.json`.
  *
@@ -887,8 +1055,10 @@ export interface TaskObject {
   assignedToId?: string | null;
   assignedToIds?: string[];
   assignedAssets?: Array<{ assetId: string; assetName: string; units: number }>;
-  /** Workspace-resolved pricing. Carried opaquely: a local agent has no catalog to resolve against,
-   *  and inventing a second pricing model here would be the drift this shape exists to prevent. */
+  /** Workspace-resolved pricing, the worker's shape ({@link TaskPricingWire}) when the worker filled it.
+   *  Typed `unknown` on the stored document all the same: a local agent has no catalog to resolve against
+   *  and never writes one, and a folder synced from an older worker may hold an older shape, so a reader
+   *  narrows it rather than trusting it. */
   taskPricing?: unknown;
   status?: string;
   priority?: string;
@@ -1010,7 +1180,24 @@ export const TASK_TEMPLATE_FIELD_TYPE_ALIASES: Readonly<Record<string, TaskTempl
   table: "repeatable_group",
   // Author convenience, new in the same pass.
   address: "location",
+  // The Overblast app's "Date & time range". Not a second value
+  // shape: a `date_range` already holds two full timestamps. What the word adds is that the range is
+  // picked WITH times of day, which the worker keeps as `withTime: true` on the `date_range` field; a row
+  // still stored with the word reads the same through {@link taskTemplateFieldWantsTime}.
+  datetime_range: "date_range",
 };
+
+/**
+ * Whether a range question is answered with times of day: `withTime: true`, or a field still stored
+ * with the app's word `datetime_range`. False for every other type. The worker's `fieldWantsTime`,
+ * because a form that draws day pickers for a question the platform validates as needing times earns
+ * the refusal "needs a time of day on both the start and the end" for an answer the person gave right.
+ */
+export function taskTemplateFieldWantsTime(field: { type?: unknown; withTime?: unknown } | null | undefined): boolean {
+  if (!field || normalizeTaskTemplateFieldType(field.type) !== "date_range") return false;
+  if (field.withTime === true) return true;
+  return typeof field.type === "string" && field.type.trim().toLowerCase() === "datetime_range";
+}
 
 /**
  * The canonical type for a caller-supplied `type`, or `null` when nothing sane maps to it.
@@ -1176,7 +1363,7 @@ export function taskTemplateSectionsHint(): string {
   return (
     "the form itself, as the platform's own template shape — an array of sections, each " +
     "{ id, label, description?, repeatable?, audience?, fields: [{ id, label, type, required?, " +
-    "help?, options?, min?, max?, audience? }] }. Field types: " +
+    "help?, options?, min?, max?, withTime?, audience?, advanced? }] }. Field types: " +
     TASK_TEMPLATE_FIELD_TYPES.join(", ") +
     " (older spellings such as " +
     Object.keys(TASK_TEMPLATE_FIELD_TYPE_ALIASES).slice(0, 4).join(", ") +
@@ -1188,7 +1375,12 @@ export function taskTemplateSectionsHint(): string {
     "submission; put it on a section and its fields inherit it. `min`/`max` are ONE pair whose " +
     "meaning the type decides (characters for text, the value for numbers, entries for tags and " +
     "multi_options, FILES for uploads, rows for a repeatable) — dates and single-choice fields read " +
-    "neither. An options or multi_options field MUST carry its `options`, and `min` above `max` is " +
+    "neither. A date_range picked with times of day (arrival 10:00 to departure 18:00, not just days) " +
+    "carries `withTime: true`, and its answers then need a time on both ends. " +
+    "`advanced: true` marks a question most tasks do not need: every form tucks it under its " +
+    "section's \"More options\" (a required one is always shown); keep the few questions nearly every " +
+    "task needs unmarked. " +
+    "An options or multi_options field MUST carry its `options`, and `min` above `max` is " +
     "refused. The platform validates all of this and answers with every problem it found, so send " +
     "your best attempt rather than a minimal one; its full generated reference is at " +
     "GET /docs/task-templates."
@@ -1208,6 +1400,12 @@ export interface TaskTemplateField {
   min?: number;
   max?: number;
   pattern?: string;
+  /** `date_range` only: the range is picked with times of day, so a form draws time pickers and each end
+   *  of the answer carries a time. Absent or false: days. Read it through
+   *  {@link taskTemplateFieldWantsTime}, which also answers for a field stored as `datetime_range`. */
+  withTime?: boolean;
+  /** Not needed for most tasks: every form tucks it under its section's "More options". A presentation hint, no validation; a `required` question is shown whatever it says. */
+  advanced?: boolean;
   options?: Array<{ value: string; label: string }>;
   accept?: string[];
   maxFileSize?: number;
@@ -1328,14 +1526,23 @@ export const WORKSPACE_CAPABILITY = {
   TEMPLATES_WRITE: "templates.write",
   DOCUMENTS_READ: "documents.read",
   CONVERSATIONS_READ: "conversations.read",
-  SOCIAL_DM_SEND: "social.dm.send",
+  /** The worker's name since Phase C3 (`social.dm.start`); `social.dm.send` was never on the card, so
+   *  a member's app checking it never saw a DM grant (fixed 2026-09-22). */
+  SOCIAL_DM_START: "social.dm.start",
   EMAIL_SEND: "email.send",
   CALLS_MAKE: "calls.make",
+  /** See every call in the workspace; without it a member sees only calls they placed (2026-09-22). */
+  CALLS_READ_ALL: "calls.read_all",
   AI_CREDITS: "ai.credits",
   ASK_MAIN_AGENT: "ask.main_agent",
   WEBCHAT_LINKS_CREATE: "webchat.links.create",
   PUBLIC_AGENT_SERVE: "public_agent.serve",
   CLOUD_BURST: "cloud.burst",
+  /** Approve, decline and settle the workspace's spend proposals; a per-person option (2026-09-22). */
+  PAYMENTS_APPROVE: "payments.approve",
+  /** Text customers from the workspace's SIM line: managers by
+   *  default, members by grant. A member's key also needs the `phone:text` scope. */
+  PHONE_TEXT: "phone.text",
 } as const;
 
 export type WorkspaceCapability = (typeof WORKSPACE_CAPABILITY)[keyof typeof WORKSPACE_CAPABILITY];

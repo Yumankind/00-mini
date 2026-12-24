@@ -1,5 +1,3 @@
-// The live transfer, end to end, with no browser and no network — docs/HANDOFF-infinite-agent.md §7.1.
-//
 // The channel is a pair of arrays: everything WebRTC lives in the PWA behind `TransferChannel`, and
 // what is left is a protocol, which is exactly the kind of thing a node runner can hold to account.
 // The round trip below is NOT a mock of the bundle: it exports a scaffolded agent for real, moves the

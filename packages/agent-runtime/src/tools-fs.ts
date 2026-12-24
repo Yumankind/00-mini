@@ -34,7 +34,7 @@
  * │ trace, which is why it is the tier `high-risk` was defined for and never used.                │
  * └───────────────────────────────────────────────────────────────────────────────────────────────┘
  */
-import type { AgentFs } from "@00/agent-fs";
+import { stillSetupPlaceholder, type AgentFs } from "@00/agent-fs";
 import type { ImagePart } from "@00/agent-models";
 import type { PermissionTier, Tool, ToolContext } from "./api.js";
 import { globToRegExp, relativeToSandbox, resolveInSandbox } from "./sandbox.js";
@@ -248,7 +248,14 @@ export function writeTool(seen: SeenFiles = new SeenFiles()): Tool {
       const content = typeof args.content === "string" ? args.content : "";
       const existing = await ctx.fs.stat(path);
       if (existing?.kind === "dir") return fail(`${relativeToSandbox(ctx.sandbox, path)} is a directory.`);
-      if (existing && !seen.has(path)) {
+      // A FILE STILL HOLDING ITS SETUP PLACEHOLDER MAY BE REPLACED UNREAD (2026-09-17). The rule
+      // above exists so a model never replaces something it cannot describe; the scaffold's
+      // `_( ... onboarding ... )_` line is the one content the interview is told to replace, and
+      // nothing is lost by it. Gemma 4 E4B, refused here on its first write, read the three files,
+      // apologised twice and declared setup done without writing; the exemption takes that detour
+      // out of every first run.
+      const placeholder = existing?.kind === "file" && !seen.has(path) ? stillSetupPlaceholder(await ctx.fs.readText(path).catch(() => "")) : false;
+      if (existing && !seen.has(path) && !placeholder) {
         return fail(
           `Refusing to overwrite ${relativeToSandbox(ctx.sandbox, path)} without reading it first — ` +
             `call the read tool on this file to see what you'd replace, then write again. ` +
@@ -520,12 +527,6 @@ export function findTool(): Tool {
 
 // ── read_public (light agent only) ──────────────────────────────────────────────────────────────
 
-/**
- * The ONE bridge from the operator's private workspace to an untrusted conversation
- * (docs/agent-layout.md, "Trust & isolation"). Named, capped and read-only exactly as the engine's
- * `buildReadPublicTool` — including the 20 000-character cap, so an operator who drops a large file
- * into `public/` gets the same answer on both hosts.
- */
 export function readPublicTool(publicDir = "workspace/public"): Tool {
   return {
     tier: "safe",

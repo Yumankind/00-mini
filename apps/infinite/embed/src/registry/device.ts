@@ -1,9 +1,5 @@
 /**
- * THE VISITOR'S DEVICE KEY — a non-extractable P-256 keypair, and the five lines it signs (§6.2).
- *
- * §5.6 names this exactly: "the visitor's device key is the sponsoredtokens one (§6.2); before the
- * app is linked to one, a per-site P-256 key registered here with the same Origin check and the
- * same per-IP cap". This file is the browser half of the worker's `devices.ts`.
+ * THE VISITOR'S DEVICE KEY — a non-extractable P-256 keypair, and the five lines it signs.
  *
  * WHY NON-EXTRACTABLE. `generateKey(…, false, ["sign"])` gives back a private key that no script —
  * ours, the host page's, an injected one — can ever read out. It lives in IndexedDB as a
@@ -12,13 +8,6 @@
  * inside this one origin's storage partition. The public half is always exportable regardless of
  * that flag (WebCrypto says so for generated key pairs), which is what makes registration possible
  * at all.
- *
- * WHY THE CANONICAL STRING IS FIVE LINES AND NOT FOUR. The worker's `signed-request.ts` sets out
- * the argument: §24 latched replays on the signature itself, which is unique by construction for
- * ECDSA but NOT for ed25519, which is deterministic — so the owner's link key and this device key
- * both carry a caller-chosen nonce, it is the fifth line, and the latch is keyed on it. One
- * canonical string, two key kinds. `test/embed/registry-device.test.ts` generates its vectors by
- * importing the worker's own module, so the day either side edits a line the other one fails.
  *
  *     METHOD \n PATH \n TIMESTAMP \n sha256hex(body) \n NONCE
  *

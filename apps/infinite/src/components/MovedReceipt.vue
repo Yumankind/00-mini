@@ -1,14 +1,4 @@
 <script setup lang="ts">
-/**
- * The locked receipt — §7's "the source keeps a locked receipt (name, avatar, when and where it
- * went)", painted instead of the shell.
- *
- * WHY THE AGENT IS STILL HERE AND STILL LOCKED. Deleting it would make a move whose far side quietly
- * failed into an agent nobody has; leaving it running would make two live copies, which is the merge
- * problem §7 exists to avoid. So the bytes stay in OPFS untouched and the SHELL declines to open
- * them. Both ways out are on this screen, and the second one names its own risk rather than hiding
- * behind a disabled button — it is the person's agent and the person's call.
- */
 import { computed, ref } from "vue";
 import TablerIcon from "./TablerIcon.vue";
 import { receiptLine } from "../lib/move.js";
@@ -28,12 +18,6 @@ const chosen = ref<File | null>(null);
 const confirmingUnlock = ref(false);
 
 const receipt = computed(() => moveReceipt.value);
-/**
- * §7.1's road leaves the same receipt with one more fact in it: the agent went over a live channel,
- * not as a file in Downloads. It matters on this screen and nowhere else — "moved to your Mac" and a
- * file name are the wrong sentence for an agent that walked to a phone in the next room, and "look
- * for the file" is advice that will not find anything.
- */
 const wentLive = computed(() => receipt.value?.via === "live");
 const line = computed(() =>
   !receipt.value
@@ -44,7 +28,7 @@ const line = computed(() =>
 );
 const looksWrong = computed(() => chosen.value !== null && !isBundleFilename(chosen.value.name));
 /**
- * What the move did with the vault (§4.5, gap audit A2). Undefined on a receipt written before the
+ * What the move did with the vault. Undefined on a receipt written before the
  * tick existed, and then nothing is said — inventing "your secrets stayed here" for a bundle that may
  * well have carried them is the one answer worse than silence.
  */

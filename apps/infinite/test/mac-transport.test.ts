@@ -1,5 +1,5 @@
 /**
- * The Mac's agent as a brain, on the wire it already speaks (§8.4's second door).
+ * The Mac's agent as a brain, on the wire it already speaks.
  *
  * `packages/agent-models/test/remote.test.ts` pins what a conversation becomes and what a refusal
  * means; this file pins the half that touches the relay: WHICH FRAME IS BUILT, that the answer is

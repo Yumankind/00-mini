@@ -19,7 +19,6 @@ describe("isAppUrl", () => {
   });
 
   it("keeps the app's own deep links, whatever path they arrive on", () => {
-    // §5.4's one-time grant, minted by the admin flow on somebody's site.
     expect(isAppUrl("/?claim=app_123&nonce=abc&origin=https://example.com")).toBe(true);
     // The QR move: `${origin}/?receive#code=<six words>`.
     expect(isAppUrl("/?receive#code=one two three four five six")).toBe(true);

@@ -1,13 +1,4 @@
 /**
- * The passkey half of the vault — docs/HANDOFF-infinite-agent.md §4.5.
- *
- * WHY PRF AND NOT "A PASSKEY LOGIN". A passkey normally proves who you are to a server. Here there is
- * no server and nothing to prove: what the vault needs is a SECRET, and the WebAuthn PRF extension is
- * the only browser API that gives the same 32 bytes back from the same authenticator and the same
- * salt, every time, without ever exposing them to storage. Face or fingerprint each time the person
- * enters, device-bound by construction — which is also why §4.5 says a passkey-wrapped vault cannot
- * travel: those bytes never leave that authenticator, so no bundle can carry them.
- *
  * Everything here feature-detects and returns null rather than throwing on an authenticator that will
  * not do PRF, because the fallback (a password) is a first-class option and not an error path.
  *

@@ -22,6 +22,7 @@ const inspect = ref(false);
 const host = ref<HostState>("off");
 const hostNote = ref<string | null>(null);
 const address = ref<string | null>(null);
+const served = ref(false);
 
 /** The pick the next message will carry, or `null`. */
 export const selection = computed(() => pick.value);
@@ -36,6 +37,20 @@ export const previewAddress = computed(() => address.value);
 
 /** False when this build has no `VITE_PREVIEW_ORIGIN` — the pane then stays on the snapshot road. */
 export const liveAvailable = computed(() => previewHostConfigured());
+
+/**
+ * WHETHER SOMETHING IS ACTUALLY ON THE LIVE FRAME. A host that is up is not a page that is shown: it
+ * is a blank host page whose own status line reads "Ready, waiting for the app to post a folder."
+ * Before this ref existed, the pane showed that frame from the moment the handshake landed, so a
+ * refusal, a throw, or a build still in flight left the person reading the HOST's words instead of
+ * the app's, with the snapshot the app had already built hidden behind it. The frame is shown when a
+ * folder or a port is on it, and not before.
+ */
+export const previewServed = computed(() => served.value);
+
+export function setServed(on: boolean): void {
+  served.value = on;
+}
 
 export function setSelection(next: PickedElement): void {
   pick.value = next;
@@ -77,4 +92,5 @@ export function resetPreviewState(): void {
   host.value = "off";
   hostNote.value = null;
   address.value = null;
+  served.value = false;
 }

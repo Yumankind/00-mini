@@ -10,8 +10,7 @@ import tailwindcss from "@tailwindcss/vite";
 /**
  * WHY A HAND-WRITTEN SERVICE WORKER, AND WHY A PLUGIN AROUND IT.
  *
- * The PWA must serve its own shell offline (docs/HANDOFF-infinite-agent.md §4.1: "0 ms shell paints,
- * offline-capable after this"), and `vite-plugin-pwa` is not installed and is not worth a dependency
+ * The PWA must serve its own shell offline, and `vite-plugin-pwa` is not installed and is not worth a dependency
  * for one precache list. `public/sw.js` is therefore the tracked source, written by hand — but it
  * cannot know the hashed asset names, and a stale precache list is a shell that boots into a blank
  * page after a deploy. So the build substitutes them: this plugin reads the emitted bundle, writes the
@@ -25,7 +24,7 @@ import tailwindcss from "@tailwindcss/vite";
  * working offline from cache with no second request, and rather than a duplicated copy in sw.js
  * because two copies of a rule are one copy of a rule and one bug. Missing marker or missing function
  * = the build FAILS: a shipped worker whose push handler references an undefined name shows nothing,
- * and a browser revokes a subscription that shows nothing (§4.6, gap audit B15).
+ * and a browser revokes a subscription that shows nothing.
  */
 /** The names sw.js calls; each must survive the transpile or the worker is silently broken.
  *  Exported with `inlinePushLib` so test/push-notification.test.ts can run the REAL substitution and
@@ -33,12 +32,13 @@ import tailwindcss from "@tailwindcss/vite";
  *  the one thing that could pass while the build shipped something else. */
 const PUSH_LIB_EXPORTS = ["notificationFor", "clickTarget", "clientToFocus"] as const;
 const PUSH_LIB_MARKER = "//__PUSH_LIB__";
-/** The second inlined module: what a `/~/…` path means (src/lib/virtual-route.ts), for the virtual
- *  ports of docs/HANDOFF-infinite-agent.md §1's terminal row. Same rule as the push one — a marker
- *  that vanished or a function that was renamed FAILS the build, because a fetch handler calling an
- *  undefined name would serve nothing and swallow every `/~/` request on the origin. */
 const ROUTE_LIB_EXPORTS = ["routeFor", "requestUrlFor"] as const;
 const ROUTE_LIB_MARKER = "//__VIRTUAL_ROUTE_LIB__";
+/** The third: what to answer when the network refuses (src/lib/shell-fallback.ts). Same rule again —
+ *  a missing name here is a fetch handler whose catch block calls `undefined`, which is the exact
+ *  shape of the bug it exists to fix (`The FetchEvent for … resulted in a network error response`). */
+const FALLBACK_LIB_EXPORTS = ["isShellNavigation", "shellFallbackFor", "navigableResponse"] as const;
+const FALLBACK_LIB_MARKER = "//__SHELL_FALLBACK_LIB__";
 
 /**
  * Transpile one pure module and drop it in at its marker.
@@ -75,6 +75,10 @@ export async function inlinePushLib(source: string, moduleFile: string): Promise
 
 export async function inlineVirtualRouteLib(source: string, moduleFile: string): Promise<string> {
   return await inlineLib(source, ROUTE_LIB_MARKER, moduleFile, ROUTE_LIB_EXPORTS);
+}
+
+export async function inlineShellFallbackLib(source: string, moduleFile: string): Promise<string> {
+  return await inlineLib(source, FALLBACK_LIB_MARKER, moduleFile, FALLBACK_LIB_EXPORTS);
 }
 
 function serviceWorkerPrecache(): Plugin {
@@ -116,7 +120,8 @@ function serviceWorkerPrecache(): Plugin {
         .replace('"__BUILD_ID__"', JSON.stringify(buildId));
       const withPush = await inlinePushLib(out, resolve(root, "src/lib/push-notification.ts"));
       const withRoutes = await inlineVirtualRouteLib(withPush, resolve(root, "src/lib/virtual-route.ts"));
-      writeFileSync(dest, withRoutes);
+      const withFallback = await inlineShellFallbackLib(withRoutes, resolve(root, "src/lib/shell-fallback.ts"));
+      writeFileSync(dest, withFallback);
     },
   };
 }
@@ -379,8 +384,112 @@ const ISOLATION_HEADERS = {
   "Cross-Origin-Embedder-Policy": "credentialless",
 };
 
+/**
+ * `/e/<ref>.js` IN DEV ONLY — so that `/demo` runs the REAL embed rather than a 404.
+ *
+ * In production the worker answers this path: it looks the ref up and serves the one bundle with the
+ * site's own configuration attached. In dev there is no worker, and `/demo` is a page whose whole point is that the companion in the corner is the shipped `e.js` and not a
+ * mock-up — so a page that silently had no companion would be testing nothing.
+ *
+ * It serves `dist/embed/e.js`, which is what `vite build --config vite.embed.config.ts` writes, and
+ * it refuses anything that is not a ref-shaped name. When that file has not been built yet it falls
+ * through to a 404 rather than inventing a body: the demo then shows no launcher, which is the truth.
+ */
+/**
+ * AND `/m/<name>.js` WITH IT (phase C). The loader fetches its six lazy modules by computed URL
+ * against the product host (`embed/src/modules.ts`) — the registry client, the telemetry batcher, the
+ * bloub renderer, the wizard, the feedback pointer, the pixel emotions. In production the site Worker
+ * serves them with `Cross-Origin-Resource-Policy: cross-origin`; in dev nothing did, so `/demo` had a
+ * widget that could draw a launcher and could not register, report a journey or wear a bloub — all
+ * three failing quietly, because a module that does not load is a refusal and not an exception
+ * (`embed/src/modules.ts`, `loadModule`). Same folder, same rule: built or 404, never invented.
+ */
+function devEmbedRoute(): Plugin {
+  const here = dirname(fileURLToPath(import.meta.url));
+  const file = resolve(here, "dist/embed/e.js");
+  const modules = resolve(here, "dist/embed/m");
+  /**
+   * `/m/<name>.demo.js` — THE DEMO'S TWIN OF A LAZY MODULE, and the only reason this middleware does
+   * more than read a file off disk.
+   *
+   * The shipped bundle and its modules carry an UNROUTABLE registry host, compiled in from
+   * `VITE_INFINITE_API_BASE` which is unset in every build this repo makes
+   * (`embed/src/registry/api-base.ts`). `/demo` runs the real widget against an in-page fake of the
+   * worker (`src/demo/fake-registry.ts`), and it points the widget at it by fetching `e.js` and
+   * replacing that string before running it (`src/demo/embed-host.ts` argues the three roads and why
+   * this is the least dishonest one).
+   *
+   * `e.js` it can do itself. `m/registry.js` it CANNOT: the loader reaches the lazy modules with
+   * `import(url)` (`embed/src/modules.ts`), which does not go through `fetch` and cannot be
+   * intercepted — and those modules import sibling chunks by relative path, so a blob URL is not an
+   * option either. The module has to be patched where it is SERVED.
+   *
+   * UNTIL PHASE D THIS MIDDLEWARE REWROTE EVERY `/m/*.js` AND THE SITE WORKER REWROTE NONE, so the
+   * demo worked here and had no owner view in production — the one divergence between dev and the
+   * deploy, in exactly the feature the page exists to show. Now both serve `/m/<name>.js` UNCHANGED
+   * and both answer a SECOND NAME, `/m/<name>.demo.js`, with the host pointed at the asking origin's
+   * `/infinite-demo`. The rule is one function and it lives with the Worker
+   * (`apps/infinite-site/src/demo-module.ts`, `rewriteForDemo`); this is that rule spelled once more
+   * in the two lines vite can run without a bundler, and `test/demo-module.test.ts` holds the two
+   * spellings to the same answer.
+   *
+   * The substitution is per REQUEST ORIGIN, not a constant, so a dev server on any port and the LAN
+   * https one (`INFINITE_LAN=1`) each get their own. Files on disk are untouched.
+   */
+  const PLACEHOLDER = "https://infinite-registry.invalid/infinite";
+  const DEMO_PREFIX = "/infinite-demo";
+  const pointAtHost = (source: string, host: string | undefined, secure: boolean): Buffer => {
+    if (!host || !source.includes(PLACEHOLDER)) return Buffer.from(source);
+    const base = `${secure ? "https" : "http"}://${host}${DEMO_PREFIX}`;
+    return Buffer.from(source.split(PLACEHOLDER).join(JSON.stringify(base).slice(1, -1)));
+  };
+  return {
+    name: "infinite-dev-embed-route",
+    apply: "serve",
+    configureServer(server) {
+      server.middlewares.use((request, response, next) => {
+        const url = request.url?.split("?")[0] ?? "";
+        const secure = !!(request.socket as { encrypted?: boolean }).encrypted;
+        // The ref alphabet of `registry/ref.ts`, and nothing with a slash or a dot-segment in it.
+        if (/^\/e\/[A-Za-z0-9_-]{1,64}\.js$/.test(url) && existsSync(file)) {
+          response.setHeader("content-type", "text/javascript; charset=utf-8");
+          response.setHeader("cache-control", "no-store");
+          // NOT rewritten: `/demo` fetches this file and patches its own copy, which is what keeps
+          // the tag on every OTHER page of the origin the shipped, unmodified one.
+          response.end(readFileSync(file));
+          return;
+        }
+        // `/m/<name>.demo.js` FIRST, because the plain rule below would otherwise match it and 404 on
+        // a file that is not there under that name.
+        const demo = /^\/m\/([A-Za-z0-9_-]{1,64})\.demo\.js$/.exec(url);
+        const demoFile = demo ? join(modules, `${demo[1]!}.js`) : null;
+        if (demoFile && existsSync(demoFile)) {
+          response.setHeader("content-type", "text/javascript; charset=utf-8");
+          response.setHeader("cache-control", "no-store");
+          response.setHeader("Cross-Origin-Resource-Policy", "cross-origin");
+          response.end(pointAtHost(readFileSync(demoFile, "utf8"), request.headers.host, secure));
+          return;
+        }
+        // The lazy modules, and the shared chunks rollup splits out beside them — flat names only.
+        // SERVED AS THEY WERE BUILT, exactly as the site Worker serves them: a widget anywhere else on
+        // this origin must get the shipped module and never the demo's copy of it.
+        const m = /^\/m\/([A-Za-z0-9_.-]{1,64}\.js)$/.exec(url);
+        const mFile = m ? join(modules, m[1]!) : null;
+        if (mFile && existsSync(mFile)) {
+          response.setHeader("content-type", "text/javascript; charset=utf-8");
+          response.setHeader("cache-control", "no-store");
+          response.setHeader("Cross-Origin-Resource-Policy", "cross-origin");
+          response.end(readFileSync(mFile));
+          return;
+        }
+        next();
+      });
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [vue(), tailwindcss(), serviceWorkerPrecache(), mediapipeWasm(), esbuildWasm(), ortWasm()],
+  plugins: [vue(), tailwindcss(), serviceWorkerPrecache(), mediapipeWasm(), esbuildWasm(), ortWasm(), devEmbedRoute()],
   /**
    * THE NODE RUNTIME IS A MODULE WORKER. `src/power/js-runner.ts` starts one process per `node`
    * command with `new Worker(new URL("./node-runtime-worker.ts", import.meta.url), { type: "module" })`,
@@ -389,7 +498,7 @@ export default defineConfig({
    * it stands on would otherwise be inlined into one file per worker entry.
    */
   worker: { format: "es" },
-  // The owned agent lives on ONE product origin (§3.1: OPFS and the push subscription are per origin),
+  // The owned agent lives on ONE product origin,
   // so the app is always served from the root and every path here is absolute.
   base: "/",
   server: { port: 5273, headers: ISOLATION_HEADERS, ...lanHttps() },

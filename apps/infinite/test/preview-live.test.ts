@@ -50,7 +50,17 @@ import {
 } from "../src/lib/pick.js";
 import { serveMimeFor } from "../src/lib/virtual-route.js";
 import { SELECTION_FENCE, selectionBlock, withSelection } from "../src/power/inspector-context.js";
-import { PREVIEW_SANDBOX, buildFileSet, createPreviewHost, hostUrl, reReadFile } from "../src/power/preview-host.js";
+import {
+  PREVIEW_SANDBOX,
+  buildFileSet,
+  buildPageSet,
+  createPreviewHost,
+  fileOf,
+  folderOf,
+  hostUrl,
+  isWholeWorkspace,
+  reReadFile,
+} from "../src/power/preview-host.js";
 // The two texts the host Worker serves, at / and at /preview-sw.js — both executed at the bottom of
 // this file.
 import { BOOTSTRAP_HTML } from "../../infinite-preview-site/src/bootstrap.js";
@@ -257,6 +267,125 @@ describe("what goes over to the preview host", () => {
     const id = newSiteId();
     expect(id).toMatch(/^[A-Za-z0-9]{1,64}$/);
     expect(newSiteId()).not.toBe(id);
+  });
+});
+
+// ── The page at the top of the workspace ─────────────────────────────────────────────────────────
+
+/**
+ * THE BUG THIS BLOCK HOLDS SHUT. `workspace/index.html` has no folder of its own: its folder is the
+ * workspace, and a walk of that is `docs/`, `uploads/`, every project and the agent's memory. Posting
+ * it was refused on the caps (and, past 5 000 entries, the walk itself gave up), and what the person
+ * saw was the preview HOST's waiting line, because the pane showed its frame the moment the handshake
+ * landed. A page with no folder of its own is now posted BY REFERENCE, and so is a page whose folder
+ * is too big to post.
+ */
+describe("a page with no folder of its own", () => {
+  async function workspaceWithRootPage(): Promise<MemoryFs> {
+    const fs = new MemoryFs();
+    await fs.mkdir("workspace/assets");
+    await fs.mkdir("workspace/docs");
+    await fs.mkdir("workspace/projects/other");
+    await fs.writeFile(
+      "workspace/index.html",
+      [
+        '<link rel="stylesheet" href="assets/app.css" />',
+        '<link rel="icon" href="assets/favicon.ico" />',
+        '<script src="assets/app.js"></script>',
+        '<script src="https://cdn.example/x.js"></script>',
+        '<img src="assets/logo.png" />',
+        '<img src="assets/gone.png" />',
+      ].join("\n"),
+    );
+    await fs.writeFile("workspace/assets/app.css", "body{}");
+    await fs.writeFile("workspace/assets/app.js", "console.log(1)");
+    await fs.writeFile("workspace/assets/logo.png", new Uint8Array([1, 2, 3]));
+    await fs.writeFile("workspace/docs/handbook.md", "# not the page's business");
+    await fs.writeFile("workspace/projects/other/index.html", "<h1>someone else</h1>");
+    await fs.writeFile("workspace/memory.md", "what the agent remembers");
+    return fs;
+  }
+
+  it("knows which folders are the whole workspace", () => {
+    expect(isWholeWorkspace("")).toBe(true);
+    expect(isWholeWorkspace("workspace")).toBe(true);
+    expect(isWholeWorkspace("workspace/projects/site")).toBe(false);
+    expect(folderOf("workspace/projects/site/index.html")).toBe("workspace/projects/site");
+    expect(folderOf("index.html")).toBe("");
+    expect(fileOf("workspace/index.html")).toBe("index.html");
+  });
+
+  it("posts the entry page and the files it names, and nothing else", async () => {
+    const fs = await workspaceWithRootPage();
+    const set = await buildPageSet(fs, "workspace/index.html");
+    expect(set.entry).toBe("index.html");
+    expect(set.files.map((f) => f.site).sort()).toEqual([
+      "assets/app.css",
+      "assets/app.js",
+      "assets/logo.png",
+      "index.html",
+    ]);
+    // The rest of the workspace never leaves the app.
+    expect(set.files.some((f) => f.source?.startsWith("workspace/docs/"))).toBe(false);
+    expect(set.files.some((f) => f.source?.startsWith("workspace/projects/"))).toBe(false);
+    expect(set.files.some((f) => f.source === "workspace/memory.md")).toBe(false);
+    // The MIME is the wire's own, and the bytes are the file's.
+    expect(set.files.find((f) => f.site === "assets/app.css")?.mime).toBe("text/css; charset=utf-8");
+    expect(set.files.find((f) => f.site === "assets/logo.png")?.bytes).toEqual(new Uint8Array([1, 2, 3]));
+  });
+
+  it("serves the page without a reference it cannot find, and says which", async () => {
+    const fs = await workspaceWithRootPage();
+    const set = await buildPageSet(fs, "workspace/index.html");
+    expect(set.missing).toEqual(["assets/gone.png"]);
+    expect(set.plan.refusal).toBeNull();
+    // An absolute URL is left as written: the served page may still fetch it.
+    expect(set.missing).not.toContain("https://cdn.example/x.js");
+    // A <link> that is not a stylesheet is not a reference this follows.
+    expect(set.files.some((f) => f.site === "assets/favicon.ico")).toBe(false);
+  });
+
+  it("refuses by reference too, on the same caps", async () => {
+    const fs = await workspaceWithRootPage();
+    const refused = await buildPageSet(fs, "workspace/index.html", { maxFiles: 2 });
+    expect(refused.plan.refusal).toContain("4 files");
+    expect(refused.files).toEqual([]);
+    expect(refused.missing).toEqual(["assets/gone.png"]);
+  });
+
+  it("cannot serve a reference that climbs above the page, and skips it by name", async () => {
+    const fs = new MemoryFs();
+    await fs.mkdir("workspace/projects/site");
+    await fs.mkdir("workspace/kit");
+    await fs.writeFile("workspace/projects/site/index.html", '<link rel="stylesheet" href="../../kit/a.css" />');
+    await fs.writeFile("workspace/kit/a.css", "body{}");
+    const set = await buildPageSet(fs, "workspace/projects/site/index.html");
+    expect(set.files.map((f) => f.site)).toEqual(["index.html"]);
+    expect(set.plan.skipped).toEqual([{ path: "workspace/kit/a.css", why: "outside the folder" }]);
+  });
+
+  it("is what a refused folder falls back to, with the page still served live", async () => {
+    const fs = new MemoryFs();
+    await fs.mkdir("workspace/projects/site");
+    await fs.writeFile("workspace/projects/site/index.html", '<link rel="stylesheet" href="app.css" />');
+    await fs.writeFile("workspace/projects/site/app.css", "body{}");
+    await fs.writeFile("workspace/projects/site/huge.bin", new Uint8Array(4096));
+
+    const folder = await buildFileSet(fs, "workspace/projects/site", { entry: "index.html", maxBytes: 1024 });
+    expect(folder.plan.refusal).toContain("the live preview posts at most");
+    expect(folder.files).toEqual([]);
+
+    const page = await buildPageSet(fs, "workspace/projects/site/index.html", { maxBytes: 1024 });
+    expect(page.plan.refusal).toBeNull();
+    expect(page.files.map((f) => f.site).sort()).toEqual(["app.css", "index.html"]);
+    expect(page.entry).toBe("index.html");
+  });
+
+  it("gives a folder post no missing list at all", async () => {
+    const fs = new MemoryFs();
+    await fs.mkdir("workspace/site");
+    await fs.writeFile("workspace/site/index.html", '<img src="nope.png" />');
+    expect((await buildFileSet(fs, "workspace/site", { entry: "index.html" })).missing).toEqual([]);
   });
 });
 

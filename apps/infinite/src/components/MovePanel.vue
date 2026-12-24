@@ -1,15 +1,13 @@
 <script setup lang="ts">
 /**
- * Move — §7's two roads, one panel.
- *
- * WHY ONE STEP AT A TIME AND NOT A FORM. On the FILE road (§7.2) steps 3 and 4 leave the browser: a
+ * WHY ONE STEP AT A TIME AND NOT A FORM. On the FILE road steps 3 and 4 leave the browser: a
  * file lands in Downloads, an OS prompt asks whether to open 00, and neither answers back. A form
  * would show five controls of which four are guesses about what has already happened; a sequence
  * shows the one thing to do now and then asks. The code is shown LARGE because the person types it
  * on the other machine — it is read off this screen, not copied through a clipboard both devices
  * share.
  *
- * WHY THE LIVE ROAD (§7.1) IS BESIDE IT AND NOT INSTEAD OF IT. The live road needs both devices
+ * WHY THE LIVE ROAD IS BESIDE IT AND NOT INSTEAD OF IT. The live road needs both devices
  * online and a room service that answers; the file road needs neither and works on a plane. So the
  * first screen is a choice between them, in the person's terms ("both devices here, now" versus "a
  * file I carry"), and the file road below is untouched.
@@ -70,11 +68,6 @@ const typedCode = ref("");
 const words = computed(() => moveCode.value.split("-").filter(Boolean));
 const liveWords = computed(() => liveCode.value.split("-").filter(Boolean));
 const typedLooksRight = computed(() => isMoveCode(typedCode.value.trim().toLowerCase()));
-/**
- * §4.5's tick, asked ONCE on the first screen because it is a property of the move and not of the
- * road it takes (gap audit A2). The store refuses it outright when the vault cannot travel, so a
- * passkey vault cannot be ticked into a bundle by a stale checkbox.
- */
 const carryOffer = computed(() => vaultCarryOffer.value);
 function tickCarry(event: Event): void {
   setCarrySecrets((event.target as HTMLInputElement).checked, carryOffer.value.offered);
@@ -109,14 +102,26 @@ async function copyLink(): Promise<void> {
 
 // Connections' "Receive an agent" card opens this pane already on the receiving road — and so does a
 // scanned QR link, which also arrives with the six words already in hand (state/move.ts).
+//
+// READ, NOT TAKEN, ON MOUNT. This panel can mount twice for one link: the shell paints as soon as
+// the agent has booted, and the vault's answer arrives a beat later — when it says "locked", the
+// gate replaces the shell and everything under it, and the panel mounts again after the unlock.
+// Clearing the request on the first mount left the second one on the send screen with the six
+// words gone (QA, 2026-09-11: "lands on the Move send screen, code not prefilled"). So the request
+// is cleared by the ACTS that consume it — leaving the receive road, starting the receive, closing
+// Settings (App.vue) — and a remount in between finds it still there.
 onMounted(() => {
   if (receiveWanted.value) {
     road.value = "receive";
     if (prefilledCode.value) typedCode.value = prefilledCode.value;
-    // Read before cleared, in that order: the store keeps nothing once the screen has it.
-    clearReceiveWanted();
   }
 });
+
+/** Back, from the receive road: the request the link or the card made has been declined. */
+function leaveReceive(): void {
+  clearReceiveWanted();
+  road.value = "choose";
+}
 
 const PHASE_LINES: Record<string, string> = {
   opening: "Opening a room…",
@@ -167,6 +172,8 @@ async function moveLive(): Promise<void> {
 
 async function receiveLive(): Promise<void> {
   if (!typedLooksRight.value) return;
+  // The words are in the field and the receive is starting: the store has nothing left to hold.
+  clearReceiveWanted();
   if (await startLiveReceive(typedCode.value)) {
     // The agent that landed is not the one this tab booted: everything downstream of the filesystem
     // was built from the old tree, so the honest way to open the new one is to boot again.
@@ -188,7 +195,6 @@ async function receiveLive(): Promise<void> {
         </h1>
       </div>
 
-      <!-- 0. The two roads of §7, in the person's terms rather than the protocol's. -->
       <section v-if="road === 'choose'" class="panel px-3 py-3 space-y-3">
         <p class="text-[12px] leading-relaxed">
           Your agent lives in one place at a time. Moving it makes the other device its home, and
@@ -247,7 +253,6 @@ async function receiveLive(): Promise<void> {
         </button>
       </section>
 
-      <!-- ── The live road (§7.1) ─────────────────────────────────────────────────────────────── -->
       <section v-else-if="road === 'live'" class="panel px-3 py-3 space-y-3">
         <template v-if="liveCode && !liveDone">
           <p class="text-[12px] leading-relaxed">
@@ -300,7 +305,6 @@ async function receiveLive(): Promise<void> {
         </button>
       </section>
 
-      <!-- ── Receiving (§7.1, the other end) ──────────────────────────────────────────────────── -->
       <section v-else-if="road === 'receive'" class="panel px-3 py-3 space-y-3">
         <template v-if="livePhase === 'idle'">
           <p class="text-[12px] leading-relaxed">
@@ -329,7 +333,7 @@ async function receiveLive(): Promise<void> {
           >
             Receive
           </button>
-          <button type="button" class="ia-btn w-full h-8 text-[11px]" @click="road = 'choose'">Back</button>
+          <button type="button" class="ia-btn w-full h-8 text-[11px]" @click="leaveReceive()">Back</button>
         </template>
 
         <template v-else>
@@ -363,13 +367,13 @@ async function receiveLive(): Promise<void> {
               </button>
             </div>
           </template>
-          <button v-else-if="!liveBusy" type="button" class="ia-btn w-full h-8 text-[11px]" @click="road = 'choose'">
+          <button v-else-if="!liveBusy" type="button" class="ia-btn w-full h-8 text-[11px]" @click="leaveReceive()">
             Back
           </button>
         </template>
       </section>
 
-      <!-- ── The file road (§7.2), unchanged ──────────────────────────────────────────────────── -->
+      <!-- ── The file road, unchanged ──────────────────────────────────────────────────── -->
       <!-- 2. The code. Large, spaced, and the only place it ever appears. -->
       <section v-else-if="moveStep === 'code'" class="panel px-3 py-3 space-y-3">
         <p class="text-[12px] leading-relaxed">
@@ -404,7 +408,7 @@ async function receiveLive(): Promise<void> {
           Nobody can recover these words — not your Mac, not us. Without them the file is noise.
         </p>
 
-        <!-- The QR road (§7, "bring it with you"). The link's FRAGMENT carries the code, which is
+        <!-- The QR road. The link's FRAGMENT carries the code, which is
              the one part of a URL a server never sees; the app strips it the moment it reads it. -->
         <div v-if="receiveLink" class="rounded-[10px] border border-[var(--color-line)] px-3 py-3 space-y-2">
           <div class="text-[11px] font-medium">Or scan on your phone</div>

@@ -1,8 +1,3 @@
-/**
- * The class-aware route of §6, end to end: the picker's ranking, and the loop deriving a class per
- * model call. The pin that matters most is at the bottom — a single-provider setup must behave
- * exactly as it did before any of this existed.
- */
 import { describe, expect, it } from "vitest";
 import {
   ModelRouter,

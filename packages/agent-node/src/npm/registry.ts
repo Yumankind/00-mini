@@ -15,10 +15,6 @@
  * old packages that carry no integrity; a per-name packument cache so a wide tree is one request
  * per package.
  *
- * DOES NOT: authentication (no `_authToken`, no private registries — a token in a page is a token
- * for everyone), scopes with their own registry, `npm audit`, provenance/attestation checks,
- * `git+ssh:` / `file:` / `http:` dependency specifiers (each refuses by name), `overrides`,
- * `resolutions`, or the full packument (which carries READMEs and would multiply the bytes).
  */
 
 import semver from "semver";

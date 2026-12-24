@@ -33,7 +33,7 @@ describe("the offline reducer", () => {
     expect(netReducer(down, { type: "offline", at: 9000 })).toBe(down);
   });
 
-  it("says §4.4's header line, verbatim", () => {
+  it("says the plan's header line, verbatim", () => {
     expect(headerLine({ online: false, changedAt: 0 })).toBe("Offline · local agent available");
     expect(headerLine({ online: true, changedAt: 0 })).toBe("Online");
   });

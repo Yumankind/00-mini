@@ -8,7 +8,7 @@
  * was "read three files and hope". This module is that answer, written down once.
  *
  * IT LIVES IN `@00/shared` because the browser runtime is the fourth engine host
- * (docs/HANDOFF-infinite-agent.md §2): an agent exported from OPFS and imported on the Mac has to
+ *: an agent exported from OPFS and imported on the Mac has to
  * have been classified by the SAME rules, or the two hosts disagree about what an agent even is.
  * So everything here is pure — no `node:fs`, no `node:path`, paths as agent-root-relative POSIX
  * strings — and the file-reading half (`ignoreFor`, the size preview) stays in the engine, where a
@@ -26,13 +26,6 @@
  *   ephemeral  never, in any mode: caches, build output, scratch, logs. Not a privacy rule, a WEIGHT
  *              rule — these are the files that make a bundle big and are worthless on the far side
  *              because the other machine rebuilds them.
- *
- * `classify()` is TOTAL over the agent folder: every path lands in exactly one class, and
- * apps/00d/test/bundle-policy.test.ts walks the tree documented in docs/agent-layout.md to prove it.
- * The defaults are deliberately generous at the edges — an unrecognised path inside the workspace is
- * `work` (the agent's own material) and an unrecognised path outside it is `record` (the folder
- * outside the sandbox IS the record) — so a folder somebody adds next month is classified the
- * conservative way rather than not at all.
  *
  * The person's own say is `workspace/.00ignore` (see compileIgnore): gitignore syntax, applied on
  * top of the defaults by every export.
@@ -282,8 +275,6 @@ export function classify(relPath: string, ignore: IgnoreMatcher = defaultIgnore(
     if (defaultIgnore().ignores(rel)) return "ephemeral";
     // profile.json is WHO THE AGENT IS — it travels in every mode, so it is identity, not record.
     if (rel === "profile.json") return "identity";
-    // Everything else outside the sandbox is the record, by construction: that is what the folder
-    // outside `workspace/` is for (docs/agent-layout.md).
     return "record";
   }
 

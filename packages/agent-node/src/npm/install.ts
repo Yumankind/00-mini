@@ -22,9 +22,6 @@
  *      `nativePackages` and their files are still written (a package is often usable without its
  *      optional native fast path), with a warning saying which ones are not.
  *
- * Also absent: `npm audit`, `npm dedupe` beyond what the layout already does, shrinkwrap, workspace
- * links, and the `.bin` shims being executable (there are no file modes in this filesystem, so the
- * host's shell finds them by path, not by mode).
  */
 
 import type { AgentFs } from "@00/agent-fs";

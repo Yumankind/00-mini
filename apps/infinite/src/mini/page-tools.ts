@@ -7,7 +7,7 @@
  * second way to read a document, and the tool table is the embed's five page tools, narrowed: no
  * crawl, no index, no owner inbox — the landing page is one document and the agent is standing on it.
  *
- * THE BOUNDARY IS THE EMBED'S BOUNDARY (§13): read, scroll, outline, describe, and navigate within
+ * THE BOUNDARY IS THE EMBED'S BOUNDARY: read, scroll, outline, describe, and navigate within
  * this origin. There is no click, no fill, no submit — not disabled, ABSENT.
  *
  * ── THE DOOR ────────────────────────────────────────────────────────────────────────────────────
@@ -151,7 +151,7 @@ export function buildPageTools(deps: PageToolDeps): Tool[] {
           const selector = targetSelector(url, sections);
           return deps.page.scrollTo(selector) ? ok(`Scrolled to ${selector}.`) : fail(`No ${url} on this page.`);
         }
-        const res = deps.page.open(url);
+        const res = await deps.page.open(url);
         return res.ok ? ok(res.message) : fail(res.message);
       },
     },
@@ -164,33 +164,19 @@ export const PAGE_TOOL_NAMES = ["page_current", "page_scroll", "page_highlight",
 /**
  * The one line the landing agent is told about where it is standing.
  *
- * It needs no door into the runtime: it is prefixed to the FIRST message of a thread, the way
- * `power/inspector-context.ts` prefixes a picked element — visible in the transcript, because a
- * person should be able to see everything their agent was actually told.
+ * IT IS RUN CONTEXT, NOT A MESSAGE (2026-09-11). It used to be prefixed to the first message of a
+ * thread, the way `power/inspector-context.ts` prefixes a picked element — and unlike a picked
+ * element, which a person chose and can see the consequences of, this is furniture: it appeared
+ * inside the visitor's own bubble as if they had typed it, and `sessionTitle` made it the name of
+ * the thread, so two threads in the sidebar read identically (QA pass, 2026-09-11).
+ *
+ * It goes through `state/conversation.ts::setRunContext` now, which writes it into the runtime's
+ * context options — the same road `embed/src/brain-impl.ts` has always used for the site map. The
+ * person's row shows what they typed, the title is what they typed, and a reopened thread replays
+ * what they typed.
  */
 export function landingContext(sections: LandingSection[] = LANDING_SECTIONS): string {
-  return `[You are the 00 Mini widget on the 00 Mini landing page. Its sections: ${sectionMapLine(sections)}.]`;
-}
-
-/** Whether a message already carries the line, so a thread is told once and not on every turn. */
-export function withLandingContext(message: string, already: boolean, sections?: LandingSection[]): string {
-  return already ? message : `${landingContext(sections)}\n\n${message}`;
-}
-
-const CONTEXT_OPENER = "[You are the 00 Mini widget";
-
-/**
- * The line back off the front of a message, for drawing.
- *
- * The transcript keeps the FULL text — a person must be able to see what their agent was actually
- * told, and a session reopened in the full app replays exactly that. The widget merely draws the
- * context smaller than the sentence the person typed, which is the shape of the fact.
- */
-export function splitLandingContext(text: string): { context: string | null; message: string } {
-  if (!text.startsWith(CONTEXT_OPENER)) return { context: null, message: text };
-  const end = text.indexOf("]\n\n");
-  if (end < 0) return { context: null, message: text };
-  return { context: text.slice(0, end + 1), message: text.slice(end + 3) };
+  return `You are the 00 Mini widget on the 00 Mini landing page. Its sections: ${sectionMapLine(sections)}.`;
 }
 
 export interface InstallReport {

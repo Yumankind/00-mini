@@ -1,5 +1,3 @@
-// THE VAULT DOES NOT TRAVEL UNLESS SOMEBODY SAID SO — gap audit A2, docs/HANDOFF-infinite-agent.md §4.5.
-//
 // `vault.json` classifies `record`, so the default full-mode export puts it in every `.00agent` — a
 // file a person downloads to a shared laptop, mails to themselves, or hands to a stranger at a Mac.
 // The classification is the engine's and is left alone; the EXPORT is what changed. Three layers are
@@ -95,8 +93,6 @@ describe("a real .00agent", () => {
   });
 
   it("is the regression: the package's own default carries it", async () => {
-    // Pinned deliberately. If @00/agent-fs ever changes its mind, this test fails and somebody reads
-    // §4.5 again rather than discovering the change through a vault that stopped arriving.
     expect(await exportWith(await agentWithVault(), null)).toContain(VAULT_FILE);
   });
 });

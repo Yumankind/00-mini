@@ -76,11 +76,6 @@ export function gitUsable(): boolean {
 }
 
 export interface PowerGitOptions {
-  /**
-   * §14's road out of the tab, asked FRESH on every remote call — the companion is a process someone
-   * starts and stops in a terminal, and the panel and the shell hold this object for the life of the
-   * tab. `null` (or no option at all) leaves clone/push/pull/fetch refusing by name.
-   */
   remote?: () => GitRemote | null;
 }
 

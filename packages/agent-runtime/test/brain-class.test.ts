@@ -142,7 +142,7 @@ describe("what counts as a read", () => {
     for (const name of LIGHT_TOOL_NAMES) expect(isReadOnlyTool(name)).toBe(true);
   });
 
-  it("holds the embed's site and page tools of §5.2.2", () => {
+  it("holds the embed's site and page tools of the plan", () => {
     for (const name of ["site_pages", "site_search", "site_grep", "site_crawl", "page_current", "page_open", "page_scroll_to", "page_highlight", "page_describe"]) {
       expect(isReadOnlyTool(name)).toBe(true);
     }

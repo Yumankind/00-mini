@@ -328,9 +328,10 @@ describe("the substituted service worker", () => {
   async function runWorker(clients: { url: string; focused?: boolean; bridged?: boolean }[]): Promise<{
     fetch(url: string, init?: RequestInit): Promise<Fetched | null>;
   }> {
-    const { inlinePushLib, inlineVirtualRouteLib } = await import("../vite.config.js");
+    const { inlinePushLib, inlineShellFallbackLib, inlineVirtualRouteLib } = await import("../vite.config.js");
     const withPush = await inlinePushLib(swSource, fileURLToPath(new URL("../src/lib/push-notification.ts", import.meta.url)));
-    const code = await inlineVirtualRouteLib(withPush, fileURLToPath(new URL("../src/lib/virtual-route.ts", import.meta.url)));
+    const withRoutes = await inlineVirtualRouteLib(withPush, fileURLToPath(new URL("../src/lib/virtual-route.ts", import.meta.url)));
+    const code = await inlineShellFallbackLib(withRoutes, fileURLToPath(new URL("../src/lib/shell-fallback.ts", import.meta.url)));
     const handlers: Record<string, (event: unknown) => void> = {};
     const windows = clients.map((client) => ({
       url: client.url,

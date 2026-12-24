@@ -1,5 +1,5 @@
 /**
- * THE ROUTER — three peers behind one door (§6 of docs/HANDOFF-infinite-agent.md).
+ * THE ROUTER — three peers behind one door.
  *
  * "The agent never knows which answered" is the whole contract, and it has a consequence that shapes
  * this file: the agent also never learns that one refused. A local model that has not finished
@@ -36,7 +36,7 @@ import type { ChatChunk, ChatRequest, ChatResponse, ModelInfo, ModelProvider } f
 export type ModelClass = "small" | "strong";
 
 /**
- * WHAT CLASS A PROVIDER CAN ANSWER IN — one rule, one place (§6, class-aware routing 2026-09-10).
+ * WHAT CLASS A PROVIDER CAN ANSWER IN — one rule, one place.
  *
  * `ModelInfo.class` is required, so a catalogue row always says which it is; the only interesting
  * case is a catalogue that is EMPTY or a `models()` that throws, and the honest answer there is
@@ -193,8 +193,7 @@ export class ModelRouter {
   }
 
   /**
-   * Give the machine back what every provider behind this router is holding (contract revision
-   * 2026-09-10, §6 finding 4).
+   * Give the machine back what every provider behind this router is holding.
    *
    * Two decisions in five lines. It walks EVERY provider the router holds rather than only the ones
    * in the preference lists, because a provider that is no longer preferred is exactly the one still
@@ -372,7 +371,7 @@ export type LocalProvider = ModelProvider;
 /**
  * THE LOCAL CHAIN, in preference order: LiteRT, then Transformers.js, then WebLLM.
  *
- * The ruling of 2026-09-10 (§6.1): LiteRT is faster and more stable than web-llm's Gemma builds and
+ * The ruling of 2026-09-10: LiteRT is faster and more stable than web-llm's Gemma builds and
  * web-llm errors outright on some Windows machines, so LiteRT leads — but a browser that cannot run
  * it (no WebGPU, no served wasm folder, an asset the owner does not host) must still get an answer,
  * and `readiness()` returning `unsupported` is exactly what makes the router walk on to the next

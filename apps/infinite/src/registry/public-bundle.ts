@@ -1,5 +1,5 @@
 /**
- * THE PUBLIC BUNDLE — the one bridge from a private workspace to a light agent (§5.5).
+ * THE PUBLIC BUNDLE — the one bridge from a private workspace to a light agent.
  *
  * What travels: `workspace/public/**`, which is where the scaffold puts `PERSONA.md` and where the
  * Mac agent's public surface lives. What does NOT travel: memory, projects, sessions, files, skills,
@@ -37,7 +37,6 @@ import type { AgentFs } from "@00/agent-fs";
 /** `workspace/public/` — the scaffold's own directory (`SCAFFOLD_DIRS` in @00/agent-fs). */
 export const PUBLIC_ROOT = "workspace/public";
 
-/** The worker's `PUBLIC_BUNDLE_MAX_BYTES`, and §5.5's "≤ 256 KB". */
 export const PUBLIC_BUNDLE_MAX_BYTES = 256 * 1024;
 
 /** What the PUT carries, so the GET serves it back as this and the embed can `JSON.parse` it. */

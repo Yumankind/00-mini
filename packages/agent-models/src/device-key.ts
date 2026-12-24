@@ -1,23 +1,10 @@
 /**
  * A DEVICE KEY THAT NEVER LEAVES THE DEVICE — the sponsoredtokens frontend-caller credential
- * (moltworker `docs/sponsoredtokens/HANDOFF-developer-apps.md` §24, built 2026-09-08).
- *
- * The browser holds no platform key: that is the same invariant containers run under, and §6.2 of
- * the Infinite Agent plan restates it for the embed. An app key in a browser bundle is an app key in
- * a repository, in a CDN cache and in every visitor's devtools, and `X-Sponsoredtokens-End-User`
- * saves nothing because a header a browser sets is a header a browser can lie about. So the page
- * generates an ECDSA P-256 keypair it CANNOT READ — non-extractable, filed in IndexedDB as a
- * `CryptoKey` — registers only the public half, and signs every request.
+ *.
  *
  * ── THE CANONICAL STRING IS A CONTRACT WITH TWO OTHER FILES ─────────────────────────────────────
  *
  *     METHOD \n PATH \n TIMESTAMP \n sha256(body)
- *
- * The twins are moltworker's `worker/src/sponsored/app-devices.ts::canonicalDeviceString` (the
- * verifier) and its `sponsoredtokens-site/src/lib/device-key.ts` (the reference signer). This is a
- * THIRD copy because that repo's code cannot be imported into a browser package here, and a copy
- * that drifts is a package that cannot talk to the pool. The four details that must agree byte for
- * byte, each of which the verifier refuses on:
  *
  *   · METHOD is upper case.
  *   · PATH is the pathname AND the query string. A signature for `/api/v1/models?tier=0` must not

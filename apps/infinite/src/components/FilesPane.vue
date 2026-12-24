@@ -36,6 +36,9 @@ import {
   uploadInto,
 } from "../state/files.js";
 import { showCentre } from "../state/layout.js";
+import { artifactsGate } from "../state/artifacts.js";
+import { useT } from "../i18n/vue.js";
+import ArtifactsSheet from "./ArtifactsSheet.vue";
 
 withDefaults(defineProps<{ treeOnly?: boolean }>(), { treeOnly: false });
 
@@ -48,6 +51,11 @@ const uploader = ref<HTMLInputElement | null>(null);
 
 const here = computed(() => activeDir.value);
 const target = computed(() => focusedPath.value);
+
+// SHARED FOR REVIEW (collaborative artifacts): the focused file or folder as a copy people view and
+// comment on, and the workspace's list. Offered only while a workspace is connected and offers it.
+const { t } = useT();
+const sharing = ref(false);
 
 // The simple shell walks the folder when its Files tab is picked; in the IDE layout the pane is just
 // THERE from the first paint, so it asks for its own walk. `refreshFiles` is idempotent enough that
@@ -146,6 +154,15 @@ async function download(): Promise<void> {
           >
             <TablerIcon name="download" :size="12" />
           </button>
+          <button
+            v-if="artifactsGate === 'ready'"
+            type="button"
+            class="ia-btn ia-btn-ghost w-7 h-7"
+            :title="t('Shared for review')"
+            @click="sharing = true"
+          >
+            <TablerIcon name="user-share" :size="12" />
+          </button>
           <button type="button" class="ia-btn ia-btn-ghost w-7 h-7" title="Reload" @click="refreshFiles()">
             <TablerIcon name="refresh" :size="12" />
           </button>
@@ -217,5 +234,6 @@ async function download(): Promise<void> {
       </div>
       <EditorPane class="flex-1 min-h-0" />
     </div>
+    <ArtifactsSheet v-if="sharing" :path="target === 'workspace' ? undefined : target" @close="sharing = false" />
   </div>
 </template>

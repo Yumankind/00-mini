@@ -1,5 +1,5 @@
 /**
- * The browser as a mobile-connect client (§8.4).
+ * The browser as a mobile-connect client.
  *
  * What is worth pinning here is not "does it send a request" but WHAT IT SIGNS and WHAT IT ACCEPTS
  * BACK. A client that accepts an answer the relay wrote, or one for a different exchange, has quietly

@@ -71,8 +71,8 @@ It prints `86400000`, the number of milliseconds in a day. `help` lists every co
   now and then.
 - "Node" here is our own runtime inside a Web Worker, not the real program. Pure JavaScript packages work. Native addons,
   sockets and install scripts do not. The full list is in [packages/agent-node](packages/agent-node/README.md#what-does-not).
-- The live app is newer than the code in this repository, which was published on 11 September 2026. Some screens there are not
-  in the code here yet.
+- This repository is a copy of the code behind the live app, brought up to date on 24 December 2026. The live app can be a
+  little ahead of it.
 
 ## Run it yourself
 
@@ -111,7 +111,8 @@ owner's setup is a step-by-step wizard behind the gear in the widget.
 | `apps/infinite` | The PWA (Vue 3): the landing page, the floating widget, the full app, and the embed loader for any website |
 | `apps/infinite-site` | The static Worker that serves the app, the embed at `/e/<ref>.js`, the model weights and a read-only fetch proxy |
 | `apps/infinite-preview-site` | A second origin for the page preview, with element picking |
-| `docs/` | The plan and contract ([`HANDOFF-infinite-agent.md`](docs/HANDOFF-infinite-agent.md)); the design brief is [`apps/infinite/DESIGN.md`](apps/infinite/DESIGN.md) |
+
+The design brief is [`apps/infinite/DESIGN.md`](apps/infinite/DESIGN.md).
 
 00 Mini is part of the 00 platform: [0-0.chat](https://0-0.chat).
 

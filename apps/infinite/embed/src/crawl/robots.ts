@@ -1,5 +1,5 @@
 /**
- * robots.txt and sitemap.xml, read before anything else (§5.2.1).
+ * robots.txt and sitemap.xml, read before anything else.
  *
  * WHY the crawler obeys robots at all, when it runs in a visitor's browser with that visitor's own
  * credentials and could simply not care: the embed acts on behalf of the site owner, and robots.txt

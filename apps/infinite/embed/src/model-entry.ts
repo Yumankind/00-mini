@@ -4,29 +4,26 @@
  * WHY it is a separate file: `@00/agent-models`' two local providers pull `@mlc-ai/web-llm`
  * (2.1 MB gzipped) and `@mediapipe/tasks-genai` in behind them, and `vite.embed.config.ts` inlines
  * dynamic imports, so an import of the package from the loader would land the whole of both
- * runtimes in `e.js`. The loader's budget is 60 KB (§10) and level 0 must work with NO model at
- * all (§5.2.3). So `e.js` never imports this; the "Load local AI" button does, at the moment the
+ * runtimes in `e.js`. The loader's budget is 60 KB and level 0 must work with NO model at
+ * all. So `e.js` never imports this; the "Load local AI" button does, at the moment the
  * visitor asks for it, and a site that is never asked never fetches a byte of it.
  *
- * WHAT IT DOES BEYOND RE-EXPORTING. It builds BOTH local providers in the order the ruling of
- * 2026-09-10 names (`localProviders()`: LiteRT first, WebLLM behind it) and hands back the first
- * one that actually comes up, together with the offer row that describes it — so the panel can
- * correct its own label when the fallback is what loaded.
+ * WHAT IT DOES BEYOND RE-EXPORTING. It builds the embed's local provider — WebLLM's Llama 3.2 1B,
+ * the only row the embed offers since the Gemma 3 rows were hidden on 2026-09-12 — walks it, and
+ * hands back the first one that actually comes up together with the offer row that describes it, so
+ * the panel can correct its own label when what loaded is not what the button promised. The WALK is
+ * kept whole rather than collapsed to one call: a caller may pass `providers` (the PWA, a test, a
+ * deploy that wants LiteRT back), and the fallthrough is what makes that list mean anything.
  */
 
-import {
-  LiteRtProvider,
-  WebLLMProvider,
-  localProviders,
-  type LocalProvider,
-  type ModelProvider,
-} from "@00/agent-models";
-import { LITERT_EMBED_MODEL_ID, LITERT_MODEL_BASE_URL, LITERT_OFFER, LITERT_WASM_BASE_URL, WEBLLM_EMBED_MODEL_ID, WEBLLM_OFFER, type LocalAiOffer } from "./local-ai.js";
+import { WebLLMProvider, localProviders, type LocalProvider, type ModelProvider } from "@00/agent-models";
+import { localAiOffer, WEBLLM_MODEL_BASE_URL, type LocalAiOffer } from "./local-ai.js";
 
 export { LITERT_CATALOG, LiteRtProvider, WEBLLM_CATALOG, WEBLLM_DEFAULT_MODEL_ID, WebLLMProvider, litertCatalogFor, localProviders, webllmCatalogFor } from "@00/agent-models";
 
 /** A line for the button, composed from whichever progress shape the provider emits. */
-export type LocalProgress = (line: string) => void;
+/** One progress report: the provider's sentence, and how far along it is (0..1) when the provider says. */
+export type LocalProgress = (line: string, part?: number) => void;
 
 export interface LocalPick {
   provider: ModelProvider;
@@ -38,7 +35,6 @@ export interface LocalPick {
 
 export interface PickOptions {
   onProgress?: LocalProgress;
-  /** Overridden only by a test; production takes the §12.7 mirror from `local-ai.ts`. */
   modelBaseUrl?: string;
   wasmBaseUrl?: string;
   /** Injected by a test, so the pick can be walked without WebGPU or a network. */
@@ -62,6 +58,21 @@ export function progressLine(report: unknown): string {
   return "Loading…";
 }
 
+/**
+ * How far along, 0..1, when the report says: web-llm's `progress`, else LiteRT's bytes. Undefined when it
+ * does not, so the panel keeps the bar where it was rather than dropping it to zero on a sentence.
+ */
+export function progressPart(report: unknown): number | undefined {
+  const r = (report ?? {}) as { progress?: unknown; loadedBytes?: unknown; totalBytes?: unknown };
+  const part =
+    typeof r.progress === "number"
+      ? r.progress
+      : typeof r.loadedBytes === "number" && typeof r.totalBytes === "number" && r.totalBytes > 0
+        ? r.loadedBytes / r.totalBytes
+        : NaN;
+  return Number.isFinite(part) ? Math.min(1, Math.max(0, part)) : undefined;
+}
+
 /** True when the provider itself says this browser cannot run it at all. */
 function isUnsupported(readiness: unknown): boolean {
   const r = (readiness ?? {}) as { ready?: unknown; reason?: unknown };
@@ -77,18 +88,18 @@ async function loadIfPossible(provider: LocalProvider): Promise<void> {
 /**
  * Build the pair, walk it, return the first that comes up. `null` when neither can run.
  *
- * TWO REASONS THE WALK IS NOT JUST A READINESS CHECK. `readiness()` on both providers gates on the
- * same thing — `navigator.gpu` — so on the machines this fallback exists for it answers the same
- * for both, and a readiness-only walk would never reach WebLLM. The differences show up at LOAD:
- * the cross-origin wasm fileset, the GPU delegate refusing a `.task`, an asset the mirror does not
- * hold. So a failed `load()` also walks on, exactly as `ModelRouter` walks on a switchable error,
+ * TWO REASONS THE WALK IS NOT JUST A READINESS CHECK. `readiness()` on the local providers gates on
+ * the same thing — `navigator.gpu` — so on the machines a fallback exists for it answers the same for
+ * all of them, and a readiness-only walk would never reach the second. The differences show up at
+ * LOAD: a cross-origin wasm fileset, the GPU delegate refusing a `.task`, an asset the mirror does
+ * not hold. So a failed `load()` also walks on, exactly as `ModelRouter` walks on a switchable error,
  * and only the last failure is reported to the person.
  */
 export async function pickLocalProvider(options: PickOptions = {}): Promise<LocalPick | null> {
   const onProgress = options.onProgress;
   const report = (r: unknown): void => {
     try {
-      onProgress?.(progressLine(r));
+      onProgress?.(progressLine(r), progressPart(r));
     } catch {
       /* a UI that throws in a progress callback must not abort a download */
     }
@@ -97,27 +108,27 @@ export async function pickLocalProvider(options: PickOptions = {}): Promise<Loca
   const candidates =
     options.providers ??
     (() => {
-      // WHERE THE 250 MB ENDS UP, and the known cost of §5.2.3. The provider fetches the asset
-      // itself and keeps it in Cache Storage under `LITERT_MODEL_CACHE`, keyed by its absolute
-      // `dl.0-0.chat` URL. This script runs in the HOST PAGE's context, so that cache belongs to
-      // the website the visitor is on — and browser storage is partitioned per top-level site, so
-      // the same file is downloaded again on the next website that offers it. There is no shared
-      // cache to have: a cross-site one is exactly what partitioning exists to prevent. It is why
-      // the plan offers a quarter of a gigabyte here and two gigabytes in the PWA.
-      const litert = new LiteRtProvider({
-        modelId: LITERT_EMBED_MODEL_ID,
-        modelBaseUrl: options.modelBaseUrl ?? LITERT_MODEL_BASE_URL,
-        wasmBaseUrl: options.wasmBaseUrl ?? LITERT_WASM_BASE_URL,
+      // ONE PROVIDER, SINCE 2026-09-12. The embed used to build a LiteRT provider for Gemma 3 270m
+      // and put it in front; that row is `hidden` in `LITERT_CATALOG` now ("hide gemma 3 brain
+      // options, they are not good enough"), and a walk whose first step is a withdrawn model is a
+      // walk that downloads it. `localProviders()` still owns the ORDER — the PWA has three local
+      // providers and this is the one place a caller could get it wrong by listing them itself — so
+      // the pair simply became a single entry rather than a hand-written array.
+      //
+      // AND WHICH ROW IT IS, ASKED RATHER THAN NAMED (2026-09-12). `localAiOffer()` makes the same
+      // decision the button's label already made — Qwen3 0.6B under the low-memory library on a
+      // phone, Llama 3.2 1B on a computer — so the model that loads is the model the person was
+      // shown the size of. Naming `WEBLLM_EMBED_MODEL_ID` here again is exactly how those two drift.
+      const offer = localAiOffer();
+      const webllm = new WebLLMProvider({
+        modelId: offer.modelId,
         onProgress: report,
+        // The mirror, from the one module in `embed/src/**` allowed to name a host. It is also the
+        // package's own default; passing it means a mirror move in local-ai.ts moves the embed too.
+        modelBaseUrl: WEBLLM_MODEL_BASE_URL,
       });
-      const webllm = new WebLLMProvider({ modelId: WEBLLM_EMBED_MODEL_ID, onProgress: report });
-      // The order is the ruling's, and it is not spelled out here: `localProviders()` owns it, so a
-      // caller cannot get it wrong by listing the two the other way round.
-      const ordered = localProviders({ litert, webllm });
-      const offers = new Map<LocalProvider, LocalAiOffer>([
-        [litert, LITERT_OFFER],
-        [webllm, WEBLLM_OFFER],
-      ]);
+      const ordered = localProviders({ webllm });
+      const offers = new Map<LocalProvider, LocalAiOffer>([[webllm, offer]]);
       return ordered.map((provider) => ({ provider, offer: offers.get(provider)! }));
     })();
 

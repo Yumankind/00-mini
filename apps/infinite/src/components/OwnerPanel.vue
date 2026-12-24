@@ -1,25 +1,53 @@
 <script setup lang="ts">
 /**
- * The owner's controls for a claimed app — origins, knowledge, messages, notifications, purse.
+ * The owner's controls for a claimed app — origins, knowledge, messages, notifications, workspace, purse.
  *
- * FIVE SECTIONS, IN THE ORDER A PERSON MEETS THEM. Addresses first, because an origin that is not
+ * SIX SECTIONS, IN THE ORDER A PERSON MEETS THEM. Addresses first, because an origin that is not
  * allowed makes every other section moot; then the knowledge the agent publishes; then the messages
- * that come back; then notifications; then the purse link, which is last because it is the only one
+ * that come back; then notifications; then the Overblast workspace, which is where a business's own
+ * brain, knowledge and inbox come from; then the purse link, which is last because it is the only one
  * that is about money and the only one that is optional in every sense.
  *
- * THE INBOX POLLS ONLY WHILE THIS PANE IS MOUNTED (`onMounted` / `onBeforeUnmount`). Draining marks
- * items DELIVERED at the worker — that is what the 200-item cap counts — so a background poll would
- * be quietly emptying a queue into a tab nobody is looking at. Every drained item is written into
- * the agent's own `escalations/` before it is shown, so what the worker has handed over is on disk
- * even if this tab closes a second later.
+ * THE WORKSPACE IS NOT A FIELD ANY MORE (§OB1, 2026-09-17). There was a text box here that wrote an
+ * `overblastCid` straight into the app's row, and the deployed worker now refuses it by name
+ * (`409 link_needs_workspace`): a link spends a workspace's credits, so its owner OFFERS it from the
+ * console and this owner ACCEPTS it here, in the one browser that holds the link key. What the section
+ * draws is `state/workspace-link.ts`'s single value, and the workspace's NAME is the point of the
+ * pending card — it is what lets an owner say "that is not mine" to an offer they never asked for.
+ *
+ * AND ONE BUTTON THAT SKIPS THE DANCE (website chat phase 2, 2026-09-25): "Move this agent to my
+ * workspace", offered when this browser is signed in to Overblast with a workspace chosen. The same
+ * person owns both ends, so one press signs with the agent's key and sends their session, and the agent
+ * becomes the workspace's website chat with the snippet on the site unchanged. Offer-then-accept stays
+ * for two different people.
+ *
+ * THE MESSAGES THEMSELVES MOVED (2026-09-11). They are conversations now, in Settings → Inbox
+ * (`InboxPane.vue`), and this pane keeps only a sentence pointing at them: draining marks items
+ * DELIVERED at the worker, so exactly one pane in the app may do it, and the pane that does it is the
+ * one built to read them. What stays here is what is ABOUT the app rather than about a visitor —
+ * addresses, published knowledge, notifications and the purse link.
  *
  * EVERY REFUSAL IS PRINTED WITH ITS CODE. `stale_signature` means a clock, `not_claimed` means claim
  * first, `too_large` means delete a file, `dev_origin` means a localhost origin cannot be proved from
  * the internet: five different next moves, and a single "something went wrong" would hide all of them.
  */
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, onMounted, ref } from "vue";
 import TablerIcon from "./TablerIcon.vue";
+import { useT } from "../i18n/vue.js";
 import { pushPossible, pushRefusal } from "../registry/push.js";
+import { moveOffered } from "../registry/overblast-link.js";
+import { overblastJwt, overblastSignedIn } from "../state/overblast-account.js";
+import { activateWorkspaceId, activateWorkspaceName } from "../state/activate-brain.js";
+import {
+  acceptWorkspaceOffer,
+  moveToWorkspace,
+  refreshWorkspaceLink,
+  withdrawWorkspaceLink,
+  workspaceLink,
+  workspaceLinkBusy,
+  workspaceLinkMinutes,
+  workspaceOfferUrl,
+} from "../state/workspace-link.js";
 import {
   isClaimed,
   openOwnerPanel,
@@ -30,16 +58,12 @@ import {
   registryBusy,
   registryCard,
   registryError,
-  registryInbox,
   registryNotice,
   registryOrigins,
   registryPush,
   removePush,
-  replyToItem,
   saveLink,
   setOriginStatus,
-  startInbox,
-  stopInbox,
   subscribeBrowser,
   unpublishPublicBundle,
   verifyOrigin,
@@ -47,10 +71,9 @@ import {
   registryVapidKey,
 } from "../state/registry.js";
 
-const replyFor = ref<string | null>(null);
-const replyText = ref("");
+const { t, tn } = useT();
+
 const stAppId = ref("");
-const overblastCid = ref("");
 
 const bundle = computed(() => publicBundlePreview.value);
 // Both read the key off the app card, so the button turns real the moment a registry publishes one —
@@ -60,17 +83,32 @@ const canSubscribe = computed(() => pushPossible(registryVapidKey.value));
 
 onMounted(async () => {
   await openOwnerPanel();
-  if (isClaimed.value) startInbox();
+  // Not part of `openOwnerPanel`, which belongs to `state/registry.ts`: the link store reads that
+  // module's client, and having it reach back would be a cycle between two stores.
+  await refreshWorkspaceLink();
 });
 
-onBeforeUnmount(() => stopInbox());
+const link = computed(() => workspaceLink.value);
+const linkName = computed(() =>
+  link.value.state === "offered" || link.value.state === "expired" || link.value.state === "linked"
+    ? link.value.workspaceName
+    : null,
+);
+const linkedSince = computed(() => {
+  if (link.value.state !== "linked" || !link.value.since) return null;
+  const at = new Date(link.value.since);
+  return Number.isNaN(at.getTime()) ? null : at.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+});
+const linkProblem = computed(() => (link.value.state === "refused" ? link.value : null));
+/** "Move this agent to my workspace" is offered (see `moveOffered`), and the workspace it would go to. */
+const canMove = computed(() => moveOffered(link.value, overblastSignedIn.value, activateWorkspaceId.value));
+const moveTo = computed(() => activateWorkspaceName.value ?? t("your workspace"));
+const moveNow = () =>
+  moveToWorkspace({ computerId: activateWorkspaceId.value, workspaceName: activateWorkspaceName.value, jwt: () => overblastJwt() });
+const movedTo = computed(() => (link.value.state === "moved" ? link.value.workspaceName : null));
 
-async function send(mid: string): Promise<void> {
-  if (await replyToItem(mid, replyText.value)) {
-    replyText.value = "";
-    replyFor.value = null;
-  }
-}
+/** `unknown` is "nothing read yet", and it draws the same invitation as "no link" rather than a spinner. */
+const linkIdle = computed(() => link.value.state === "none" || link.value.state === "unknown");
 
 const originIcon = (status: string) =>
   status === "verified" ? "shield-check" : status === "blocked" ? "x" : status === "allowed" ? "circle-check" : "alert-triangle";
@@ -92,7 +130,6 @@ const originIcon = (status: string) =>
       controls below start working.
     </p>
 
-    <!-- ── §5.3 Addresses ────────────────────────────────────────────────────────────────────── -->
     <section v-if="isClaimed">
       <h2 class="ia-label font-pixel mb-2">Addresses</h2>
       <div class="panel px-3 py-3 space-y-3">
@@ -138,7 +175,6 @@ const originIcon = (status: string) =>
       </div>
     </section>
 
-    <!-- ── §5.5 Knowledge ────────────────────────────────────────────────────────────────────── -->
     <section v-if="isClaimed">
       <h2 class="ia-label font-pixel mb-2">Published knowledge</h2>
       <div class="panel px-3 py-3 space-y-2">
@@ -184,58 +220,23 @@ const originIcon = (status: string) =>
       </div>
     </section>
 
-    <!-- ── §5.6 Messages ─────────────────────────────────────────────────────────────────────── -->
     <section v-if="isClaimed">
       <h2 class="ia-label font-pixel mb-2">Messages</h2>
-      <div class="panel px-3 py-3 space-y-3">
+      <div class="panel px-3 py-3 space-y-2">
         <p class="text-[11px] text-[var(--color-ink-dim)] leading-relaxed">
-          What visitors sent your agent. Each one is filed in your agent's
-          <code class="font-mono">escalations/</code> folder as it arrives, so it is yours even if
-          this tab closes.
+          What visitors sent your agent is in <strong class="text-[var(--color-ink)]">Settings &rarr;
+          Inbox</strong>, grouped into conversations &mdash; one per visitor, with the website, whatever
+          contact they gave and the transcript from the panel on your site. Each one is filed in your
+          agent's <code class="font-mono">escalations/</code> folder as it arrives, so it is yours even
+          if this tab closes.
         </p>
-        <div v-if="registryInbox.length === 0" class="text-[11px] text-[var(--color-ink-dim)]">Nothing waiting.</div>
-        <div v-for="item in registryInbox" :key="item.mid" class="panel px-3 py-2 space-y-1.5" style="background: var(--color-panel-2)">
-          <div class="flex items-center gap-2 text-[10px] text-[var(--color-ink-dim)]">
-            <span class="uppercase tracking-wide font-pixel">{{ item.kind }}</span>
-            <span>{{ item.createdAt }}</span>
-          </div>
-          <div class="text-[11px] leading-relaxed whitespace-pre-wrap">{{ item.text }}</div>
-          <div v-if="item.contact" class="text-[10px] text-[var(--color-ink-dim)] break-all">{{ item.contact }}</div>
-          <div v-if="item.reply" class="text-[11px] text-[var(--color-phosphor)] leading-relaxed whitespace-pre-wrap">
-            {{ item.reply }}
-          </div>
-          <template v-else>
-            <button v-if="replyFor !== item.mid" type="button" class="ia-btn h-7 px-2 text-[10px]" @click="replyFor = item.mid">
-              Reply
-            </button>
-            <div v-else class="space-y-1.5">
-              <textarea
-                v-model="replyText"
-                rows="3"
-                maxlength="4000"
-                class="w-full text-[11px] px-2 py-1.5 bg-transparent border border-[var(--color-line)] rounded"
-                placeholder="Your answer"
-              />
-              <!-- One reply per message, by the worker's rule: a second thought is a second item,
-                   because the first may already have been read. -->
-              <div class="flex gap-1.5">
-                <button
-                  type="button"
-                  class="ia-btn ia-btn-primary h-7 px-2 text-[10px]"
-                  :disabled="registryBusy || !replyText.trim()"
-                  @click="send(item.mid)"
-                >
-                  Send
-                </button>
-                <button type="button" class="ia-btn h-7 px-2 text-[10px]" @click="replyFor = null">Cancel</button>
-              </div>
-            </div>
-          </template>
-        </div>
+        <p class="text-[11px] text-[var(--color-ink-dim)] leading-relaxed">
+          The flat list that used to be here was the same queue read twice: two panes draining one
+          inbox is two cursors over items the worker hands over exactly once.
+        </p>
       </div>
     </section>
 
-    <!-- ── §5.7 Notifications ────────────────────────────────────────────────────────────────── -->
     <section v-if="isClaimed">
       <h2 class="ia-label font-pixel mb-2">Notifications</h2>
       <div class="panel px-3 py-3 space-y-2">
@@ -264,14 +265,116 @@ const originIcon = (status: string) =>
       </div>
     </section>
 
-    <!-- ── §9.4 The purse link ───────────────────────────────────────────────────────────────── -->
+    <!-- ── §OB1 The Overblast workspace ──────────────────────────────────────────────────────── -->
+    <section v-if="isClaimed">
+      <h2 class="ia-label font-pixel mb-2">{{ t("Overblast workspace") }}</h2>
+      <div class="panel px-3 py-3 space-y-2">
+        <!-- No link, and no offer: the invitation, and where it is pressed. -->
+        <template v-if="linkIdle">
+          <p class="text-[11px] text-[var(--color-ink-dim)] leading-relaxed">{{ t("No workspace linked.") }}</p>
+          <p class="text-[11px] text-[var(--color-ink-dim)] leading-relaxed">
+            {{ t("Offer the link from the websites page of your Overblast console. It comes back here, and you accept it in this browser.") }}
+          </p>
+          <!-- Same tab, deliberately: the console sends the person back to this page with the offer
+               on it, and a second tab would leave the offer behind in a window nobody returns to. -->
+          <a
+            v-if="workspaceOfferUrl"
+            :href="workspaceOfferUrl"
+            class="ia-btn w-full h-8 text-[11px] inline-flex items-center justify-center gap-1.5"
+          >
+            <TablerIcon name="cloud" :size="13" />
+            {{ t("Connect an Overblast workspace") }}
+          </a>
+        </template>
+
+        <!-- An offer, with the name that makes it recognisable and the minutes it has left. -->
+        <template v-else-if="link.state === 'offered'">
+          <p class="text-[11px] leading-relaxed">{{ t("A workspace offers to link this agent.") }}</p>
+          <p v-if="linkName" class="text-[11px] font-mono break-all text-[var(--color-phosphor)]">{{ linkName }}</p>
+          <p class="text-[10px] text-[var(--color-ink-dim)]">
+            {{ tn(workspaceLinkMinutes ?? 0, "{n} minute left to accept", "{n} minutes left to accept") }}
+          </p>
+          <div class="flex gap-1.5">
+            <button
+              type="button"
+              class="ia-btn ia-btn-primary flex-1 h-8 text-[11px]"
+              :disabled="workspaceLinkBusy"
+              @click="acceptWorkspaceOffer()"
+            >
+              {{ t("Accept") }}
+            </button>
+            <button type="button" class="ia-btn flex-1 h-8 text-[11px]" :disabled="workspaceLinkBusy" @click="withdrawWorkspaceLink()">
+              {{ t("Decline") }}
+            </button>
+          </div>
+        </template>
+
+        <!-- An offer that ran out while it was on screen, or that the worker refused as expired. -->
+        <template v-else-if="link.state === 'expired'">
+          <p class="text-[11px] text-[var(--color-amber)] leading-relaxed">
+            {{ t("This offer has expired. Ask the workspace owner for a new one.") }}
+          </p>
+          <p v-if="linkName" class="text-[11px] font-mono break-all text-[var(--color-ink-dim)]">{{ linkName }}</p>
+          <a
+            v-if="workspaceOfferUrl"
+            :href="workspaceOfferUrl"
+            class="ia-btn w-full h-8 text-[11px] inline-flex items-center justify-center gap-1.5"
+          >
+            <TablerIcon name="cloud" :size="13" />
+            {{ t("Connect an Overblast workspace") }}
+          </a>
+        </template>
+
+        <!-- Linked: what it means, and the one way out of it from this side. -->
+        <template v-else-if="link.state === 'linked'">
+          <p class="text-[11px] leading-relaxed">{{ t("This agent is linked to a workspace.") }}</p>
+          <p v-if="linkName" class="text-[11px] font-mono break-all text-[var(--color-phosphor)]">{{ linkName }}</p>
+          <p v-if="linkedSince" class="text-[10px] text-[var(--color-ink-dim)]">{{ t("Linked since {date}.", { date: linkedSince }) }}</p>
+          <p class="text-[11px] text-[var(--color-ink-dim)] leading-relaxed">
+            {{ t("Your agent answers visitors on this workspace's brain, its knowledge and its inbox.") }}
+          </p>
+          <button type="button" class="ia-btn w-full h-8 text-[11px]" :disabled="workspaceLinkBusy" @click="withdrawWorkspaceLink()">
+            {{ t("Unlink") }}
+          </button>
+        </template>
+
+        <!-- Moved to a workspace (website chat phase 2): managed there now; the snippet stays. -->
+        <template v-else-if="link.state === 'moved'">
+          <p class="text-[11px] leading-relaxed">
+            {{ t("This agent is your workspace's website chat now. Manage it from the Overblast console, the 00 app or the phone. The snippet on your site stays as it is.") }}
+          </p>
+          <p v-if="movedTo" class="text-[11px] font-mono break-all text-[var(--color-phosphor)]">{{ movedTo }}</p>
+        </template>
+
+        <!-- Every other refusal, printed with its code like the rest of this panel. -->
+        <p v-else-if="linkProblem" class="text-[11px] text-[var(--color-amber)] leading-relaxed">
+          {{ linkProblem.message }}
+          <span class="opacity-60 font-mono">({{ linkProblem.code }})</span>
+        </p>
+
+        <!-- ONE PRESS INSTEAD OF OFFER → ACCEPT, when the same person owns both (website chat phase 2). -->
+        <div v-if="canMove" class="pt-2 mt-1 border-t border-[var(--color-line)] space-y-2">
+          <p class="text-[11px] text-[var(--color-ink-dim)] leading-relaxed">
+            {{ t("Make it {workspace}'s website chat. The snippet on your site stays as it is; its settings, addresses and inbox move to the workspace.", { workspace: moveTo }) }}
+          </p>
+          <button
+            type="button"
+            class="ia-btn ia-btn-primary w-full h-8 text-[11px]"
+            :disabled="workspaceLinkBusy"
+            @click="moveNow()"
+          >
+            {{ t("Move this agent to my workspace") }}
+          </button>
+        </div>
+      </div>
+    </section>
+
     <section v-if="isClaimed">
       <h2 class="ia-label font-pixel mb-2">Purse</h2>
       <div class="panel px-3 py-3 space-y-2">
         <p class="text-[11px] text-[var(--color-ink-dim)] leading-relaxed">
-          A stronger brain and a bigger mailbox are paid for somewhere else. These two fields are the
-          only link between here and there; nothing checks them, and a wrong one costs only a broken
-          card.
+          A stronger brain and a bigger mailbox are paid for somewhere else. This field is the only
+          link between here and there; nothing checks it, and a wrong one costs only a broken card.
         </p>
         <input
           v-model="stAppId"
@@ -280,19 +383,7 @@ const originIcon = (status: string) =>
           placeholder="sponsoredtokens app id"
           class="w-full text-[11px] px-2 py-1.5 bg-transparent border border-[var(--color-line)] rounded font-mono"
         />
-        <input
-          v-model="overblastCid"
-          type="text"
-          maxlength="64"
-          placeholder="Overblast workspace id"
-          class="w-full text-[11px] px-2 py-1.5 bg-transparent border border-[var(--color-line)] rounded font-mono"
-        />
-        <button
-          type="button"
-          class="ia-btn w-full h-8 text-[11px]"
-          :disabled="registryBusy"
-          @click="saveLink(stAppId, overblastCid)"
-        >
+        <button type="button" class="ia-btn w-full h-8 text-[11px]" :disabled="registryBusy" @click="saveLink(stAppId)">
           Save
         </button>
       </div>

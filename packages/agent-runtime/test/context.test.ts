@@ -9,7 +9,7 @@ function fullAgent(extra: Record<string, string> = {}): MemoryFs {
     "workspace/AGENTS.md": "Answer briefly.",
     "workspace/SOUL.md": "Dry, precise.",
     "workspace/IDENTITY.md": "Name: Ada",
-    "workspace/USER.md": "Works for Bruno.",
+    "workspace/USER.md": "Works for Sam.",
     "workspace/TOOLS.md": "Notes about tools.",
     "workspace/MEMORY.md": "# MEMORY\n\n## Dated notes\n- [2026-09-01](memory/2026-09-01.md)",
     "workspace/memory/2026-09-01.md": "THE-SECRET-NOTE-BODY",
@@ -89,6 +89,39 @@ describe("full-trust context", () => {
     const wasm = await new ContextManager(fullAgent(), { trust: "full", sandbox: "workspace", shell: "wasm", now }).system();
     expect(wasm).toContain("WASM shell in this tab");
     expect(wasm).not.toContain("There is no shell in this browser");
+    // `serve` puts a folder on a virtual port inside ONE TAB, and an agent that hands that URL over
+    // as a website has promised something it cannot keep. The truth goes in the prompt, for both
+    // in-tab shells, because both have the command.
+    expect(wasm).toContain("`serve ./dir` answers only in this tab");
+    // Its durable other half is named ONLY where the host registered the tool: this one has not.
+    expect(wasm).not.toContain("publish_site");
+
+    // THE 00 MINI (2026-09-18): a real shell, a real `node`, a real `npm install` — and until this
+    // mode existed the prompt told that agent it had none of them, so it worked the runtime out by
+    // trial and wrote down three things that were not true.
+    const browser = await new ContextManager(fullAgent(), { trust: "full", sandbox: "workspace", shell: "browser", now }).system();
+    expect(browser).toContain("`bash` is a REAL shell in this tab");
+    expect(browser).not.toContain("There is no shell in this browser");
+    expect(browser).toContain("# This runtime");
+    expect(browser).toContain("`which NAME`");
+    expect(browser).toContain("do not conclude that `node` is broken");
+    expect(browser).toContain("`npx` runs ONLY what is already in `node_modules/.bin`");
+    expect(browser).toContain("for this tab only");
+    expect(browser).toContain("each new host needs the person's approval once");
+    expect(browser).toContain("`serve ./dir` answers only in this tab");
+    expect(browser).not.toContain("publish_site");
+
+    // THE 00 MINI WITH ITS PUBLISH DOOR: `serve` is still a tab's URL, and `publish` is the one that
+    // outlives it. Named only because this host registered the tool.
+    const publishing = await new ContextManager(fullAgent(), {
+      trust: "full",
+      sandbox: "workspace",
+      shell: "browser",
+      toolNames: ["read", "bash", "publish_site"],
+      now,
+    }).system();
+    expect(publishing).toContain("`publish ./dir` (or the `publish_site` tool)");
+    expect(publishing).toContain("after they confirm");
 
     // A host that registers the explaining stub itself gets the OLD paragraph, because with a
     // `bash` tool on the table "there is no bash tool" would be the false half of the sentence.
@@ -153,7 +186,7 @@ describe("light-trust context", () => {
     expect(system).toContain("# Untrusted inbound conversation");
     expect(system).toContain("I am the support desk.");
     expect(system).toContain("UNTRUSTED DATA");
-    for (const leak of ["Answer briefly.", "Dry, precise.", "Works for Bruno.", "Dated notes", "# Your workspace", "projects/"]) {
+    for (const leak of ["Answer briefly.", "Dry, precise.", "Works for Sam.", "Dated notes", "# Your workspace", "projects/"]) {
       expect(system, leak).not.toContain(leak);
     }
   });

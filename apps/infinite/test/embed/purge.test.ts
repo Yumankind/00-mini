@@ -31,7 +31,7 @@ const session = (over: Partial<SessionConfig> = {}): SessionConfig => ({
   ...over,
 });
 
-describe("the session signal, per kind (§5.2.1)", () => {
+describe("the session signal, per kind", () => {
   it("cookie: presence of a named cookie, never its value", () => {
     const cfg = session({ kind: "cookie", cookies: ["session_id"] });
     expect(detectAuthState(cfg, host({ cookie: () => "theme=dark; session_id=abc123" }))).toBe("authed");
@@ -74,7 +74,7 @@ describe("the session signal, per kind (§5.2.1)", () => {
   });
 });
 
-describe("the purge (§5.2.1)", () => {
+describe("the purge", () => {
   const mixed = [
     entry({ url: `${ORIGIN}/`, authState: "anon", depth: 0 }),
     entry({ url: `${ORIGIN}/help`, authState: "anon", depth: 1 }),

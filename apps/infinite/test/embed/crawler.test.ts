@@ -28,7 +28,7 @@ function crawler(
   };
 }
 
-describe("the shallow crawl on load (§5.2.1)", () => {
+describe("the shallow crawl on load", () => {
   const site: Record<string, FakePage> = {
     [`${ORIGIN}/`]: {
       body: html(
@@ -185,7 +185,7 @@ describe("what the crawler drops", () => {
   });
 });
 
-describe("the targeted round (§5.2.1, deeper on demand)", () => {
+describe("the targeted round", () => {
   it("ranks by the hint against path, title and anchor text", () => {
     const ranked = rankCandidates("refund policy", [
       { url: `${ORIGIN}/blog/hello` },

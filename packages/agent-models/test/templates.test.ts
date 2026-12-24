@@ -8,15 +8,18 @@
  */
 import { describe, expect, it } from "vitest";
 import { withoutImages } from "../src/image-parts.js";
+import { fallbackToolPrompt } from "../src/tool-fallback.js";
 import {
   FAMILY_MARKERS,
   GEMMA_MARKERS,
+  GRANITE_MARKERS,
   PHI_MARKERS,
   PROMPT_SEGMENT_TEMPLATES,
   PROMPT_TEMPLATES,
   renderPrompt,
   renderPromptSegments,
   stopAtTurnEnd,
+  SYSTEM_ACK,
   TURN_MARKER_MAX_LENGTH,
   turnMarkerIndex,
   turnMarkerMaxLength,
@@ -43,7 +46,13 @@ describe("the gemma turn format", () => {
     );
   });
 
-  it("folds the system turn into the first user turn, because Gemma has no system role", () => {
+  /**
+   * THE SHAPE THAT FIXED THE SILENT FIRST TURN (2026-09-17). Gemma 4 E2B on LiteRT answered the
+   * one-turn layout (a 2,600-token instruction wall with `\n\nHello` glued to its end) with
+   * `</start_of_turn>` as its first token, every time. The same words in this two-turn layout are
+   * answered. `src/templates.ts` carries the whole measurement.
+   */
+  it("gives the system text its own user turn, acknowledged, because Gemma has no system role", () => {
     const prompt = renderPrompt(
       [
         { role: "system", content: "you are 00" },
@@ -51,11 +60,60 @@ describe("the gemma turn format", () => {
       ],
       "gemma",
     );
-    expect(prompt).toBe("<start_of_turn>user\nyou are 00\n\nhello<end_of_turn>\n<start_of_turn>model\n");
+    expect(prompt).toBe(
+      "<start_of_turn>user\nyou are 00<end_of_turn>\n" +
+        "<start_of_turn>model\nUnderstood.<end_of_turn>\n" +
+        "<start_of_turn>user\nhello<end_of_turn>\n" +
+        "<start_of_turn>model\n",
+    );
     expect(prompt).not.toContain("system");
+    // The person's message is a turn of its own: never the tail of the instructions.
+    expect(prompt).not.toContain("you are 00\n\nhello");
   });
 
-  it("still delivers a conversation that is nothing but a system prompt", () => {
+  it("collects EVERY system turn into that one instructions turn, and puts it first", () => {
+    const prompt = renderPrompt(
+      [
+        { role: "system", content: "you are 00" },
+        { role: "user", content: "hello" },
+        { role: "assistant", content: "hi" },
+        { role: "system", content: "be brief" },
+        { role: "user", content: "again" },
+      ],
+      "gemma",
+    );
+    expect(prompt).toBe(
+      "<start_of_turn>user\nyou are 00\n\nbe brief<end_of_turn>\n" +
+        "<start_of_turn>model\nUnderstood.<end_of_turn>\n" +
+        "<start_of_turn>user\nhello<end_of_turn>\n" +
+        "<start_of_turn>model\nhi<end_of_turn>\n" +
+        "<start_of_turn>user\nagain<end_of_turn>\n" +
+        "<start_of_turn>model\n",
+    );
+  });
+
+  /**
+   * The prompt-based tool instruction is folded into the FIRST SYSTEM TURN by `withToolInstruction`
+   * (litert.ts, transformers.ts), so it has to land inside the instructions turn: beside the rules
+   * the model is being given, not beside the sentence the person typed.
+   */
+  it("keeps the fallback tool instruction inside the instructions turn", () => {
+    const prompt = renderPrompt(
+      [
+        { role: "system", content: `you are 00\n\n${fallbackToolPrompt([{ name: "ls", description: "list", parameters: { type: "object" } }])}` },
+        { role: "user", content: "hello" },
+      ],
+      "gemma",
+    );
+    const ack = prompt.indexOf("<start_of_turn>model\nUnderstood.");
+    expect(prompt.indexOf("ls() — list")).toBeGreaterThan(-1);
+    expect(prompt.indexOf("ls() — list")).toBeLessThan(ack);
+    expect(prompt.endsWith("<start_of_turn>user\nhello<end_of_turn>\n<start_of_turn>model\n")).toBe(true);
+  });
+
+  it("still delivers a conversation that is nothing but a system prompt, with no ack turn in it", () => {
+    // Nothing to keep the instructions separate FROM, so they are the one user turn and the model's
+    // turn is the one it is being asked to write.
     expect(renderPrompt([{ role: "system", content: "be brief" }], "gemma")).toBe(
       "<start_of_turn>user\nbe brief<end_of_turn>\n<start_of_turn>model\n",
     );
@@ -102,7 +160,7 @@ describe("the plain fallback format", () => {
     // Five families since 2026-09-11: Gemma, and the three the ONNX rows' own templates speak, plus
     // the fallback. `chatml`, `phi` and `llama3` exist for the CUT — nothing in this package renders
     // a prompt with them, because `apply_chat_template` renders those models' real templates.
-    expect(Object.keys(PROMPT_TEMPLATES).sort()).toEqual(["chatml", "gemma", "llama3", "phi", "plain"]);
+    expect(Object.keys(PROMPT_TEMPLATES).sort()).toEqual(["chatml", "gemma", "granite", "llama3", "phi", "plain"]);
     // A family this package has never heard of — a caller's typo, or a model added ahead of its
     // template — must not silently borrow Gemma's markers.
     expect(renderPrompt([{ role: "user", content: "hi" }], "martian" as PromptFamily)).toContain("User: hi");
@@ -124,14 +182,58 @@ describe("cutting the answer at the first marker", () => {
   });
 
   it("says how much of a stream's tail could still be half a marker", () => {
-    expect(TURN_MARKER_MAX_LENGTH).toBe(GEMMA_MARKERS.start.length);
+    // The longest thing Gemma can TYPE, not the longest thing we write: the closing spellings are
+    // a character longer than `<start_of_turn>`, and a hold-back sized for the opener would stream
+    // the first half of one to a reader.
+    expect(TURN_MARKER_MAX_LENGTH).toBe("</start_of-turn>".length);
+    expect(TURN_MARKER_MAX_LENGTH).toBeGreaterThan(GEMMA_MARKERS.start.length);
     // Per family since 2026-09-11: Llama's header token is five characters longer than Gemma's
     // longest, so a hold-back sized for Gemma would stream the first half of one to a reader.
     expect(turnMarkerMaxLength("gemma")).toBe(TURN_MARKER_MAX_LENGTH);
     expect(turnMarkerMaxLength("llama3")).toBe("<|start_header_id|>".length);
-    expect(turnMarkerMaxLength("chatml")).toBe("<|im_start|>".length);
+    expect(turnMarkerMaxLength("chatml")).toBe("<|endoftext|>".length);
     expect(turnMarkerMaxLength("phi")).toBe("<|assistant|>".length);
     expect(turnMarkerMaxLength("plain")).toBe(0);
+  });
+
+  /**
+   * THE BLOCKER OF 2026-09-11, in the exact strings the QA pass read on the screen.
+   *
+   * Gemma 4 E2B on LiteRT answered "What is in your workspace?" with the literal `</start_of_turn>`
+   * and bracketed every turn after it with one. The cut only ever looked for the two markers this
+   * file WRITES — `<end_of_turn>` and `<start_of_turn>` — so the closing form, which is not a
+   * substring of either, went through as prose.
+   */
+  it("cuts Gemma's CLOSING markers, which are what the model actually typed", () => {
+    // The whole answer was the marker: what is left is nothing, not the marker.
+    expect(stopAtTurnEnd("</start_of_turn>", "gemma")).toBe("");
+    expect(stopAtTurnEnd("</start_of-turn>", "gemma")).toBe("");
+    // And the bracketed turn the QA saw after it.
+    expect(stopAtTurnEnd("</start_of-turn>\nthe answer\n</start_of-turn>", "gemma")).toBe("");
+    expect(stopAtTurnEnd("the answer\n</start_of_turn>", "gemma")).toBe("the answer");
+    expect(stopAtTurnEnd("the answer\n</end_of_turn>", "gemma")).toBe("the answer");
+    expect(stopAtTurnEnd("the answer<eos>", "gemma")).toBe("the answer");
+    expect(turnStops("gemma")).toContain("</start_of_turn>");
+    expect(turnStops("gemma")).toContain("<end_of_turn>");
+  });
+
+  it("cuts at the EARLIEST marker, whichever family's spelling it is", () => {
+    // The closer comes first here; a scan that took the opener's index would keep it as prose.
+    expect(stopAtTurnEnd("done</start_of_turn>trailing<end_of_turn>", "gemma")).toBe("done");
+    expect(turnMarkerIndex("done</start_of_turn>x<end_of_turn>", "gemma")).toBe(4);
+    // …and the other way round, so the answer is not the order of the array.
+    expect(stopAtTurnEnd("done<end_of_turn>x</start_of_turn>", "gemma")).toBe("done");
+  });
+
+  it("drops a marker the model only half wrote before it stopped", () => {
+    expect(stopAtTurnEnd("the answer.<end_of_tu", "gemma")).toBe("the answer.");
+    expect(stopAtTurnEnd("the answer.</start_", "gemma")).toBe("the answer.");
+    expect(stopAtTurnEnd("done<|im_", "chatml")).toBe("done");
+    expect(stopAtTurnEnd("done<|eot", "llama3")).toBe("done");
+    // A single `<` is prose (`a < b`), and a two-character tail that is nobody's prefix is prose too.
+    expect(stopAtTurnEnd("is a <", "gemma")).toBe("is a <");
+    expect(stopAtTurnEnd("ends in ab", "gemma")).toBe("ends in ab");
+    expect(stopAtTurnEnd("the answer.<end_of_tu", "plain")).toBe("the answer.<end_of_tu");
   });
 
   /**
@@ -141,7 +243,8 @@ describe("cutting the answer at the first marker", () => {
    * ended" when a model types one as text instead of emitting the token.
    */
   it("cuts a ChatML answer at the Qwen rows' own markers", () => {
-    expect(turnStops("chatml")).toEqual(["<|im_end|>", "<|im_start|>"]);
+    expect(turnStops("chatml")).toEqual(["<|im_end|>", "<|im_start|>", "<|endoftext|>"]);
+    expect(stopAtTurnEnd("the answer.<|endoftext|>", "chatml")).toBe("the answer.");
     expect(stopAtTurnEnd("the answer.<|im_end|>\n<|im_start|>user\nnext", "chatml")).toBe("the answer.");
     expect(turnMarkerIndex("all fine", "chatml")).toBe(-1);
     // A family's markers are ITS OWN: Gemma's cut must not fire on a ChatML stream, or a stream that
@@ -161,8 +264,15 @@ describe("cutting the answer at the first marker", () => {
   });
 
   it("cuts a Llama 3 answer at `<|eot_id|>` and at the next header", () => {
-    expect(turnStops("llama3")).toEqual(["<|eot_id|>", "<|start_header_id|>", "<|end_of_text|>"]);
+    expect(turnStops("llama3")).toEqual([
+      "<|eot_id|>",
+      "<|eom_id|>",
+      "<|start_header_id|>",
+      "<|end_header_id|>",
+      "<|end_of_text|>",
+    ]);
     expect(stopAtTurnEnd("the answer.<|eot_id|>", "llama3")).toBe("the answer.");
+    expect(stopAtTurnEnd("the answer.<|eom_id|>", "llama3")).toBe("the answer.");
     expect(stopAtTurnEnd("the answer.<|start_header_id|>user<|end_header_id|>\n\nhi", "llama3")).toBe("the answer.");
   });
 
@@ -178,10 +288,44 @@ describe("cutting the answer at the first marker", () => {
     );
   });
 
+  /**
+   * The instructions turn is GEMMA'S, and only Gemma's (2026-09-17). These three formats have a real
+   * system role, nothing here renders their prompts today, and a second shape invented for them
+   * would be one nobody measured, so they keep the fold they have always had.
+   */
+  it("leaves the three families with a system role folding it, exactly as before", () => {
+    const pair = [
+      { role: "system" as const, content: "you are 00" },
+      { role: "user" as const, content: "hello" },
+    ];
+    for (const family of ["chatml", "phi", "llama3"] as const) {
+      expect(FAMILY_MARKERS[family]?.systemAsOwnTurn).toBeUndefined();
+      expect(renderPrompt(pair, family)).toContain("you are 00\n\nhello");
+      expect(renderPrompt(pair, family)).not.toContain(SYSTEM_ACK);
+    }
+    expect(GEMMA_MARKERS.systemAsOwnTurn).toBe(true);
+    expect(SYSTEM_ACK).toBe("Understood.");
+  });
+
+  /**
+   * GRANITE 4.0's markers (2026-09-17), read out of the repo's own `chat_template.jinja`. The row
+   * loads through Transformers.js, so this family is read for the CUT: what the model may type as
+   * text past the end of its own turn. The tool call is deliberately not a stop, because cutting
+   * there would truncate the JSON the call is made of.
+   */
+  it("cuts a Granite answer at its own turn markers, and never at a tool call", () => {
+    expect(turnStops("granite")).toEqual(["<|end_of_text|>", "<|start_of_role|>", "<|end_of_role|>"]);
+    expect(stopAtTurnEnd("done<|end_of_text|>and more", "granite")).toBe("done");
+    expect(stopAtTurnEnd("done<|start_of_role|>user<|end_of_role|>next", "granite")).toBe("done");
+    const call = 'ok\n<tool_call>\n{"name": "write", "arguments": {"path": "AGENT.md"}}\n</tool_call>';
+    expect(stopAtTurnEnd(call, "granite")).toBe(call);
+    expect(GRANITE_MARKERS.systemAsOwnTurn).toBeUndefined();
+  });
+
   it("has no markers for `plain`, so an unknown family cuts nothing", () => {
     expect(turnStops("plain")).toEqual([]);
     expect(turnStops("martian" as PromptFamily)).toEqual([]);
-    expect(Object.keys(FAMILY_MARKERS).sort()).toEqual(["chatml", "gemma", "llama3", "phi"]);
+    expect(Object.keys(FAMILY_MARKERS).sort()).toEqual(["chatml", "gemma", "granite", "llama3", "phi"]);
   });
 });
 
@@ -230,7 +374,7 @@ describe("the segment form of a prompt", () => {
       { kind: "image", image: shot },
       { kind: "text", text: "u\n\nAssistant:" },
     ]);
-    expect(Object.keys(PROMPT_SEGMENT_TEMPLATES).sort()).toEqual(["chatml", "gemma", "llama3", "phi", "plain"]);
+    expect(Object.keys(PROMPT_SEGMENT_TEMPLATES).sort()).toEqual(["chatml", "gemma", "granite", "llama3", "phi", "plain"]);
   });
 });
 

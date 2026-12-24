@@ -13,10 +13,6 @@
  * would flatten all of them into "network error", so an unreachable relay is `{ ok: false, status: 0 }`
  * and the caller decides.
  *
- * A BUILD WITH NO RELAY IS ONE OF THOSE NAMES. `relayConfigured()` is false when this build has no
- * usable origin, and then nothing is fetched at all: a request against `""` would go to the PWA's own
- * host, 404, and read exactly like a sleeping Mac. `relay_not_configured` is the honest answer and it
- * is the one the card turns into "not connected yet" (gap audit A1).
  */
 import { RELAY_NOT_CONFIGURED, RELAY_NOT_CONFIGURED_LINE, relayOrigin } from "./config.js";
 

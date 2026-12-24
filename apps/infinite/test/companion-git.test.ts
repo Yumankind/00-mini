@@ -1,5 +1,3 @@
-// GIT THAT FOLLOWS THE COMPANION — the swap of §14.4, and the shell subcommands on top of it.
-//
 // The agent's tool table is built ONCE, out of one ops object, and the companion is a process a
 // person starts in a terminal minutes later. So what has to be true is: the same object, asked
 // twice, takes two different roads — and everything that does NOT leave the computer keeps working

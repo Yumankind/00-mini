@@ -11,3 +11,11 @@ Qwen3.5 and Gemma 4 under Apache-2.0; Phi-4 mini under MIT.
 Google's LLM Inference runtime (MediaPipe) is Apache-2.0. Transformers.js and ONNX Runtime are
 Apache-2.0 and MIT. isomorphic-git is MIT. esbuild is MIT. The compatibility tests under
 packages/agent-node/test/compat were ported from macaly/almostnode (MIT).
+The Bloub avatars in apps/infinite/src/avatars/bloub are ported from Jérémy Perret's work (MIT,
+see LICENSE-bloub there). The icons are from Tabler Icons (MIT). The Inter typeface is under the
+SIL Open Font License 1.1 (apps/infinite/public/fonts/inter-LICENSE.txt). The demo shop's portraits
+are photographs from Unsplash, credited in apps/infinite/public/demo/portraits/CREDITS.md, under the
+Unsplash License.
+
+Names and logos of other companies belong to their owners. They are shown only to say what the app
+works with, and Apache-2.0 gives no right to them.

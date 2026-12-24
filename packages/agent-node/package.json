@@ -2,7 +2,7 @@
   "name": "@00/agent-node",
   "version": "0.0.1",
   "private": true,
-  "description": "Infinite Agent: a Node-compatible layer for the browser — core-module polyfills over AgentFs, a CommonJS/ESM loader with node_modules resolution, an npm client over the public registry, and a Worker-per-process model. The 'own WebContainers' layers of docs/HANDOFF-infinite-agent.md.",
+  "description": "Infinite Agent: a Node-compatible layer for the browser — core-module polyfills over AgentFs, a CommonJS/ESM loader with node_modules resolution, an npm client over the public registry, and a Worker-per-process model.",
   "type": "module",
   "main": "./src/index.ts",
   "types": "./src/index.ts",

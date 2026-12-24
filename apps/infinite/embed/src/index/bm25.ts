@@ -1,5 +1,5 @@
 /**
- * BM25 over the crawled text (§5.2.1, "text is chunked and BM25-indexed").
+ * BM25 over the crawled text.
  *
  * WHY BM25 and not embeddings: level 0 must work with NO model at all — retrieval is the product
  * before a brain is anywhere near it, and it has to be instant on a phone and rebuildable from a

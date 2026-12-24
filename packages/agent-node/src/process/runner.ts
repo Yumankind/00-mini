@@ -25,6 +25,7 @@ import { createLoader, type CreateLoaderOptions, type Loader } from "../loader/i
 import { createProcess, ExitSignal, type NodeProcess } from "../modules/process.js";
 import EventEmitter from "events/events.js";
 import type { FromWorker, ProcessSpec, ProcessWorker, ToWorker } from "./manager.js";
+import type { NetworkBridge } from "../modules/http.js";
 
 export interface WorkerChannel {
   post(message: unknown): void;
@@ -52,6 +53,12 @@ export interface ProcessRuntimeOptions {
 
 const decoder = new TextDecoder();
 
+/** How many consecutive macrotasks with nothing happening make a process "done". See `settleLater`. */
+export const QUIET_TURNS = 3;
+
+/** The `Response` methods that read the body — each one a wait the process must outlive. */
+const BODY_READS = new Set(["text", "json", "arrayBuffer", "blob", "formData", "bytes"]);
+
 export function serveProcess(channel: WorkerChannel, opts: ProcessRuntimeOptions): void {
   let started = false;
   let finished = false;
@@ -67,18 +74,54 @@ export function serveProcess(channel: WorkerChannel, opts: ProcessRuntimeOptions
     unref: () => undefined,
   });
 
-  const post = (message: FromWorker): void => channel.post(message);
+  /**
+   * Anything happened: a write, a timer, a hold taken or given back. The settle check below reads it
+   * to tell a process that has gone quiet from one that is still between two turns of its own work.
+   */
+  let activity = 0;
+  const post = (message: FromWorker): void => {
+    activity += 1;
+    channel.post(message);
+  };
   const rawTimeout = setTimeout;
 
+  /**
+   * THE PROCESS ENDS AFTER QUIET_TURNS QUIET MACROTASKS, NOT AFTER ONE (2026-09-24).
+   *
+   * `alive` counts what this runner can see: its own timers, the filesystem backend, holds, and the
+   * network door. What it cannot see is a library scheduling on its OWN clock — `readable-stream`
+   * (every `fs.createWriteStream`, every `http` response body) defers through the `process/` npm
+   * polyfill, whose `nextTick` is a `setTimeout` in a browser, not the microtask it is in node. So a
+   * stream's `finish` or `end` lands a macrotask AFTER the last counted thing, and a settle that fired
+   * on the first quiet turn beat it: the script exited 0 with its last lines unwritten. Waiting for a
+   * few consecutive turns in which nothing at all happened costs a few milliseconds per process and
+   * lets every such chain run out first.
+   */
   const settleLater = (): void => {
     if (finished || settling) return;
     settling = true;
-    rawTimeout(() => {
+    let quiet = 0;
+    let seen = activity;
+    const check = (): void => {
+      if (finished || !mainDone || alive > 0) {
+        settling = false;
+        return;
+      }
+      if (activity !== seen) {
+        seen = activity;
+        quiet = 0;
+      } else {
+        quiet += 1;
+      }
+      if (quiet < QUIET_TURNS) {
+        rawTimeout(check, 0);
+        return;
+      }
       settling = false;
-      if (finished || !mainDone || alive > 0) return;
       finished = true;
       post({ t: "exit", code: process?.exitCode ?? 0 });
-    }, 0);
+    };
+    rawTimeout(check, 0);
   };
 
   const end = (code: number): void => {
@@ -103,11 +146,13 @@ export function serveProcess(channel: WorkerChannel, opts: ProcessRuntimeOptions
   const io: ProcessIo = {
     hold: () => {
       alive += 1;
+      activity += 1;
       let released = false;
       return () => {
         if (released) return;
         released = true;
         alive -= 1;
+        activity += 1;
         settleLater();
       };
     },
@@ -124,6 +169,7 @@ export function serveProcess(channel: WorkerChannel, opts: ProcessRuntimeOptions
         const handle = rawTimeout(() => {
           timers.delete(handle);
           alive -= 1;
+          activity += 1;
           guarded(() => fn(...args));
           settleLater();
         }, ms);
@@ -138,7 +184,10 @@ export function serveProcess(channel: WorkerChannel, opts: ProcessRuntimeOptions
       },
       setInterval: (fn: (...args: unknown[]) => void, ms?: number, ...args: unknown[]): unknown => {
         alive += 1;
-        const handle = setInterval(() => guarded(() => fn(...args)), ms);
+        const handle = setInterval(() => {
+          activity += 1;
+          guarded(() => fn(...args));
+        }, ms);
         intervals.add(handle);
         return handle;
       },
@@ -159,14 +208,54 @@ export function serveProcess(channel: WorkerChannel, opts: ProcessRuntimeOptions
         if (key !== "op" || typeof value !== "function") return value;
         return (...args: unknown[]): unknown => {
           alive += 1;
+          activity += 1;
           const result = (value as (...a: unknown[]) => Promise<unknown>).apply(target, args);
           return result.finally(() => {
             alive -= 1;
+            activity += 1;
             settleLater();
           });
         };
       },
     });
+
+  /** One promise the process must outlive: held from the call until it settles either way. */
+  const holdFor = <T>(work: Promise<T>): Promise<T> => {
+    const release = io.hold();
+    return work.finally(release);
+  };
+
+  /**
+   * A `Response` whose body reads keep the process alive too. Resolving `fetch` is only the headers;
+   * `await res.text()` is a second wait, and a process that settled between the two printed nothing
+   * (`fetch(url).then(r => r.text()).then(console.log)` exited 0 with no output, 2026-09-24).
+   */
+  const heldResponse = (response: Response): Response =>
+    new Proxy(response, {
+      get(target, key) {
+        const value = Reflect.get(target, key, target) as unknown;
+        if (typeof value !== "function") return value;
+        if (key === "clone") return () => heldResponse((value as () => Response).call(target));
+        if (typeof key === "string" && BODY_READS.has(key)) {
+          return (...args: unknown[]) => holdFor((value as (...a: unknown[]) => Promise<unknown>).apply(target, args));
+        }
+        return (value as (...a: unknown[]) => unknown).bind(target);
+      },
+    });
+
+  /**
+   * THE NETWORK DOOR KEEPS THE PROCESS ALIVE (2026-09-24). Neither `fetch` nor `http.get` was
+   * counted, so a script whose only pending work was a request ended the moment its main module
+   * returned — exit 0, and the line it meant to print about the answer never written.
+   */
+  const heldNetwork = (bridge: NetworkBridge): NetworkBridge => ({
+    ...bridge,
+    fetch: (input, init) => holdFor(bridge.fetch(input, init).then(heldResponse)),
+  });
+  const heldFetch = (fetcher: unknown): unknown =>
+    typeof fetcher === "function"
+      ? (...args: unknown[]) => holdFor(Promise.resolve((fetcher as (...a: unknown[]) => Promise<Response>)(...args)).then(heldResponse))
+      : fetcher;
 
   const start = (spec: ProcessSpec): void => {
     if (started) return;
@@ -188,13 +277,16 @@ export function serveProcess(channel: WorkerChannel, opts: ProcessRuntimeOptions
       connected: spec.ipc,
     });
 
+    const hostGlobals = { ...(config.globals ?? {}) };
+    if ("fetch" in hostGlobals) hostGlobals.fetch = heldFetch(hostGlobals.fetch);
     const loader = createLoader({
       ...config,
       backend: config.backend ? (countingBackend(config.backend) as typeof config.backend) : config.backend,
+      network: config.network ? heldNetwork(config.network) : config.network,
       cwd: spec.cwd,
       env: spec.env,
       process,
-      globals: { ...(config.globals ?? {}), ...timerGlobals() },
+      globals: { ...hostGlobals, ...timerGlobals() },
     });
     opts.onReady?.(loader, spec);
 

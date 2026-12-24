@@ -1,10 +1,5 @@
 # `@00/agent-node`
 
-Node, in a browser tab, over the agent's own filesystem. The "own WebContainers" layers of
-[`docs/HANDOFF-infinite-agent.md`](../../docs/HANDOFF-infinite-agent.md) (the review list, item 15):
-core modules, a `require` with Node's resolution algorithm, an npm client that talks to
-`registry.npmjs.org` directly, and a process model where a process is a Worker.
-
 Framework-free TypeScript. It runs in a Web Worker, in a page, and in Node (the test suite is Node
 against an in-memory filesystem). It depends on six npm packages — `buffer`, `events`,
 `path-browserify`, `readable-stream`, `string_decoder`, `util` — because those ARE the browser

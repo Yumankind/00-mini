@@ -47,7 +47,9 @@ const fake = {
   async refreshBrains() {
     return fake.handles;
   },
-  localBrain: () => ({ choice: null, picker: true, base: "https://dl.0-0.chat/litert", available: true }),
+  /** What the BOOT decided, which is not always what the settings document still says — see A. */
+  liveChoice: null as { id: string; label?: string } | null,
+  localBrain: () => ({ choice: fake.liveChoice, picker: true, base: "https://dl.0-0.chat/litert", available: true }),
   async localCatalog() {
     return { rows: [], base: "https://dl.0-0.chat/litert", source: "live" as const };
   },
@@ -68,6 +70,7 @@ const {
   chipOpen,
   closeChip,
   download,
+  loadInFlight,
   openChip,
   pendingNote,
   preloadLocal,
@@ -77,7 +80,7 @@ const {
   setBrainPreference,
   pickLocalRow,
 } = await import("../src/state/model-choice.js");
-const { resetConnections } = await import("../src/state/connections.js");
+const { refreshBrains, resetConnections } = await import("../src/state/connections.js");
 const { resetLocalModels } = await import("../src/state/local-models.js");
 const { resetConversation, rows, send } = await import("../src/state/conversation.js");
 
@@ -114,6 +117,7 @@ beforeEach(() => {
   resetLocalModels();
   resetConversation();
   fake.settingsValue = { selected: "auto" };
+  fake.liveChoice = null;
   fake.handles = [handle()];
   fake.runs = [];
   fake.listeners = [];
@@ -130,6 +134,31 @@ describe("the composer chip's store", () => {
     expect(download.value).toBeNull();
   });
 
+  /**
+   * THE CHIP NAMED A BRAIN THAT HAD BEEN REFUSED.
+   *
+   * The boot replaces a saved choice this device cannot run — his was the ONNX Qwen3.5, which fits
+   * neither an iPhone's memory nor WebKit's engine — and writes the replacement through the same
+   * settings key. Until this round the chip read the RAW setting, so through the whole of the
+   * stale-choice bug it went on naming the refused model as though it were about to answer. It reads
+   * the boot's live answer first now, and `primeBrains` is what copies that answer in.
+   */
+  it("names the brain the BOOT settled on, not the one the settings document still carries", async () => {
+    fake.settingsValue = { selected: "local", localModel: { id: "qwen3.5-0.8B-onnx-q4f16", label: "Qwen3.5 0.8B · vision (ONNX)" } };
+    fake.liveChoice = { id: "Qwen3.5-0.8B-q4f16_1-MLC-phone", label: "Qwen3.5 0.8B (phone)" };
+    await primeBrains();
+    expect(chip.value.text).toBe("Qwen3.5 0.8B (phone) · local");
+  });
+
+  it("falls back to the setting only while the boot has said nothing", async () => {
+    // A gated device, or the moment before the first sync: the setting is all there is, and it is
+    // the same answer anyway — the boot writes its replacement through that very key.
+    fake.settingsValue = { selected: "local", localModel: { id: "x", label: "Gemma 4 E2B" } };
+    fake.liveChoice = null;
+    await primeBrains();
+    expect(chip.value.text).toBe("Gemma 4 E2B · local");
+  });
+
   it("keeps naming the brain when the weights are simply not here yet, and notes it beside", async () => {
     fake.settingsValue = { selected: "local", localModel: { id: "x", label: "Gemma 4 E2B" } };
     fake.handles = [handle({ readiness: { ready: false, reason: "download" } })];
@@ -144,6 +173,47 @@ describe("the composer chip's store", () => {
     fake.handles = [handle({ readiness: DOWNLOADING })];
     await primeBrains();
     expect(download.value).toEqual({ text: "Downloading Gemma 3 270m · 41% · 103 of 250 MB", percent: 41 });
+  });
+
+  /**
+   * B1 of the QA pass. `loadInFlight` is what the composer swaps Send for Stop on, and it used to be
+   * "`downloadLine` returned a string" — which a PAUSED download does. So any context overflow, and
+   * any Stop during a download, left the composer on Stop with nothing to stop, for ever and across
+   * a reload. The four states, named.
+   */
+  it("shows Stop only while something is actually moving", async () => {
+    fake.settingsValue = { selected: "local", localModel: { id: "x", label: "Gemma 4 E2B" } };
+    const withReadiness = async (readiness: Readiness) => {
+      fake.handles = [handle({ readiness })];
+      await refreshBrains();
+      await nextTick();
+      return loadInFlight.value;
+    };
+
+    // 1. IDLE — a row chosen, nothing fetched, nothing fetching.
+    expect(await withReadiness({ ready: false, reason: "download" })).toBe(false);
+    // 2. DOWNLOADING — bytes arriving.
+    expect(await withReadiness(DOWNLOADING)).toBe(true);
+    // 3. LOADING — the bytes are in and the runtime is compiling them.
+    expect(
+      await withReadiness({
+        ready: false,
+        reason: "download",
+        progress: { loadedBytes: 250_000_000, totalBytes: 250_000_000, percent: 100, phase: "load" },
+      }),
+    ).toBe(true);
+    // 4. PAUSED — 100 % on disk, nothing moving. The state the overflow and the Stop both leave.
+    const paused: Readiness = {
+      ready: false,
+      reason: "download",
+      progress: { loadedBytes: 250_000_000, totalBytes: 250_000_000, percent: 100, phase: "paused" },
+    };
+    expect(await withReadiness(paused)).toBe(false);
+    // …and it is a NOTE, with no bar under it, so Send comes back and the chip still explains itself.
+    expect(download.value).toBeNull();
+    expect(pendingNote.value).toBe("Gemma 4 E2B · 100% downloaded · resumes with your next message");
+    // A ready brain is not a load in flight either.
+    expect(await withReadiness({ ready: true })).toBe(false);
   });
 
   it("opens and closes the panel through the store, so the error row can open it too", () => {

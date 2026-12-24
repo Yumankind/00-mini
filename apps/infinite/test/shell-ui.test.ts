@@ -54,8 +54,36 @@ describe("the activity card's name", () => {
     expect(activityLabel([tool("teleport", { calls: 2 })])).toBe("teleport ×2");
   });
 
-  it("counts the families when a run mixes them", () => {
-    expect(activityLabel([tool("read"), tool("bash")])).toBe("Worked on 2 things");
+  it("says what each part of a mixed run did, with its own count (2026-09-24)", () => {
+    // It read "Worked on 2 things" over a run that wrote seven files — a count of tool families,
+    // under a card that said "and 5 more files". Each family now speaks for itself, in run order.
+    expect(activityLabel([tool("read"), tool("bash")])).toBe("Read 1 file and ran 1 command");
+    expect(activityLabel([tool("bash"), tool("write", { calls: 7 })])).toBe("Ran 1 command and edited 7 files");
+    expect(activityLabel([tool("write", { calls: 2 }), tool("bash"), tool("write", { calls: 5 })])).toBe(
+      "Edited 7 files and ran 1 command",
+    );
+    expect(activityLabel([tool("read"), tool("grep"), tool("write")])).toBe("Read 1 file, searched the workspace and edited 1 file");
+    expect(activityLabel([tool("read"), tool("grep"), tool("write"), tool("bash")])).toBe("Read 1 file, searched the workspace and 2 more");
+    expect(activityLabel([tool("teleport"), tool("read")])).toBe("teleport and read 1 file");
+  });
+
+  it("names the media tools by what they did, never by their tool names (2026-09-24)", async () => {
+    expect(familyOf("media_models")).toBe("media-models");
+    expect(activityLabel([tool("media_models")])).toBe("Checked the media models");
+    expect(activityLabel([tool("image_generate")])).toBe("Generated an image");
+    expect(activityLabel([tool("image_generate", { calls: 3 })])).toBe("Generated 3 images");
+    expect(activityLabel([tool("video_generate")])).toBe("Generated a video");
+    expect(activityLabel([tool("media_models"), tool("image_generate")])).toBe("Checked the media models and generated an image");
+    for (const name of ["media_models", "image_generate", "video_generate"]) expect(activityLabel([tool(name)])).not.toContain("_");
+    // Translated: the phrases are i18n keys, so a language file answers them.
+    const { applyTranslations } = await import("../src/i18n/i18n.js");
+    applyTranslations({ "generated an image": "gerou uma imagem", "generated {n} images": "gerou {n} imagens" }, "pt");
+    try {
+      expect(activityLabel([tool("image_generate")])).toBe("Gerou uma imagem");
+      expect(activityLabel([tool("image_generate", { calls: 2 })])).toBe("Gerou 2 imagens");
+    } finally {
+      applyTranslations({}, null);
+    }
   });
 
   it("is running while anything runs, failed if anything failed", () => {

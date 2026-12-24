@@ -8,7 +8,7 @@
  *
  * What is in here, and why none of it may be in `e.js`: the agent runtime and its prompt text, the
  * in-memory agent-fs, `@mediapipe/tasks-genai` and `@mlc-ai/web-llm` (megabytes of WebGPU runtime).
- * The loader's whole budget is 60 KB gz (§10) and level 0 must work with NO model at all (§5.2.3).
+ * The loader's whole budget is 60 KB gz and level 0 must work with NO model at all.
  */
 
 export { createBrain, threadFs } from "../brain-impl.js";

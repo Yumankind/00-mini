@@ -1,43 +1,40 @@
 <script setup lang="ts">
 /**
- * The unlock prompt — asked EVERY time the person enters (§4.5), and the create flow behind it.
+ * The unlock prompt — asked EVERY time the person enters, and the create flow behind it.
  *
  * The passkey option is offered only where the browser will actually do it, and the fall back to a
  * password is one click, never a dead end: an authenticator that refuses PRF is common, and a person
  * who cannot get past this screen has lost their agent.
+ *
+ * ── WHAT THE QA PASS OF 2026-09-11 CHANGED (B4) ──────────────────────────────────────────────────
+ *
+ * Two things, and both are about the same false claim. This screen stood in front of the WHOLE agent
+ * — chat, files, terminal, git, the export — with one Unlock button and no other control, while the
+ * password it asks for encrypts none of those. So:
+ *
+ *   - it SAYS what is behind it (`vaultScopeLine`), rather than letting a full-screen lock imply it;
+ *   - it offers "Continue without unlocking", which seals nothing further and unseals nothing: the
+ *     secrets stay shut, the brains that need one keep refusing by name, and Settings → Vault still
+ *     offers Unlock;
+ *   - and the CREATE path confirms the password in a second field with the length said out loud,
+ *     because "nobody can recover it, including us" and one unconfirmed typing cannot share a screen.
+ *
+ * ── THE FORM ITSELF IS NO LONGER THIS FILE'S (2026-09-18) ────────────────────────────────────────
+ *
+ * The two fields, the passkey toggle and both calls are `VaultInline.vue`, because the Overblast
+ * activation now asks for the same two things in the middle of its own flow and a fourth copy of
+ * this form is a fourth place for the password floor to drift. What stays here is what is only the
+ * gate's: the heading, and the way past it.
  */
-import { computed, ref } from "vue";
+import { computed } from "vue";
 import TablerIcon from "./TablerIcon.vue";
-import { passwordProblem } from "../lib/vault-policy.js";
-import { agent } from "../state/agent.js";
-import { createVaultWith, unlock, vaultBusy, vaultError, vaultState, vaultUnlockPrompt } from "../state/vault.js";
+import VaultInline from "./VaultInline.vue";
+import { useT } from "../i18n/vue.js";
+import { skipUnlock, vaultBusy, vaultState, vaultUnlockPrompt } from "../state/vault.js";
 
-const password = ref("");
-const confirm = ref("");
-const mode = ref<"password" | "passkey">("password");
+const { t } = useT();
 
 const creating = computed(() => !vaultState.value.exists);
-const passkeyOffered = computed(() => agent.value?.passkeyPossible() ?? false);
-const problem = computed(() => {
-  if (!creating.value || mode.value === "passkey") return null;
-  return passwordProblem(password.value) ?? (password.value === confirm.value ? null : "The two do not match.");
-});
-
-async function submit(): Promise<void> {
-  if (creating.value) {
-    if (mode.value === "passkey") {
-      await createVaultWith("passkey");
-      return;
-    }
-    if (problem.value) return;
-    await createVaultWith("password", password.value);
-    password.value = "";
-    confirm.value = "";
-    return;
-  }
-  const ok = await unlock(vaultState.value.kind === "passkey" ? undefined : password.value);
-  if (ok) password.value = "";
-}
 </script>
 
 <template>
@@ -46,72 +43,25 @@ async function submit(): Promise<void> {
       <div class="flex items-center gap-2.5 mb-1">
         <TablerIcon name="lock" :size="18" class="text-[var(--color-phosphor)]" />
         <h1 class="text-[15px] font-semibold">
-          {{ creating ? "Seal your keys" : vaultUnlockPrompt }}
+          {{ creating ? t("Seal your keys") : vaultUnlockPrompt }}
         </h1>
       </div>
-      <p class="text-[11px] text-[var(--color-ink-dim)] leading-relaxed mb-5">
-        <template v-if="creating">
-          Keys, tokens and sign-ins are stored only under something you hold — never under something
-          this browser holds for you. Nothing about it is stored, so there is no way to recover it.
-        </template>
-        <template v-else>
-          Your vault is asked for every time you come back. Nothing about the password is stored.
-        </template>
-      </p>
 
-      <div v-if="creating && passkeyOffered" class="flex gap-1 mb-3">
-        <button
-          type="button"
-          class="ia-btn flex-1 h-8 text-[11px] flex items-center justify-center gap-1.5"
-          :class="mode === 'password' ? 'ia-btn-on' : ''"
-          @click="mode = 'password'"
-        >
-          <TablerIcon name="key" :size="13" /> Password
+      <VaultInline />
+
+      <!-- The way past, for a vault that already exists. Not offered while CREATING one, because the
+           create screen already has one: the note below it says to come back to it in Settings. -->
+      <div v-if="!creating" class="mt-4 space-y-1.5">
+        <button type="button" class="ia-btn w-full h-8 text-[11px]" :disabled="vaultBusy" @click="skipUnlock()">
+          {{ t("Continue without unlocking") }}
         </button>
-        <button
-          type="button"
-          class="ia-btn flex-1 h-8 text-[11px] flex items-center justify-center gap-1.5"
-          :class="mode === 'passkey' ? 'ia-btn-on' : ''"
-          @click="mode = 'passkey'"
-        >
-          <TablerIcon name="fingerprint" :size="13" /> Passkey
-        </button>
+        <p class="text-[10px] text-[var(--color-ink-dim)] leading-relaxed">
+          {{ t("Your secrets stay sealed and the brains that need one cannot answer, by name. Everything else — the chat, your files, the terminal — works as usual. Unlock later in Settings → Vault.") }}
+        </p>
       </div>
 
-      <form class="space-y-2" @submit.prevent="submit()">
-        <template v-if="!(creating && mode === 'passkey') && vaultState.kind !== 'passkey'">
-          <input
-            v-model="password"
-            type="password"
-            class="ia-input text-[13px]"
-            autocomplete="current-password"
-            placeholder="Password"
-          />
-          <input
-            v-if="creating"
-            v-model="confirm"
-            type="password"
-            class="ia-input text-[13px]"
-            autocomplete="new-password"
-            placeholder="Again"
-          />
-        </template>
-        <p v-else class="text-[11px] text-[var(--color-ink-dim)]">
-          Your face or fingerprint, on this device. A passkey-held vault cannot travel — that is what
-          makes it device-bound.
-        </p>
-
-        <p v-if="problem" class="text-[11px] text-[var(--color-amber)]">{{ problem }}</p>
-        <p v-if="vaultError" class="text-[11px] text-[var(--color-red)]">{{ vaultError }}</p>
-
-        <button type="submit" class="ia-btn ia-btn-primary w-full h-9 text-[12px]" :disabled="vaultBusy || !!problem">
-          {{ vaultBusy ? "Working…" : creating ? "Create the vault" : "Unlock" }}
-        </button>
-      </form>
-
       <p v-if="creating" class="mt-4 text-[10px] text-[var(--color-ink-dim)] leading-relaxed">
-        You can skip this and come back to it in Settings — the local brain, your files and your
-        sessions need no vault at all.
+        {{ t("You can skip this and come back to it in Settings — the local brain, your files and your sessions need no vault at all.") }}
       </p>
     </div>
   </div>

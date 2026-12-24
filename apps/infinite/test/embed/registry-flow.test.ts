@@ -27,7 +27,7 @@ import type {
 const ORIGIN = "https://shop.example";
 const REF = "ia_ktb4qz_abcdefghijkl";
 
-describe("what this browser remembers about this app (§5.3)", () => {
+describe("what this browser remembers about this app", () => {
   it("persists under origin + ref, and reads back what it wrote", async () => {
     const store = new MemoryStore();
     const state = createRegistryState({ store, origin: ORIGIN, ref: REF, now: () => 1000 });
@@ -83,7 +83,7 @@ describe("what this browser remembers about this app (§5.3)", () => {
   });
 });
 
-describe("confirm, then post (§5.6)", () => {
+describe("confirm, then post", () => {
   const posted = (): { calls: unknown[]; post: (i: unknown) => Promise<InboxResult> } => {
     const calls: unknown[] = [];
     return {
@@ -110,9 +110,9 @@ describe("confirm, then post (§5.6)", () => {
     expect(asked[0]).toEqual({ question: CONFIRM_QUESTION, detail: "call me back" });
     expect(sink.calls, "the question is asked BEFORE anything is posted").toEqual([]);
 
-    const sent = await outbox.send("lead", "call me back", "a@b.c");
+    const sent = await outbox.send("lead", "call me back", { email: "a@b.c" });
     expect(sent.ok).toBe(true);
-    expect(sink.calls).toEqual([{ kind: "lead", text: "call me back", contact: "a@b.c" }]);
+    expect(sink.calls).toEqual([{ kind: "lead", text: "call me back", contact: { email: "a@b.c" } }]);
     // Asked once, for one message: the permission gate's yes is what `send` spends.
     expect(asked).toHaveLength(1);
   });
@@ -173,7 +173,7 @@ describe("confirm, then post (§5.6)", () => {
   });
 });
 
-describe("the reply poll (§5.6)", () => {
+describe("the reply poll", () => {
   const message = (mid: string, reply: string | null): VisitorMessage => ({
     mid,
     kind: "message",
@@ -268,7 +268,7 @@ describe("the reply poll (§5.6)", () => {
   });
 });
 
-describe("the admin flow's branches (§5.3, §5.4)", () => {
+describe("the admin flow's branches", () => {
   const ok = (status: "dev" | "unclaimed" | "claimed"): RegisterResult => ({
     ok: true,
     appId: "iaa_shop",
@@ -349,7 +349,7 @@ describe("the admin flow's branches (§5.3, §5.4)", () => {
   });
 });
 
-describe("the re-issued claim code (§5.4)", () => {
+describe("the re-issued claim code", () => {
   const CLAIM = "https://infinite.test/?claim=iaa_shop&nonce=fresh-1&origin=https%3A%2F%2Fshop.example";
   const issued: ClaimNonceResult = {
     ok: true,

@@ -1,17 +1,11 @@
 /**
  * Which brain answers this call — and the rule that the agent never finds out.
  *
- * Four peers sit behind one `ModelProvider` interface (docs/HANDOFF-infinite-agent.md §6.1): a local
+ * Four peers sit behind one `ModelProvider` interface: a local
  * WebGPU model, sponsoredtokens, Overblast credits, and the person's own key. The router picks; the
  * loop reports WHICH ONE ANSWERED in `model_started`/`model_completed` for the UI's chip, and puts
  * nothing about it in the prompt. A prompt that says "you are running on a 1B local model" is a
  * prompt that talks about itself instead of doing the work.
- *
- * `auto` USED TO MEAN "the first provider in the caller's order that says it is ready", and §6's
- * class-aware route — small for search, edits and navigation, the strongest available for planning
- * and code — was a named gap (Status finding 5). It is closed here, and the shape of the fix is the
- * point: the class is not guessed from the message, it is computed from the shape of the call by
- * `classifyCall` in brain-class.ts, and this file only honours it.
  *
  * HOW IT HONOURS IT — rank, never filter:
  *
@@ -31,20 +25,6 @@
  * a BYOK or pre-mint cloud provider lands on). It is asked once per provider per router, and a
  * router is built per run, so a run costs at most one extra catalogue read per brain.
  *
- * ┌─ AND THE OTHER `ModelRouter`, the one in `@00/agent-models` ────────────────────────────────┐
- * │ It is NOT dead code and it is NOT this class's rival: it is a PROVIDER-SHAPED FAÇADE — you   │
- * │ hand it providers and call `chat()`/`stream()` on it as if it were one brain, and it walks   │
- * │ the list itself. That is the right tool for a caller that has no loop of its own (the PWA's  │
- * │ "answer this one question" paths, the embed's level-0 turn), and the audit's finding that it │
- * │ had no production consumer is answered by naming it as the APP'S OPTIONAL PICKER rather than │
- * │ by wiring it under this loop.                                                                │
- * │ THE LOOP CANNOT USE IT, for three reasons that are all contract: the loop needs a class PER  │
- * │ CALL (brain-class.ts) rather than per construction; it must emit `model_started` for EVERY   │
- * │ attempt, including the ones that then failed, which a façade hides by design; and it must    │
- * │ honour `RunOptions.model` naming ONE provider, which that class has no way to express. The   │
- * │ switching RULE is shared, and shared where it belongs: both read `isSwitchable` from          │
- * │ `@00/agent-models/errors`, so there is exactly one definition of "a switch could fix this".  │
- * └─────────────────────────────────────────────────────────────────────────────────────────────┘
  */
 import { classActuallyUsed, providerClasses, type ModelClass, type ModelProvider } from "@00/agent-models";
 

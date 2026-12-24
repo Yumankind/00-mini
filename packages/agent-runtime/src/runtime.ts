@@ -1,7 +1,7 @@
 /**
  * THE LOOP: understand → inspect → plan → tool → observe → continue.
  *
- * It is a small re-implementation on purpose (docs/HANDOFF-infinite-agent.md §2). Pi is Node and
+ * It is a small re-implementation on purpose. Pi is Node and
  * does not run in a browser; the interesting behaviour lives in the TOOLS and in what the context
  * withholds, not in the loop, so the loop is kept boring and readable:
  *
@@ -9,20 +9,6 @@
  *   tool calls (a final answer), `maxSteps`, an abort, or an error.
  *
  * FOUR RULES THAT ARE DECISIONS, not incidents:
- *
- * 1. PARALLEL TOOL CALLS RUN SEQUENTIALLY, IN THE ORDER THE MODEL EMITTED THEM. Models emit several
- *    calls per turn and the temptation is `Promise.all`. But two of them may write the same file, and
- *    the person is being asked to approve each one — approving #3 while #1 is still running means
- *    approving something whose starting state you cannot see. Order is also what makes a session
- *    replayable. The cost is latency on reads; the alternative is a race with a confirmation dialog
- *    in it.
- * 2. A TOOL FAILURE IS AN OBSERVATION, NOT AN END. The error goes back as the tool result and the
- *    loop continues — a model that is told "that path does not exist" fixes it, and a run that dies
- *    on the first typo is a worse agent. Only the MODEL failing ends the run.
- * 3. A DENIED PERMISSION IS ALSO AN OBSERVATION, and it is worded so the model stops asking: the
- *    person said no, and the correct next move is to say so, not to try a different spelling.
- * 4. ABORT IS CHECKED BETWEEN EVERY STEP AND PASSED INTO EVERY TOOL. `abort()` mid-tool works
- *    because the tool holds the signal, and the loop stops the moment it returns.
  *
  * TWO MORE, ADDED 2026-09-10 (gaps B11 and B16), and both are about the same instant — the first
  * token:
@@ -41,7 +27,7 @@
  *    sentence, as the models router's own `stream`.)
  */
 import { estimateTokens } from "./context.js";
-import { isContextOverflow, isSwitchable, providerErrorFromThrow, type ChatMessage, type ChatResponse, type ImagePart, type ModelProvider, type ToolCall, type Usage } from "@00/agent-models";
+import { isContextOverflow, isSwitchable, providerErrorFromThrow, type ChatMessage, type ChatResponse, type ImagePart, type ModelInfo, type ModelProvider, type ToolCall, type Usage } from "@00/agent-models";
 import type { AgentFs } from "@00/agent-fs";
 import type {
   AgentEvent,
@@ -62,9 +48,16 @@ import { SessionManager } from "./sessions.js";
 import { ToolRegistry } from "./tool-registry.js";
 import { redact, resolveSecretArgs } from "./secrets.js";
 import { SeenFiles } from "./tools-fs.js";
+import { onboardingState } from "./tools-onboarding.js";
+import { SETUP_TOOL_NAMES, onDeviceBrain, setupTableOf } from "./setup-table.js";
 import { MAX_OUTPUT_CHARS, capToolOutput } from "./truncate.js";
 
 export const DEFAULT_MAX_STEPS = 40;
+/**
+ * THE ONLY TOOLS AN ON-DEVICE BRAIN GETS WHILE FIRST-RUN SETUP IS STILL PENDING — a cloud brain gets
+ * its whole table from the first turn (2026-09-24). Who gets which, and why, is `setup-table.ts`.
+ */
+export const ONBOARDING_TOOL_NAMES: readonly string[] = SETUP_TOOL_NAMES;
 /** Identical rounds of tool calls in a row that end a run as a loop (see the loop's fingerprint). */
 export const LOOP_ROUNDS = 3;
 /** The full agent's sandbox. The light agent's is its own thread folder, passed per run. */
@@ -114,6 +107,33 @@ export async function contextTokensOf(provider: ModelProvider, model?: string): 
     // A catalogue that throws is a provider that cannot describe itself, not a reason to refuse to
     // build a prompt — the same "I do not know means yes" rule `providerOffersTools` states below.
     return DEFAULT_CONTEXT_TOKENS;
+  }
+}
+
+/**
+ * MAY THIS BRAIN BE ASKED FOR A ```00-ask FORM? (2026-09-24)
+ *
+ * The first-run interview is a form the Mini draws — when the brain can be trusted to write the
+ * JSON. The line is `ModelInfo.local`: a cloud row (Overblast, a BYOK key, the sponsored pool, a Mac
+ * brain) writes a strict JSON block reliably, and an on-device row (Granite, Gemma, SmolLM, Qwen,
+ * Llama) is the one that gets a brace wrong, which leaves the person looking at a code block they
+ * cannot answer. So those keep the conversational interview (prompt-text.ts, `buildOnboardingRule`).
+ *
+ * The row is identified the way `contextTokensOf` identifies it. When it cannot be, the answer is
+ * `true` only if EVERY row the provider offers is a cloud one; a mixed or empty catalogue, or one
+ * that throws, is `false` — the conversation works on every brain, the form does not.
+ */
+export async function askFormFor(provider: ModelProvider, model?: string): Promise<boolean> {
+  try {
+    const rows = await provider.models();
+    const loaded = (provider as { modelId?: unknown }).modelId;
+    const named =
+      (model ? rows.find((row) => row.id === model) : undefined) ??
+      (typeof loaded === "string" ? rows.find((row) => row.id === loaded) : undefined);
+    if (named) return !named.local;
+    return rows.length > 0 && rows.every((row) => !row.local);
+  } catch {
+    return false;
   }
 }
 
@@ -305,17 +325,29 @@ export function createAgentRuntime(opts: AgentRuntimeOptionsExt): AgentRuntime {
       }
       return pending;
     };
-    /** One catalogue read per provider-and-model per run, the same budget the two questions above have. */
-    const contextCache = new Map<string, Promise<number>>();
-    const contextBudget = (provider: ModelProvider, model?: string): Promise<number> => {
-      const key = `${provider.id}\u0000${model ?? ""}`;
-      let pending = contextCache.get(key);
+    /**
+     * One catalogue read per provider per run, shared by the questions asked of it — how wide the
+     * context is (`contextTokensOf`), whether the interview may be a form (`askFormFor`), and whether
+     * this brain gets the setup table (`onDeviceBrain`, below) — so the prompt costs the same single
+     * read it cost before the second existed.
+     * A read that throws is cached as thrown, and each question has its own answer for that.
+     */
+    const catalogueCache = new Map<string, Promise<ModelInfo[]>>();
+    const catalogueView = (provider: ModelProvider): ModelProvider => {
+      let pending = catalogueCache.get(provider.id);
       if (!pending) {
-        pending = contextTokensOf(provider, model);
-        contextCache.set(key, pending);
+        pending = Promise.resolve().then(() => provider.models());
+        // Handled by whoever awaits it; this only stops an unawaited rejection from being reported.
+        pending.catch(() => undefined);
+        catalogueCache.set(provider.id, pending);
       }
-      return pending;
+      const rows = pending;
+      return { modelId: (provider as { modelId?: unknown }).modelId, models: () => rows } as unknown as ModelProvider;
     };
+    const contextBudget = (provider: ModelProvider, model?: string): Promise<number> =>
+      contextTokensOf(catalogueView(provider), model);
+    const formFor = (provider: ModelProvider, model?: string): Promise<boolean> =>
+      askFormFor(catalogueView(provider), model);
     const usage = { value: usageZero() };
     let steps = 0;
     let finalText = "";
@@ -330,8 +362,74 @@ export function createAgentRuntime(opts: AgentRuntimeOptionsExt): AgentRuntime {
       // which is what resuming means.
       if (!resuming) seenFiles?.clear();
 
-      const toolNames = run.tools ? run.tools.filter((n) => tools.has(n)) : tools.names();
-      const schemas = tools.schemas(toolNames);
+      /**
+       * THIS RUN'S TABLE, AND IT SHRINKS (2026-09-17). A tool marked `retiresOnSuccess` (api.ts)
+       * leaves both lists the moment it succeeds, so the next step of the same run is not offered
+       * the thing it has just finished doing.
+       *
+       * AND A RUN THAT HAS NOTHING LEFT FOR IT NEVER SEES IT AT ALL. "Not available in the next
+       * turn" is the ruling, and a new run is a next turn: a conversation whose setup finished
+       * yesterday would otherwise be handed `finish_onboarding` on every single turn forever, with
+       * only the tool's own refusal between a weak brain and the circle again. So the same question
+       * the system prompt asks (`onboardingState`, read off the workspace, forced either way by
+       * `context.onboarding` exactly as the prompt is) decides the table too: no interview in front
+       * of this run, no one-shot tool in it. The two answers are read from one place so they cannot
+       * disagree, which is the state the report caught us in.
+       *
+       * The REGISTRY is untouched by either half. Retirement is this run's, and the next run asks
+       * again from the disk.
+       */
+      const setupPending =
+        opts.context?.onboarding ??
+        (await onboardingState(fs, workspace, opts.context?.profilePath).catch(() => ({ pending: false }))).pending;
+      const retired = new Set<string>(
+        setupPending ? [] : tools.list().filter((t) => t.retiresOnSuccess).map((t) => t.schema.name),
+      );
+      let toolNames = (run.tools ? run.tools.filter((n) => tools.has(n)) : tools.names()).filter(
+        (n) => !retired.has(n),
+      );
+      /**
+       * AND WHILE SETUP IS PENDING, AN ON-DEVICE BRAIN IS OFFERED THE SETUP TABLE (2026-09-17,
+       * narrowed to on-device brains 2026-09-24 — `setup-table.ts` has both measurements).
+       *
+       * Measured on mini.0-0.chat with Gemma 4 E2B: the first onboarding turn was handed about
+       * thirty tool signatures in front of a 2B brain whose whole job that turn is to ask someone
+       * their name, and a small model reads a long menu as an instruction to pick from it rather
+       * than to talk. So that brain gets the file tools and the one call that ends setup.
+       *
+       * A CLOUD brain gets `toolNames` whole: it was the Opus run that refused real work because
+       * its table had been cut to five tools. Which brain answers is only known per ATTEMPT (the
+       * router walks candidates), so the table is chosen there (`offerFor` below), and `toolNames`
+       * stays the run's full table. Everything comes back on the next run either way, because
+       * `onboardingState` is read from the disk again and the answer is then "done".
+       */
+      let schemas = tools.schemas(toolNames);
+      /** The table the LAST attempt was offered, so the prompt is rebuilt only when it changes. */
+      let offeredKey: string | null = null;
+      let offeredSchemas = schemas;
+      const deviceCache = new Map<string, Promise<boolean>>();
+      const offerFor = async (provider: ModelProvider, model?: string): Promise<void> => {
+        let narrow = false;
+        if (setupPending) {
+          const key = `${provider.id}\u0000${model ?? ""}`;
+          let pending = deviceCache.get(key);
+          if (!pending) {
+            // The same single catalogue read the prompt's two questions share (`catalogueView`).
+            pending = onDeviceBrain(catalogueView(provider), model);
+            deviceCache.set(key, pending);
+          }
+          narrow = await pending;
+        }
+        const names = setupTableOf(toolNames, narrow);
+        const key = names.join("\u0000");
+        if (key === offeredKey) return;
+        offeredKey = key;
+        offeredSchemas = names.length === toolNames.length ? schemas : tools.schemas(names);
+        // The prompt's "Tools this session" line and every paragraph that reads `toolNames` must name
+        // what THIS brain is offered; dropping the remembered budget makes `fitSystem` rebuild.
+        context.setToolNames(names);
+        systemBudget = null;
+      };
       const context = new ContextManager(fs, {
         ...opts.context,
         trust: opts.trust,
@@ -342,26 +440,25 @@ export function createAgentRuntime(opts: AgentRuntimeOptionsExt): AgentRuntime {
 
       const history = resuming ? await sessions.load(sessionId) : [];
       await sessions.appendUser(run.prompt);
-      /**
-       * The system turn is left EMPTY until a brain is picked, because how much of it fits is that
-       * brain's answer (`fitSystem` below). It is filled before the first model call of every step
-       * and rebuilt only when the budget actually changes, so a run that never switches brains
-       * builds the prompt exactly once — the cost this had before the budget existed.
-       */
       const messages: ChatMessage[] = [
         { role: "system", content: "" },
         ...history,
         { role: "user", content: run.prompt },
       ];
-      let systemBudget: number | null = null;
+      let systemBudget: string | null = null;
       const fitSystem = async (provider: ModelProvider, model?: string): Promise<void> => {
         const tokens = Math.floor((await contextBudget(provider, model)) * SYSTEM_PROMPT_SHARE);
-        if (tokens === systemBudget) return;
-        systemBudget = tokens;
+        // The interview's SHAPE is the brain's answer too (`askFormFor`): a fallthrough from a cloud
+        // brain to a local one rebuilds the prompt even when the two budgets happen to match.
+        const askForm = await formFor(provider, model);
+        const key = `${tokens}:${askForm}`;
+        if (key === systemBudget) return;
+        systemBudget = key;
         messages[0] = {
           role: "system",
           content: await context.system({
             tokens,
+            askForm,
             onTrim: (info) => emit({ type: "context_trimmed", ...info }),
           }),
         };
@@ -393,7 +490,7 @@ export function createAgentRuntime(opts: AgentRuntimeOptionsExt): AgentRuntime {
         steps++;
 
         /**
-         * The class is derived PER CALL, not per run (§6, class-aware routing 2026-09-10). The two
+         * The class is derived PER CALL, not per run. The two
          * facts the rule needs that only the loop holds are here: `step` counts the calls of THIS
          * run, and "did this follow a tool result" is read off the transcript rather than inferred
          * from the step number, so a resumed session cannot fool it. `run.brain` forces.
@@ -421,24 +518,34 @@ export function createAgentRuntime(opts: AgentRuntimeOptionsExt): AgentRuntime {
         let ownTools = false;
         /** One history trim per step: a second overflow after it is the answer, not a loop. */
         let historyTrimmed = false;
+        /**
+         * Did ANY `agent_delta` go out this step — the question `emitted` answers for one attempt,
+         * asked across all of them, because the consumer that accumulated those deltas is owed a
+         * closing `agent_message` even when the parsed text turns out to be empty. See below.
+         */
+        let streamed = false;
         while (!attempt.done) {
           ({ provider, model } = attempt.value);
           answeredBy = { providerId: provider.id, model };
           emit({ type: "model_started", providerId: provider.id, model, brainClass: attempt.value.brainClass });
+          // Which table this brain is offered (the setup table for an on-device brain while setup is
+          // pending), before the prompt is fitted, because the prompt names the table.
+          await offerFor(provider, model);
           // After `model_started`, so a `context_trimmed` is attributable to the brain that caused
           // it — a fallthrough to a narrower brain trims again, and the transcript shows which.
           await fitSystem(provider, model);
           /** Set the instant a token is emitted: after this, this turn belongs to this provider. */
           let emitted = false;
-          ownTools = schemas.length > 0 && !(await offersTools(provider));
+          ownTools = offeredSchemas.length > 0 && !(await offersTools(provider));
           try {
             response = await callModel(provider, {
               messages,
-              tools: schemas.length && !ownTools ? schemas : undefined,
+              tools: offeredSchemas.length && !ownTools ? offeredSchemas : undefined,
               model,
               signal,
               onDelta: (delta) => {
                 emitted = true;
+                streamed = true;
                 emit({ type: "agent_delta", text: delta });
               },
             });
@@ -494,6 +601,35 @@ export function createAgentRuntime(opts: AgentRuntimeOptionsExt): AgentRuntime {
 
         const text = response.message.content ?? "";
         const calls = response.message.toolCalls ?? [];
+        /**
+         * ── THE BRAIN THAT SAID NOTHING (2026-09-17) ───────────────────────────────────────────
+         *
+         * No tool calls, and no text once the turn markers are cut off it: the model produced an
+         * end-of-turn token and nothing else. Measured on mini.0-0.chat with Gemma 4 E2B on LiteRT
+         * (the causes are fixed in templates.ts and prompt-text.ts this same round), and it is the
+         * shape of a class of failures rather than one model's bug, so the loop answers it.
+         *
+         * NOTHING IS WRITTEN TO THE SESSION. An empty assistant turn in the history is not a record
+         * of a bad answer, it is a POISON: the next prompt shows the model its own blank model turn,
+         * and what a model does with an example is imitate it. Every turn after the first one failed
+         * for that reason alone, and the conversation could not be rescued by rephrasing.
+         *
+         * The USER TURN STAYS, because it was said and because a retry is then one press away: the
+         * person's message is already in the session, so asking again costs a keystroke.
+         *
+         * And the run ENDS AS AN ERROR rather than as an answer. An empty `agent_message` with
+         * `final: true` means "replace your bubble with nothing", which is a silent chat and a
+         * person with no idea whether anything happened. The sentence below says what happened and
+         * what to do about it. The tool-call case below is untouched: there the empty text is not an
+         * empty answer, it is a call the provider parsed out of it.
+         */
+        if (!calls.length && !text.trim()) {
+          emit({
+            type: "error",
+            message: "The local brain answered nothing. Try again, rephrase, or pick a stronger brain.",
+          });
+          return finish("error");
+        }
         await sessions.appendAssistant(text, calls, {
           providerId: provider.id,
           model,
@@ -508,6 +644,24 @@ export function createAgentRuntime(opts: AgentRuntimeOptionsExt): AgentRuntime {
           // this text rather than appending it. That is what makes a re-render after a reconnect,
           // or a session replay, land on the same paragraph as the live one.
           emit({ type: "agent_message", text, final: true });
+        } else if (streamed) {
+          /**
+           * THE EMPTY FINAL, and why it is emitted rather than skipped (QA 2026-09-11, B3).
+           *
+           * A local brain with no native function calling writes its call as JSON in the answer, and
+           * the provider strips those objects out of the message it returns — so a turn whose WHOLE
+           * text was the call parses to `""`. The deltas went out character by character while it
+           * was typed, and a consumer that never hears the closing message keeps every one of them:
+           * the person reads `{"tool_call": …}` in the bubble beside the activity card for the call
+           * that actually ran.
+           *
+           * `""` is the same contract as any other final message — "replace your accumulation with
+           * this" — and replacing it with nothing is exactly right. A consumer drops the bubble
+           * (apps/infinite's `reduceEvent`); one that cannot leaves an empty one, which is still
+           * better than the JSON. It is emitted ONLY when deltas were streamed, so a silent
+           * tool-calling turn on a cloud brain adds no event that was not there before.
+           */
+          emit({ type: "agent_message", text: "", final: true });
         }
         if (!calls.length) return finish("final");
 
@@ -526,7 +680,8 @@ export function createAgentRuntime(opts: AgentRuntimeOptionsExt): AgentRuntime {
         // Rule 1: sequential, in emitted order.
         for (const call of calls) {
           if (signal.aborted) return finish("aborted");
-          const result = await runToolCall(call, { workspace, sessionId, signal, tools });
+          const result = await runToolCall(call, { workspace, sessionId, signal, tools, retired });
+          if (!result.isError && tools.get(call.name)?.retiresOnSuccess) retired.add(call.name);
           // The SESSION FILE gets the text only: pi's transcript format has no place for bytes, and
           // a resumed session that re-sent a four-megabyte picture on every turn would be worse than
           // one that carries the caption and the path the picture came from (gap B10).
@@ -538,6 +693,24 @@ export function createAgentRuntime(opts: AgentRuntimeOptionsExt): AgentRuntime {
             name: call.name,
             ...(result.images ? { images: result.images } : {}),
           });
+        }
+        /**
+         * A RETIRED TOOL LEAVES THE TABLE HERE, after its own result is in the transcript and before
+         * the next model call is built. Two halves, and both are needed: the SCHEMAS, or the model is
+         * still offered the call; and the PROMPT, because the paragraph that asked for it ("call
+         * `finish_onboarding` exactly once") is what a small brain is obeying when it calls twice.
+         *
+         * The prompt is rebuilt by dropping the remembered budget: `fitSystem` skips the rebuild only
+         * while the budget is unchanged, so clearing it makes the next step assemble the system turn
+         * again, and `ContextManager.system()` re-reads the disk on every build, so the interview
+         * that BOOTSTRAP.md was carrying is gone from that build without anyone telling it so.
+         */
+        if (toolNames.some((n) => retired.has(n))) {
+          toolNames = toolNames.filter((n) => !retired.has(n));
+          schemas = tools.schemas(toolNames);
+          context.setToolNames(toolNames);
+          systemBudget = null;
+          offeredKey = null;
         }
       }
       return finish("max_steps");
@@ -555,6 +728,14 @@ export function createAgentRuntime(opts: AgentRuntimeOptionsExt): AgentRuntime {
    * provider whose `stream` is a wrapper around `chat` yields no text chunk before its `done`). Tool
    * calls are taken from the stream for the same reason and fall back the same way. Everything else
    * — usage, footer, finishReason — comes from `done`, which is the only chunk that carries them.
+   *
+   * ONE EXCEPTION, AND IT IS THE PROMPT-TOOL FALLBACK (QA 2026-09-11, B3). When the closing response
+   * carries TOOL CALLS, its content is not a repeat of the stream — it is the stream with the call
+   * objects taken OUT of it. A local brain with no native function calling is told to answer with
+   * `{"tool_call": …}`, streams that JSON character by character, and hands back the text without it
+   * (`litert.ts`/`webllm.ts` both do); preferring the accumulated deltas there puts the JSON straight
+   * back into the answer the person reads and the transcript the next turn is built from. So a
+   * closing response WITH calls wins on content, and one without changes nothing.
    *
    * `stream` is REQUIRED by `ModelProvider`, and this still checks: a fake, a façade or a provider
    * written against an older copy of the interface is a real thing to meet, and falling back to
@@ -597,10 +778,13 @@ export function createAgentRuntime(opts: AgentRuntimeOptionsExt): AgentRuntime {
       }
     }
     const toolCalls = calls.length ? calls : (done?.message.toolCalls ?? []);
+    // See the exception in the header: a closing response that parsed calls out of its own text is
+    // the one that knows which characters were the call.
+    const parsed = done?.message.toolCalls?.length ? (done.message.content ?? "") : undefined;
     return {
       message: {
         role: "assistant",
-        content: sawText ? text : (done?.message.content ?? ""),
+        content: parsed ?? (sawText ? text : (done?.message.content ?? "")),
         ...(toolCalls.length ? { toolCalls } : {}),
       },
       usage: done?.usage,
@@ -611,11 +795,24 @@ export function createAgentRuntime(opts: AgentRuntimeOptionsExt): AgentRuntime {
 
   async function runToolCall(
     call: ToolCall,
-    ctx: { workspace: string; sessionId: string; signal: AbortSignal; tools: ToolRegistry },
+    ctx: { workspace: string; sessionId: string; signal: AbortSignal; tools: ToolRegistry; retired: ReadonlySet<string> },
   ): Promise<{ output: string; isError: boolean; images?: ImagePart[] }> {
+    /**
+     * ALREADY DONE, THIS RUN (api.ts, `retiresOnSuccess`). The name is off the schemas, so a model
+     * that asks for it anyway is ignoring the table it was given, and the answer it needs is not a
+     * lookup failure ("No tool named…", which reads as a spelling problem worth another go) but the
+     * plain fact. Nothing runs and nobody is asked: a second confirmation dialog for a call that
+     * would do nothing is the worst of both.
+     */
+    if (ctx.retired.has(call.name)) {
+      const message = `\`${call.name}\` was already completed and is no longer available. Do not call it again. Answer the person now.`;
+      emit({ type: "tool_failed", callId: call.id, name: call.name, error: message });
+      return { output: message, isError: true };
+    }
     const tool: Tool | undefined = ctx.tools.get(call.name);
     if (!tool) {
-      const message = `No tool named "${call.name}". Available: ${ctx.tools.names().join(", ")}`;
+      const available = ctx.tools.names().filter((n) => !ctx.retired.has(n));
+      const message = `No tool named "${call.name}". Available: ${available.join(", ")}`;
       emit({ type: "tool_failed", callId: call.id, name: call.name, error: message });
       return { output: message, isError: true };
     }

@@ -1,5 +1,3 @@
-// THE SERVICE WORKER CAN RECEIVE A PUSH — gap audit B15, docs/HANDOFF-infinite-agent.md §4.6, §5.7.
-//
 // A subscription was being taken and no `push` handler existed, so the first notification a browser
 // delivered would have shown nothing — and a browser that catches a `userVisibleOnly` subscription
 // showing nothing REVOKES it. The two decisions that can actually be wrong (a payload becomes a
@@ -22,7 +20,6 @@ import {
 
 const ORIGIN = "https://infinite-site.powerhouse.workers.dev";
 
-/** Exactly what moltworker's `buildInboxNotification` sends (worker/src/infinite/push-send.ts). */
 const REAL_PAYLOAD = JSON.stringify({
   kind: "inbox",
   appId: "app_abc123",
@@ -125,12 +122,6 @@ describe("the worker source", () => {
 });
 
 // ── The built worker, run ─────────────────────────────────────────────────────────────────────────
-//
-// The two halves above are pure and the source checks are text; what neither can catch is the JOIN —
-// a substitution that produced something the browser cannot parse, or handlers wired to the wrong
-// name. So the build's own `inlinePushLib` is imported and run over the real `public/sw.js`, and the
-// result is executed in a fake worker global with the payload moltworker actually sends. This is the
-// closest a node test gets to a browser receiving a push.
 
 describe("the substituted worker", () => {
   const swSource = readFileSync(fileURLToPath(new URL("../public/sw.js", import.meta.url)), "utf8");

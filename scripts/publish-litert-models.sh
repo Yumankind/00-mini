@@ -44,13 +44,6 @@ done
 
 # repo | commit | file | bytes | sha256 (from the Hub's LFS record) | licence | gated | vision | runtime | key prefix | hosts
 #
-# `hosts` (2026-09-11, Bruno: "gate the models to the compatible harness") is a comma-separated list of
-# the harnesses a row may be OFFERED on — `browser-desktop`, `browser-phone`, `mac`, `headless`. It
-# travels into `catalog.json` per asset and is the ONE gate the app's picker asks; the vocabulary is
-# `Host` in packages/shared/src/models.ts, shared with the Mac side. A row that names none is read by
-# the app as desktop-only (`DEFAULT_HOSTS`), which is the conservative reading — so every row here
-# names its own rather than relying on it.
-#
 # `runtime` and `key prefix` were added on 2026-09-11 with the ONNX rows. Until then every key was
 # `litert/<file>` and every row was a LiteRT bundle; both are now explicit, because a Transformers.js
 # model is not one bundle but FIFTEEN files under the repo's own relative layout, and its key has to
@@ -67,6 +60,49 @@ google/gemma-3n-E2B-it-litert-lm|c03b6f60|gemma-3n-E2B-it-int4-Web.litertlm|3038
 google/gemma-3n-E4B-it-litert-lm|297ed759|gemma-3n-E4B-it-int4-Web.litertlm|4275044352|63730ba3225a23a90d3292d89fdeff1a7537cedeb72aa687de9a35732d057e52|gemma|yes|yes|litert|litert|browser-desktop
 litert-community/gemma-3-270m-it|9d209327|gemma3-270m-it-q4_0-web.task|249233408|a642cc7b183373dbcb186b1d94bf7ac9c0cfff6a2e73a5837ba2ffcffa4ac1ac|gemma|yes|no|litert|litert|browser-desktop,browser-phone
 litert-community/Gemma3-1B-IT|a6306a4e|gemma3-1b-it-int4-web.task|700383232|74f37adc3f94af1eaa0be70875b10060b2a2e45d533bfb7d5e2c08d3e4050cfe|gemma|yes|no|litert|litert|browser-desktop,browser-phone
+'
+
+# ── IBM GRANITE 4.0: THE TWO ROWS THAT CALL A TOOL NATIVELY (2026-09-17) ─────────────────────────
+#
+# TWO REPOS, TWO DIFFERENT DTYPES, AND EVERY ONE OF THEM WAS MEASURED. Both rows were q4f16 for a few
+# hours, for the reason every other ONNX row here is: a quarter of the bytes. Then they were run, in
+# Chromium over WebGPU, on `@huggingface/transformers` 4.2.0 (2026-09-17):
+#
+#   1B   q4f16 → ONNX Runtime throws: `GroupQueryAttention ... Invalid dispatch group size (0, 1, 1)`
+#   1B   fp16  → loads, runs 7.9 s, answers `!!!!` (an activation overflow; the same on 4.3.0)
+#   1B   q4    → answers in 3.3 s with the exact `write` call the setup interview asks for
+#   350M q4f16 → runs, answers prose inside a `<tool_call>` tag
+#   350M fp16  → answers in 1.6 s with the same shape of call
+#
+# So the 1B is mirrored at q4 (`onnx/model_q4.onnx` + one `_data` chunk, 1.79 GB) and the 350M at
+# fp16 (`onnx/model_fp16.onnx` + one chunk, 713 MB), each at the smallest export of itself that was
+# seen working. Seven files each. A row that does not work is not cheaper.
+#
+# ONE GRAPH EACH: `GraniteMoeHybridForCausalLM` is `DecoderOnly` in the installed library, so there is
+# ONE `model` graph, and `use_external_data_format` says how many `_data` chunks it has; at fp16 that
+# is TWO for the 1B (eight files, 3.30 GB) and one for the 350M (seven files, 713 MB). `vocab.json`
+# and `merges.txt` are in the repos and are NOT fetched (the fast tokenizer carries the vocabulary in
+# `tokenizer.json`), and `chat_template.jinja` IS mirrored though the template also travels inside
+# `tokenizer_config.json`: it is the document the native tool path was written against and it belongs
+# beside the weights. Sizes and hashes from the Hub API on 2026-09-17; the five text files, which
+# carry no LFS record, were fetched and hashed then.
+#
+# Apache-2.0 on both exports and on `ibm-granite/granite-4.0-<size>` beneath them, ungated.
+ASSETS="$ASSETS"'
+onnx-community/granite-4.0-1b-ONNX-web|b5b6a8c3c6073b2e8c72576416ad961382f24f47|config.json|2223|2ae0a65763d6c57d5d8d2b24c21517056863d891a231f437657ddfa68c1d8dae|apache-2.0|no|no|transformers|onnx/onnx-community/granite-4.0-1b-ONNX-web|browser-desktop
+onnx-community/granite-4.0-1b-ONNX-web|b5b6a8c3c6073b2e8c72576416ad961382f24f47|generation_config.json|147|4a5e80bbcf4116a96b385e0af3ff94b03a7393d424a1201cb1f974e9ffc2e1da|apache-2.0|no|no|transformers|onnx/onnx-community/granite-4.0-1b-ONNX-web|browser-desktop
+onnx-community/granite-4.0-1b-ONNX-web|b5b6a8c3c6073b2e8c72576416ad961382f24f47|chat_template.jinja|6418|9524df67b77a7b25a2dfee898f75b316a157eb9d855b51e32aeac79d7c8a83ce|apache-2.0|no|no|transformers|onnx/onnx-community/granite-4.0-1b-ONNX-web|browser-desktop
+onnx-community/granite-4.0-1b-ONNX-web|b5b6a8c3c6073b2e8c72576416ad961382f24f47|tokenizer_config.json|24271|593aa916ef7757a264576f40975d77a51a2b254a2592d73dd55875eb29f23693|apache-2.0|no|no|transformers|onnx/onnx-community/granite-4.0-1b-ONNX-web|browser-desktop
+onnx-community/granite-4.0-1b-ONNX-web|b5b6a8c3c6073b2e8c72576416ad961382f24f47|tokenizer.json|4131199|ea076a8bccab905484daa97acc7021a915fe30c1ad48fa85bd4b82a5d1ceb797|apache-2.0|no|no|transformers|onnx/onnx-community/granite-4.0-1b-ONNX-web|browser-desktop
+onnx-community/granite-4.0-1b-ONNX-web|b5b6a8c3c6073b2e8c72576416ad961382f24f47|onnx/model_q4.onnx|389658|4e125c4855f430c70581f457d6d5d21803dca366b628cf8931b9708c480e0523|apache-2.0|no|no|transformers|onnx/onnx-community/granite-4.0-1b-ONNX-web|browser-desktop
+onnx-community/granite-4.0-1b-ONNX-web|b5b6a8c3c6073b2e8c72576416ad961382f24f47|onnx/model_q4.onnx_data|1781145600|3d32a0c75d82304bacf353b2c531e2dbb958e51286cfb426123e6d4918a9a92c|apache-2.0|no|no|transformers|onnx/onnx-community/granite-4.0-1b-ONNX-web|browser-desktop
+onnx-community/granite-4.0-350m-ONNX-web|25ed491901f51273649619f51e89f1b77f720bc0|config.json|2018|714a51cfcfcf3860a941d3551eb5a47c4f70ddf6ccb37f410517e1b135e865c2|apache-2.0|no|no|transformers|onnx/onnx-community/granite-4.0-350m-ONNX-web|browser-desktop
+onnx-community/granite-4.0-350m-ONNX-web|25ed491901f51273649619f51e89f1b77f720bc0|generation_config.json|147|4a5e80bbcf4116a96b385e0af3ff94b03a7393d424a1201cb1f974e9ffc2e1da|apache-2.0|no|no|transformers|onnx/onnx-community/granite-4.0-350m-ONNX-web|browser-desktop
+onnx-community/granite-4.0-350m-ONNX-web|25ed491901f51273649619f51e89f1b77f720bc0|chat_template.jinja|6418|9524df67b77a7b25a2dfee898f75b316a157eb9d855b51e32aeac79d7c8a83ce|apache-2.0|no|no|transformers|onnx/onnx-community/granite-4.0-350m-ONNX-web|browser-desktop
+onnx-community/granite-4.0-350m-ONNX-web|25ed491901f51273649619f51e89f1b77f720bc0|tokenizer_config.json|24271|593aa916ef7757a264576f40975d77a51a2b254a2592d73dd55875eb29f23693|apache-2.0|no|no|transformers|onnx/onnx-community/granite-4.0-350m-ONNX-web|browser-desktop
+onnx-community/granite-4.0-350m-ONNX-web|25ed491901f51273649619f51e89f1b77f720bc0|tokenizer.json|4131199|ea076a8bccab905484daa97acc7021a915fe30c1ad48fa85bd4b82a5d1ceb797|apache-2.0|no|no|transformers|onnx/onnx-community/granite-4.0-350m-ONNX-web|browser-desktop
+onnx-community/granite-4.0-350m-ONNX-web|25ed491901f51273649619f51e89f1b77f720bc0|onnx/model_fp16.onnx|202945|df4d6f2b8c768dfee7ab791bd8b0a7eb656710d07c4282dbddc5fad19746962c|apache-2.0|no|no|transformers|onnx/onnx-community/granite-4.0-350m-ONNX-web|browser-desktop
+onnx-community/granite-4.0-350m-ONNX-web|25ed491901f51273649619f51e89f1b77f720bc0|onnx/model_fp16.onnx_data|708954112|bce32e5f8a431b8ee97b46247d1b0c454c70ea38dab152990375abcd32cc6661|apache-2.0|no|no|transformers|onnx/onnx-community/granite-4.0-350m-ONNX-web|browser-desktop
 '
 
 # ── The Transformers.js row: Gemma 4 E2B WITH ITS VISION ENCODER (2026-09-11) ────────────────────
@@ -191,7 +227,7 @@ onnx-community/Phi-4-mini-instruct-ONNX|e61f45fc5fabba2aee31ff85ba4cf99219b4bf28
 onnx-community/Phi-4-mini-instruct-ONNX|e61f45fc5fabba2aee31ff85ba4cf99219b4bf28|onnx/model_q4f16.onnx_data_1|438239232|b9a5d6f40fde30e9155d671dc630d2ea554f903f01c4ef8bbdc64c5b38035923|mit|no|no|transformers|onnx/onnx-community/Phi-4-mini-instruct-ONNX|browser-desktop
 '
 # Llama 3.2 is the one row here with an obligation beyond a link: the Community License asks that
-# "Built with Llama" be displayed (§1.b.i) and incorporates an Acceptable Use Policy (§5). Both
+# "Built with Llama" be displayed and incorporates an Acceptable Use Policy. Both
 # verbatim copies are published beside the weights from scripts/litert-notices/, the catalogue row
 # carries their URLs and the attribution line, and the app shows all three before the download.
 ASSETS="$ASSETS"'
@@ -204,6 +240,24 @@ onnx-community/Llama-3.2-3B-Instruct-ONNX|cab364e7d0e1de7aa09e3abc932be92361c5b5
 onnx-community/Llama-3.2-3B-Instruct-ONNX|cab364e7d0e1de7aa09e3abc932be92361c5b55f|onnx/model_q4f16.onnx|260899|43648be8ff45ed7bc75c75ea0d495beffa8a8632910e53d3aa824d6bfffaae46|llama3.2|no|no|transformers|onnx/onnx-community/Llama-3.2-3B-Instruct-ONNX|browser-desktop
 onnx-community/Llama-3.2-3B-Instruct-ONNX|cab364e7d0e1de7aa09e3abc932be92361c5b55f|onnx/model_q4f16.onnx_data|2095929344|0669c8c258ea5437b82cc17e5ca87bb91a9ede5b2f5ff80675c0b8e51f1b6043|llama3.2|no|no|transformers|onnx/onnx-community/Llama-3.2-3B-Instruct-ONNX|browser-desktop
 onnx-community/Llama-3.2-3B-Instruct-ONNX|cab364e7d0e1de7aa09e3abc932be92361c5b55f|onnx/model_q4f16.onnx_data_1|311427072|63b1b82298ad66f940b4f918f81c386fbe4e15a4e178efb14bc558d127185113|llama3.2|no|no|transformers|onnx/onnx-community/Llama-3.2-3B-Instruct-ONNX|browser-desktop
+'
+
+# ── The PHONE APP rows (2026-09-15): the native `.litertlm` builds the 00 Flutter app runs on-device ──
+#
+# NOT BROWSER BUILDS, and deliberately kept out of `litert/catalog.json`: the web picker reads that list,
+# drops a host word it does not know, reads what is left as desktop, and offers a row it has never heard
+# of — so a native bundle listed there would be offered to a browser that cannot run it. These live under
+# `phone/` with their own `phone/catalog.json`, which only the app reads (lib/services/local_ai). Runtime
+# `native` keeps both passes of `write_catalog` from ever picking them up.
+#
+# Three sizes, all ungated Apache-2.0 from the Hub API on 2026-09-15:
+#   Qwen3 0.6B      — 614 MB, text only, the one that fits any phone;
+#   Gemma 4 E2B     — 2.6 GB, text + vision + audio, the default (~1.5 GB of memory at runtime);
+#   Gemma 4 E4B     — 3.7 GB, text + vision + audio, for phones with 8 GB of RAM or more.
+ASSETS="$ASSETS"'
+litert-community/Qwen3-0.6B|8414150f|Qwen3-0.6B.litertlm|614236160|555579ff2f4fd13379abe69c1c3ab5200f7338bc92471557f1d6614a6e5ab0b4|apache-2.0|no|no|native|phone|phone-app
+litert-community/gemma-4-E2B-it-litert-lm|b3ca0d2f|gemma-4-E2B-it.litertlm|2588147712|181938105e0eefd105961417e8da75903eacda102c4fce9ce90f50b97139a63c|apache-2.0|no|yes|native|phone|phone-app
+litert-community/gemma-4-E4B-it-litert-lm|2eee7ac3|gemma-4-E4B-it.litertlm|3659530240|0b2a8980ce155fd97673d8e820b4d29d9c7d99b8fa6806f425d969b145bd52e0|apache-2.0|no|yes|native|phone|phone-app
 '
 
 WRANGLER="${WRANGLER:-wrangler}"
@@ -248,9 +302,6 @@ while IFS='|' read -r repo commit file bytes sha licence gated vision runtime pr
   # the desktop, which is the same conservative reading the app applies to a row that names none.
   runtime="${runtime:-litert}"; prefix="${prefix:-litert}"; hosts="${hosts:-browser-desktop}"
   key="$prefix/$file"
-  # Matched against the KEY, not the bare file name: `--only ONNX` has to be able to select a whole
-  # repo whose fifteen file names have nothing in common.
-  if [ -n "$ONLY" ] && [[ "$key" != *"$ONLY"* ]]; then continue; fi
   url="https://huggingface.co/$repo/resolve/$commit/$file"
   row="$repo|$commit|$file|$bytes|$sha|$licence|$gated|$vision|$runtime|$prefix|$hosts"
 
@@ -258,6 +309,16 @@ while IFS='|' read -r repo commit file bytes sha licence gated vision runtime pr
   have=$(curl -sI "$DL_URL/$key" | awk 'tolower($1)=="content-length:"{gsub("\r","",$2);print $2}' | tail -1)
   if [ "${have:-}" = "$bytes" ]; then
     echo "= $key already mirrored ($bytes bytes)"; mirrored+=("$row"); continue
+  fi
+  # `--only` narrows what is UPLOADED, never what the catalogue lists: the catalogue is rebuilt from
+  # `mirrored` below and the picker draws only the rows it names, so a narrowed run that also
+  # narrowed the catalogue would take every other model off every visitor's picker (caught in the
+  # 2026-09-17 dry run for `--only granite-4.0`, which listed two assets). Matched against the KEY,
+  # not the bare file name: `--only ONNX` has to be able to select a whole repo whose fifteen file
+  # names have nothing in common. A row outside the filter that is not on the mirror yet is left
+  # out, honestly: it is not there to be listed.
+  if [ -n "$ONLY" ] && [[ "$key" != *"$ONLY"* ]]; then
+    echo "  (skipped by --only, and not on the mirror: $key)"; continue
   fi
 
   # A gated file: the token stays ON THIS MAC. The Hub's resolve URL answers a redirect to a
@@ -358,7 +419,10 @@ write_catalog() {
     # the list would open on whichever repo's name happens to come first in the alphabet.
     groups=$(for row in "${mirrored[@]}"; do
       IFS='|' read -r repo commit file bytes sha licence gated vision runtime prefix hosts <<< "$row"
-      [ "${runtime:-litert}" = "transformers" ] && echo "$prefix|$repo|$commit|$licence|$vision|$hosts"
+      # `if`, not `[ … ] && echo`: under `set -eo pipefail` a loop whose LAST row is not a Transformers.js
+      # row would end on a failed test and take the whole publish down (it did, once the phone rows
+      # became the table's tail).
+      if [ "${runtime:-litert}" = "transformers" ]; then echo "$prefix|$repo|$commit|$licence|$vision|$hosts"; fi
     done | awk '!seen[$0]++')
     while IFS='|' read -r g_prefix g_repo g_commit g_licence g_vision g_hosts; do
       [ -z "$g_prefix" ] && continue
@@ -379,11 +443,6 @@ write_catalog() {
   } > "$dest"
 }
 
-# One licence block per licence, named once, so the two passes above cannot disagree about what a row
-# carries. Two of these ask for more than a link and say so in the fields the app reads:
-#   · `useRestrictionsUrl` — a policy the person must be pointed at before the download;
-#   · `termsCopyUrl`       — the verbatim copy published beside the weights (Gemma §3.1, Llama §1.b);
-#   · `attribution`        — a LINE TO DISPLAY, which is Llama 3.2 §1.b.i and nothing else here.
 licence_json() {
   case "$1" in
     gemma) echo '"license": "gemma", "licenseName": "Gemma Terms of Use", "licenseUrl": "https://ai.google.dev/gemma/terms", "termsCopyUrl": "'"$DL_URL"'/litert/GEMMA_TERMS.md", "useRestrictionsUrl": "https://ai.google.dev/gemma/prohibited_use_policy"' ;;
@@ -420,8 +479,6 @@ NOTICES_DIR="$(cd "$(dirname "$0")/litert-notices" && pwd)"
   --content-type "text/plain; charset=utf-8" --cache-control "public, max-age=3600" >/dev/null
 "$WRANGLER" r2 object put "$R2_BUCKET/litert/GEMMA_TERMS.md" --file "$NOTICES_DIR/GEMMA_TERMS.md" --remote \
   --content-type "text/markdown; charset=utf-8" --cache-control "public, max-age=3600" >/dev/null
-# Llama 3.2 §1.b: the Agreement travels with the Materials, and §5 incorporates the use policy. Both
-# are verbatim copies of the files in the ONNX repo itself, tracked beside the Gemma ones.
 "$WRANGLER" r2 object put "$R2_BUCKET/litert/LLAMA_3_2_LICENSE.txt" --file "$NOTICES_DIR/LLAMA_3_2_LICENSE.txt" --remote \
   --content-type "text/plain; charset=utf-8" --cache-control "public, max-age=3600" >/dev/null
 "$WRANGLER" r2 object put "$R2_BUCKET/litert/LLAMA_3_2_USE_POLICY.md" --file "$NOTICES_DIR/LLAMA_3_2_USE_POLICY.md" --remote \
@@ -434,3 +491,23 @@ write_catalog "$cat_json"
   --cache-control "public, max-age=300" >/dev/null
 rm -f "$cat_json"
 echo "✓ $DL_URL/litert/catalog.json lists ${#mirrored[@]} assets"
+
+# The phone app's own list: only the `native` rows, under `phone/`.
+phone_json=$(mktemp -t phone-catalog.XXXXXX.json)
+{
+  echo '{ "version": 1, "base": "'"$DL_URL"'/phone", "publishedAt": "'"$(date -u +%Y-%m-%dT%H:%M:%SZ)"'", "assets": ['
+  first=1
+  for row in "${mirrored[@]}"; do
+    IFS='|' read -r repo commit file bytes sha licence gated vision runtime prefix hosts <<< "$row"
+    [ "${runtime:-}" = "native" ] || continue
+    [ $first -eq 1 ] || echo ','
+    first=0
+    printf '  { "file": "%s", "bytes": %s, "sha256": "%s", "source": "https://huggingface.co/%s/blob/%s/%s", %s, "vision": %s, "audio": %s }' \
+      "$file" "$bytes" "$sha" "$repo" "$commit" "$file" "$(licence_json "$licence")" "$([ "$vision" = yes ] && echo true || echo false)" "$([ "$vision" = yes ] && echo true || echo false)"
+  done
+  echo; echo '] }'
+} > "$phone_json"
+"$WRANGLER" r2 object put "$R2_BUCKET/phone/catalog.json" --file "$phone_json" --remote --content-type application/json \
+  --cache-control "public, max-age=300" >/dev/null
+rm -f "$phone_json"
+echo "✓ $DL_URL/phone/catalog.json"

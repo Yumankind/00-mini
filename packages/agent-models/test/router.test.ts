@@ -403,7 +403,7 @@ describe("unloadAll (contract revision 2026-09-10)", () => {
   });
 });
 
-// ── Class-aware routing (§6, 2026-09-10) ────────────────────────────────────────────────────────
+// ── Class-aware routing ────────────────────────────────────────────────────────
 
 describe("providerClasses", () => {
   it("answers with the classes the catalogue's rows carry", async () => {

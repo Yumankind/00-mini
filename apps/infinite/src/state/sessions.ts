@@ -6,7 +6,7 @@
  */
 import { computed, ref } from "vue";
 import { agent } from "./agent.js";
-import { openSession } from "./conversation.js";
+import { isHiddenSession, openSession } from "./conversation.js";
 
 export interface SessionRow {
   id: string;
@@ -22,13 +22,26 @@ export const sessions = computed(() => items.value);
 export const sessionsLoading = computed(() => loading.value);
 export const sessionsError = computed(() => error.value);
 
+/**
+ * A HIDDEN RUN IS NOT A THREAD (2026-09-12).
+ *
+ * The Draft button in a website conversation's reply composer runs the owner's agent once, and every
+ * run writes a session file — so a draft left one in the folder, and the sidebar showed a thread
+ * called "Draft a reply to this visitor." beside the person's own. `runHidden` removes the file when it
+ * is done and names the session with a prefix (`HIDDEN_SESSION_PREFIX`); this is the other half, so a
+ * file that survived a closed tab is still not a row in a list.
+ */
+export function visibleSessions(rows: SessionRow[]): SessionRow[] {
+  return rows.filter((row) => !isHiddenSession(row.id));
+}
+
 export async function refreshSessions(): Promise<void> {
   const owned = agent.value;
   if (!owned) return;
   loading.value = true;
   error.value = null;
   try {
-    items.value = await owned.runtime.listSessions();
+    items.value = visibleSessions(await owned.runtime.listSessions());
   } catch (err) {
     error.value = err instanceof Error ? err.message : String(err);
     items.value = [];

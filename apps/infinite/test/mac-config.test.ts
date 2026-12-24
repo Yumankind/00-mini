@@ -1,9 +1,3 @@
-// WHERE THE RELAY IS — gap audit A1.
-//
-// The Mac card pointed at `https://api.overblast.com`, a host that does not exist, so both directions
-// of §8.4/§8.5 failed as a bare network error. Three things are pinned here: the default is the
-// origin the ENGINE derives (read out of the engine's own source, so the two cannot drift apart), a
-// build with no usable origin says so instead of fetching, and the origin actually answers.
 
 import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";

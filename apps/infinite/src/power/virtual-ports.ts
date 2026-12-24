@@ -41,7 +41,7 @@
  * page you pasted.
  *
  * The proper fix is a SEPARATE ORIGIN for served content — `sandbox.<product>`, or a second worker
- * scope on a second host — and it needs a product origin to exist first (§12.1 is still open) plus,
+ * scope on a second host — and it needs a product origin to exist first plus,
  * for anything that wants `SharedArrayBuffer` or a synchronous filesystem, cross-origin isolation
  * headers this dev server does not send. That is the next round, and until it lands this module never
  * serves anything to a THIRD party: the registry is per tab, the URLs work only in the browser that

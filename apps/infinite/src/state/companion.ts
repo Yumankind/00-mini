@@ -1,5 +1,5 @@
 /**
- * "THIS COMPUTER" — the companion's state, polled like a brain's readiness (§14.4).
+ * "THIS COMPUTER" — the companion's state, polled like a brain's readiness.
  *
  * The card in Connections, the Git pane's remote buttons and the network policy's second road all
  * ask the same question ("is the engine on this machine there, and does it know this browser?"), and
@@ -22,6 +22,15 @@
  * person has tried to use it twice. A hidden tab polls nothing: a background tab pinging localhost
  * forever is exactly the behaviour that makes someone uninstall a thing.
  *
+ * AND WHY IT STOPS. Nobody's browser has a
+ * companion until they start one, so for almost every tab that twenty-second poll was a refused
+ * connection three times a minute for as long as the tab lived — and `net::ERR_CONNECTION_REFUSED`
+ * is written by the browser's own network stack, which no page can silence. The probe now climbs
+ * `companion/schedule.ts`'s ladder (2 s, 5 s, 15 s, 60 s) and GIVES UP after the fifth refusal:
+ * five console lines instead of an endless column. Nothing here logs a refusal of its own — the
+ * browser has already said it once, and a second line saying the same thing is what turns a console
+ * into noise. `gaveUp` is not a failure, it is the state the picker's Retry button acts on.
+ *
  * WHAT IS REMEMBERED between reloads is three strings (`base`, `engineFp`, `fingerprint`) and never
  * a secret — the key itself lives in IndexedDB as a non-extractable `CryptoKey` and cannot be read
  * by this module or any other.
@@ -42,11 +51,22 @@ import {
   me,
   pair,
   revoke,
+  runOnCompanion,
   type CompanionEnv,
+  type CompanionRun,
+  type CompanionRunInput,
 } from "../companion/client.js";
 import { forgetCompanionKey } from "../companion/key.js";
+import {
+  COMPANION_STEADY_MS,
+  companionAnswered,
+  companionGaveUp as ladderRanOut,
+  nextProbeDelay,
+  type CompanionStatus,
+} from "../companion/schedule.js";
+import { companionLine } from "../lib/companion-line.js";
 
-export type CompanionStatus = "idle" | "probing" | "found" | "paired" | "unreachable" | "not-a-desktop";
+export type { CompanionStatus };
 
 /** What survives a reload. Three strings, no secret. */
 export interface CompanionRecord {
@@ -60,10 +80,16 @@ const status = ref<CompanionStatus>("idle");
 const engineName = ref("");
 const engineFp = ref("");
 const scopes = ref<string[]>([]);
+/** The Mac-side agents a command may run in. Empty until the `terminal` grant says otherwise. */
+const agents = ref<{ id: string; name: string }[]>([]);
 const problem = ref<string | null>(null);
 const base = ref(DEFAULT_COMPANION_BASE);
 const deviceFp = ref("");
 const busy = ref(false);
+/** The ladder has run out: nothing more will be asked until somebody asks for it. */
+const gaveUp = ref(false);
+/** Refusals in a row. Zero the moment anything answers, and zero on every user-driven restart. */
+let attempts = 0;
 
 export const companionStatus = computed(() => status.value);
 export const companionName = computed(() => engineName.value || "This computer");
@@ -75,11 +101,11 @@ export const companionBusy = computed(() => busy.value);
 export const companionPaired = computed(() => status.value === "paired");
 /** The card is not drawn at all on a surface that cannot have an engine. */
 export const companionHidden = computed(() => status.value === "not-a-desktop");
+/** Nothing more is being asked. The one thing the Retry button is rendered from. */
+export const companionGaveUp = computed(() => gaveUp.value);
+/** The line the card and the picker both show, from one rule (`lib/companion-line.ts`). */
+export const companionLineState = computed(() => companionLine({ status: status.value, gaveUp: gaveUp.value }));
 
-/**
- * Everything this store touches that a node test cannot have: the network, the key store, the clock
- * and the media query. One object, replaced wholesale by a test and never read from a component.
- */
 export interface CompanionDeps extends CompanionEnv, ProbeEnv {
   /** Is the tab in front? A hidden tab polls nothing. */
   visible?: () => boolean;
@@ -113,10 +139,13 @@ export function resetCompanion(): void {
   engineName.value = "";
   engineFp.value = "";
   scopes.value = [];
+  agents.value = [];
   problem.value = null;
   base.value = DEFAULT_COMPANION_BASE;
   deviceFp.value = "";
   busy.value = false;
+  gaveUp.value = false;
+  attempts = 0;
 }
 
 function applyProbe(result: CompanionProbe): void {
@@ -129,6 +158,7 @@ function applyProbe(result: CompanionProbe): void {
     status.value = "unreachable";
     problem.value = result.reason;
     scopes.value = [];
+    agents.value = [];
     return;
   }
   engineName.value = result.name;
@@ -138,8 +168,6 @@ function applyProbe(result: CompanionProbe): void {
 }
 
 /**
- * One round of §14.4's readiness: is it there, and does it still know us?
- *
  * The `me` call is what makes a REVOKED grant visible — the key is still in this browser, the probe
  * still finds the engine, and only the signed call can say that the grant behind it is gone. When it
  * says so the record is dropped, because a card offering "Disconnect" for a grant that does not
@@ -151,12 +179,18 @@ export async function probeCompanionNow(): Promise<CompanionStatus> {
   const record = live ?? (await kvGet<CompanionRecord>(COMPANION_KEY));
   if (record?.base) base.value = record.base;
   applyProbe(await probeCompanion(base.value, deps));
+  // The ladder's counter, kept HERE rather than in the watch: the card's own probe on open and the
+  // Retry button go through this function too, and a counter the watch owned would let those two
+  // walk past the give-up without ever reaching it.
+  attempts = companionAnswered(status.value) ? 0 : attempts + 1;
+  gaveUp.value = ladderRanOut(attempts, status.value);
   if (status.value !== "found") return status.value;
   if (!record || record.engineFp !== engineFp.value) return status.value;
   try {
     const identity = await me(base.value, engineFp.value, deps);
     engineName.value = identity.engineName || engineName.value;
     scopes.value = identity.scopes;
+    agents.value = identity.agents;
     deviceFp.value = identity.fingerprint;
     status.value = "paired";
   } catch (err) {
@@ -167,19 +201,84 @@ export async function probeCompanionNow(): Promise<CompanionStatus> {
       await kvDelete(COMPANION_KEY);
     }
     scopes.value = [];
+    agents.value = [];
     deviceFp.value = "";
   }
   return status.value;
 }
 
-/** §14.4's poll. Returns the stopper, as every watcher in this app does. */
-export function startCompanionWatch(everyMs = 20_000): () => void {
-  void probeCompanionNow();
-  const timer = setInterval(() => {
-    if (!visible()) return;
-    void probeCompanionNow();
-  }, everyMs);
-  return () => clearInterval(timer);
+/**
+ * The running watch's "start over, from the first rung, now". Module-level because the thing that
+ * wants the ladder restarted is never the watch — it is a button, a pairing, or a git push — and
+ * none of those hold the stopper the watch handed back to `App.vue`.
+ */
+let kick: (() => void) | null = null;
+
+/**
+ * A CHAIN OF TIMEOUTS AND NOT AN INTERVAL, because the whole point is that the gap grows and then
+ * ends. The first probe is immediate and happens even in a hidden tab (that one is the answer the
+ * whole app is waiting for); every one after it is skipped while the tab is hidden, and a skip costs
+ * no rung — a person who came back to the tab after an hour has not used up their five tries.
+ */
+export function startCompanionWatch(everyMs = COMPANION_STEADY_MS): () => void {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let stopped = false;
+
+  const arm = (delay: number | null): void => {
+    if (stopped || delay === null) return;
+    timer = setTimeout(() => void round(), delay);
+  };
+
+  /**
+   * One probe, then the next gap — and `attempts` is READ AFTER the await, deliberately.
+   *
+   * Written as `nextProbeDelay(attempts, await probeCompanionNow())` it is a real bug and an
+   * invisible one: JavaScript evaluates arguments left to right, so `attempts` would be the count
+   * from BEFORE this probe, the ladder would be one rung behind itself all the way down, and it
+   * would take SIX requests to stop rather than five. Found live on 2026-09-12 by counting the
+   * console lines, which is the only place it shows.
+   */
+  const probeThenSchedule = async (): Promise<void> => {
+    const state = await probeCompanionNow();
+    arm(nextProbeDelay(attempts, state, everyMs));
+  };
+
+  const round = async (): Promise<void> => {
+    if (stopped) return;
+    // A hidden tab asks nothing and spends nothing: it comes back at the steady interval to see
+    // whether it is in front again.
+    if (!visible()) return arm(everyMs);
+    await probeThenSchedule();
+  };
+
+  kick = () => {
+    if (stopped) return;
+    if (timer) clearTimeout(timer);
+    void probeThenSchedule();
+  };
+
+  void probeThenSchedule();
+
+  return () => {
+    stopped = true;
+    kick = null;
+    if (timer) clearTimeout(timer);
+  };
+}
+
+/**
+ * PUT THE LADDER BACK ON ITS FIRST RUNG — the Retry button, and every action that needs the
+ * companion enough to be evidence that it might be there now.
+ *
+ * Pressing Retry is a person saying "I have just started it". Pairing, cloning and pushing are the
+ * same claim made by doing something. So all of them land here, the counter goes to zero, and the
+ * next refusal starts a fresh two seconds rather than the sixth line in a console.
+ */
+export function retryCompanion(): void {
+  attempts = 0;
+  gaveUp.value = false;
+  if (kick) kick();
+  else void probeCompanionNow();
 }
 
 /** The six words from the terminal. On success the grant is remembered and the card flips. */
@@ -202,6 +301,7 @@ export async function connect(code: string, opts: { name?: string; agentId?: str
       deps,
     );
     scopes.value = identity.scopes;
+    agents.value = identity.agents;
     deviceFp.value = identity.fingerprint;
     engineName.value = identity.engineName || engineName.value;
     status.value = "paired";
@@ -234,6 +334,7 @@ export async function disconnect(): Promise<void> {
     live = null;
     await kvDelete(COMPANION_KEY);
     scopes.value = [];
+    agents.value = [];
     deviceFp.value = "";
     status.value = fp ? "found" : "idle";
   } finally {
@@ -243,9 +344,18 @@ export async function disconnect(): Promise<void> {
 
 // ── What the runtime and the panes read ──────────────────────────────────────────────────────────
 
-/** True when the companion is paired AND that grant carries this scope. */
+/**
+ * True when the companion is paired AND that grant carries this scope.
+ *
+ * A `false` here is the moment somebody tried to USE the companion — a clone, a push, an `http_get`
+ * that wanted this network — so if the ladder had given up, this is the evidence that says try
+ * again. It costs one request and it is the difference between "push failed" and "push failed, and
+ * the app noticed you had started the companion in between".
+ */
 export function companionHasScope(scope: string): boolean {
-  return status.value === "paired" && scopes.value.includes(scope);
+  if (status.value === "paired" && scopes.value.includes(scope)) return true;
+  if (gaveUp.value) retryCompanion();
+  return false;
 }
 
 /**
@@ -255,6 +365,38 @@ export function companionHasScope(scope: string): boolean {
 export function companionGitRemote(): { http: ReturnType<typeof gitHttp>; corsProxy: string } | null {
   if (!companionHasScope("git")) return null;
   return { http: gitHttp(base.value, engineFp.value, deps), corsProxy: gitProxyBase(base.value) };
+}
+
+/**
+ * THE `terminal` GRANT, as the one question every caller asks: may a command go to that computer?
+ *
+ * It is `companionHasScope("terminal")` and nothing else, which is the point: the engine composes
+ * the effective scope list on the same `/me` poll that answers `git` and `fetch`, so the tool table,
+ * the shell builtin and anything else read one fact with one age. A grant turned off on the Mac
+ * takes the tool away on the next poll without this app knowing what a device permission is.
+ */
+export const companionCanRun = computed(() => status.value === "paired" && scopes.value.includes("terminal"));
+
+/** The Mac-side agents a command may run in, in the engine's order. */
+export const companionAgents = computed(() => agents.value);
+
+/**
+ * Run ONE command on the paired computer, and nothing else.
+ *
+ * NOBODY IS ASKED HERE. The approval belongs to the two places a command is composed: `mac_run`
+ * (`runtime/mac-run.ts`) and the shell's `mac` builtin, because those are the only two that can show
+ * the person what they are approving. A store function that asked would be a third dialog nobody
+ * could find the source of; a store function that ran without one would be the road somebody reaches
+ * by accident. So this signs and posts, and its caller has already got the yes.
+ */
+export async function companionRun(input: CompanionRunInput): Promise<CompanionRun> {
+  if (!companionHasScope("terminal")) {
+    throw new CompanionError("this computer has not granted this browser the terminal grant", "grant_refused");
+  }
+  // The agent is named when the Mac offered one, so a computer with several agents does not have to
+  // ask a question the person has already answered by connecting this browser.
+  const agentId = agents.value[0]?.id;
+  return runOnCompanion(base.value, engineFp.value, { ...input, ...(agentId ? { agentId } : {}) }, deps);
 }
 
 /** `NetworkPolicy.proxy`'s answer when the companion can fetch for us, else `null`. */

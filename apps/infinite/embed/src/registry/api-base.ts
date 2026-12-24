@@ -1,12 +1,6 @@
 /**
  * WHERE THE REGISTRY IS — the second, and last, host this embed is allowed to name.
  *
- * `local-ai.ts` holds the model mirror and says why one fact about the world is written down once.
- * This is the other one: the Infinite registry of §9.4, which lives in the OTHER repo (moltworker,
- * `worker/src/infinite/`, behind `INFINITE_ENABLED`) and is NOT DEPLOYED as this is written. Every
- * route in `client.ts` is a path under the base below and nothing else may name a host, which is
- * what `test/embed/local-ai.test.ts`'s one-host grep now checks for two files instead of one.
- *
  * ⚠️ PLACEHOLDER, and deliberately unroutable. The semantics are `apps/infinite/src/transfer/
  * config.ts`'s, to the letter, because it is the same worker: a build shipped before the registry
  * exists must FAIL AT THE FETCH with an obvious host rather than quietly reach some other origin,

@@ -1,5 +1,5 @@
 /**
- * The session signal, and what a logout does (docs/HANDOFF-infinite-agent.md §5.2.1).
+ * The session signal, and what a logout does.
  *
  * WHY the loader cares at all whether a visitor is signed in: because a crawl made with the
  * visitor's own cookies can index that person's own data — their orders, their address, their
@@ -41,7 +41,7 @@ export interface SessionHost {
 }
 
 export function cookiePresent(cookieHeader: string, name: string): boolean {
-  // Names only. A value is never read into the index (§5.2.4) — only its presence is a signal.
+  // Names only. A value is never read into the index — only its presence is a signal.
   return cookieHeader
     .split(";")
     .map((c) => c.trim().split("=")[0])
@@ -84,7 +84,7 @@ export function isLogoutNavigation(path: string, logoutPaths: string[]): boolean
   });
 }
 
-/** Why a purge is happening. Every one of these runs the SAME rule (§5.2.1). */
+/** Why a purge is happening. Every one of these runs the SAME rule. */
 export type PurgeReason =
   | "logout"
   | "login-form-on-authed-page"

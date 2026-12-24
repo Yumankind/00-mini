@@ -11,6 +11,9 @@
   // hostname this ends up on matters less than that it is NOT the app's — the whole point of this
   // deploy is that its origin is a different one (see src/index.ts).
   "workers_dev": true,
+  // preview.0-0.chat: the same zone as mini.0-0.chat. workers.dev is blocked by common privacy
+  // blockers, which showed up as "refused to connect" in the pane on 2026-09-18.
+  "routes": [{ "pattern": "preview.0-0.chat", "custom_domain": true }],
   "observability": { "enabled": true },
 
   // NO BINDINGS, and this is a feature rather than an omission. No KV, no D1, no R2, no queue, no

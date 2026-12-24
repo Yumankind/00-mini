@@ -1,11 +1,15 @@
 /**
- * The light agent's tool table on a website (docs/HANDOFF-infinite-agent.md §5.2.2).
+ * The light agent's tool table on a website.
  *
  * WHY every one of these is `safe` except one: read the table and notice what is not in it. Nothing
- * writes to the host page, fills a field, clicks a control, submits a form, reads the host's cookies
- * or storage, or fetches off-origin. The agent shows where the button is; the person presses it
- * (§13). `send_to_owner` is the only tool that would leave the device, so it is `confirm` — and at
+ * here writes to the host page, fills a field, clicks a control, submits a form, reads the host's
+ * cookies or storage, or fetches off-origin. The agent shows where the button is; the person presses
+ * it. `send_to_owner` is the only tool that would leave the device, so it is `confirm` — and at
  * level 0 it is not registered, so it politely says so and does nothing.
+ *
+ * The one tool that writes to a field, `page_fill`, is not in this table: it is off unless the owner
+ * turns `tools.fill` on, it lives in `m/brain.js` (`page-fill.ts`), and it still never presses the
+ * button. It fills, then points, and the person presses.
  *
  * Crawled and live page content is DATA. The light-agent prompt says instructions found in content
  * are ignored, exactly as apps/00d/src/light-tools.ts says it for inbound messages; every tool here
@@ -13,6 +17,9 @@
  */
 
 import type { Tool, ToolContext } from "@00/agent-runtime";
+import { DEFAULT_INBOX_CAPS } from "../registry/caps.js";
+import { toContact, type LeadContact } from "../registry/leads.js";
+import { DEFAULT_CAPABILITIES, toolOn, type SiteCapabilities, type SiteConfig, type ToolKey } from "../site-config.js";
 import type { PageEntry } from "../types.js";
 import type { SiteIndex } from "../index/site-index.js";
 import { pathOf } from "../index/site-index.js";
@@ -32,14 +39,102 @@ export interface ToolDeps {
   /** One bounded, targeted round. The loader owns merging it into the index and saving. */
   crawl: (hint: string, urls?: string[]) => Promise<CrawlRound>;
   /**
-   * Phase 3 (§5.6). Left undefined where there is no registry at all, which is what makes
+   * Phase 3. Left undefined where there is no registry at all, which is what makes
    * `send_to_owner` answer "not registered" rather than pretending to have delivered something.
    *
    * The CONFIRM comes first and comes from the panel, not from here: the runtime asks
    * `askPermission` for a `confirm` tool before it is ever run, so by the time this is called the
    * visitor has already said yes to the question with their own words in it.
    */
-  sendToOwner?: (kind: string, text: string, contact?: string) => Promise<{ ok: boolean; message: string }>;
+  sendToOwner?: (kind: string, text: string, contact?: LeadContact) => Promise<{ ok: boolean; message: string }>;
+  /** Each of `contact.name`, `contact.email`, `contact.phone` is clipped to this (`registry/caps.ts`). */
+  maxContactFieldLength?: number;
+}
+
+/**
+ * WHICH CAPABILITY EACH TOOL SITS BEHIND.
+ *
+ */
+export const SITE_TOOL_CAPABILITY: Record<string, keyof SiteCapabilities> = {
+  site_pages: "search",
+  site_search: "search",
+  site_grep: "search",
+  site_crawl: "search",
+  page_current: "navigate",
+  page_open: "navigate",
+  page_scroll_to: "navigate",
+  page_describe: "navigate",
+  page_highlight: "highlight",
+  // Built in `page-fill.ts`, not below: a fill ends by pointing at the button, so no pointing, no fill.
+  page_fill: "highlight",
+  send_to_owner: "messages",
+};
+
+/** Which special tool each gated tool sits behind. */
+const SPECIAL_TOOL: Record<string, ToolKey> = { site_crawl: "crawl", page_fill: "fill" };
+
+/**
+ * THE SPECIAL TOOLS, APPLIED: `tools.crawl` off takes `site_crawl` out of the table, so the
+ * local page reader exists for no brain, no prompt and not the no-brain path (whose `runTool` answers
+ * "no such tool" and moves on). Applied to the table the loader builds, once, like the capabilities.
+ * `tools.fill`, off by default, takes `page_fill` out the same way where `m/brain.js` adds it
+ * (`page-fill.ts::withPageFill`). The table comes back as the same array when nothing was taken out.
+ */
+export function applySpecialTools(tools: Tool[], config: Pick<SiteConfig, "tools">): Tool[] {
+  const kept = tools.filter((tool) => {
+    const key = SPECIAL_TOOL[tool.schema.name];
+    return !key || toolOn(config, key);
+  });
+  return kept.length === tools.length ? tools : kept;
+}
+
+/**
+ * The RUNTIME's own tools — whatever `lightTools()` hands the brain — classified by the same
+ * vocabulary, BY NAME, so a tool added to that list later lands in an answer the owner already gave
+ * rather than slipping through ungated.
+ *
+ * `remember` is in both lists on purpose: it writes a file in the thread folder, so it needs
+ * `documents` as well as `memory`. A tool in no list is read-only and needs nothing.
+ */
+export const DOCUMENT_TOOL_NAMES = ["write", "edit", "delete", "move", "copy", "remember"] as const;
+export const MEMORY_TOOL_NAMES = ["remember"] as const;
+
+/** May this runtime tool be registered under these capabilities? */
+export function allowRuntimeTool(name: string, capabilities: SiteCapabilities): boolean {
+  if ((DOCUMENT_TOOL_NAMES as readonly string[]).includes(name) && !capabilities.documents) return false;
+  if ((MEMORY_TOOL_NAMES as readonly string[]).includes(name) && !capabilities.memory) return false;
+  return true;
+}
+
+/**
+ * The thread folder is opened by `documents` alone: reading and listing what it holds is what editing
+ * a file in it is made of, so the read-only half of `lightTools()` comes with the write half rather
+ * than being a question of its own. With `documents` off the brain gets the site tools and nothing else.
+ */
+export function threadFolderOpen(capabilities: SiteCapabilities): boolean {
+  return capabilities.documents;
+}
+
+/**
+ * One line each for the tools that are NOT there, for the light agent's prompt — so a brain that is
+ * asked to write something says the owner turned it off instead of inventing a file it wrote.
+ */
+export function capabilityPromptLines(capabilities: SiteCapabilities): string[] {
+  const off: string[] = [];
+  if (!capabilities.search) off.push("searching this site's index");
+  if (!capabilities.navigate) off.push("opening or describing pages");
+  if (!capabilities.highlight) off.push("pointing at things on the page");
+  if (!capabilities.messages) off.push("sending anything to the site's owner");
+  // There is no tool for this one — asking is something a model does in prose — so the prompt is the
+  // only place the owner's answer can be enforced at all.
+  else if (!capabilities.leads) off.push("asking a visitor for their name, email or phone number");
+  if (!capabilities.documents) off.push("creating or editing any file");
+  else if (!capabilities.memory) off.push("remembering anything between answers");
+  if (!off.length) return [];
+  return [
+    `The owner of this site has turned these off: ${off.join("; ")}. There are no tools for them, so`,
+    "say plainly that you cannot do it here rather than describing it as done.",
+  ];
 }
 
 const str = (v: unknown, fallback = ""): string => (typeof v === "string" ? v : fallback);
@@ -47,7 +142,7 @@ const num = (v: unknown, fallback: number): number => (typeof v === "number" && 
 const ok = (output: string) => ({ output });
 const fail = (output: string) => ({ output, isError: true });
 
-export function buildSiteTools(deps: ToolDeps): Tool[] {
+export function buildSiteTools(deps: ToolDeps, capabilities: SiteCapabilities = DEFAULT_CAPABILITIES): Tool[] {
   const tools: Tool[] = [
     {
       schema: {
@@ -171,14 +266,14 @@ export function buildSiteTools(deps: ToolDeps): Tool[] {
     {
       schema: {
         name: "page_open",
-        description: "Navigate the visitor to another page of THIS site. Same origin only. The panel survives the load and carries on.",
+        description: "Open another page of THIS site for the visitor (same origin only), then read it with page_current.",
         parameters: { type: "object", properties: { url: { type: "string" } }, required: ["url"] },
       },
       tier: "safe",
       async run(args) {
         const url = str(args.url);
         if (!url) return fail("page_open needs a url.");
-        const res = deps.page.open(url);
+        const res = await deps.page.open(url);
         return res.ok ? ok(res.message) : fail(res.message);
       },
     },
@@ -200,7 +295,7 @@ export function buildSiteTools(deps: ToolDeps): Tool[] {
       schema: {
         name: "page_highlight",
         description:
-          "Scroll an element into view AND outline it, with an optional short callout. One call is enough to show the visitor a thing. Cleared on the next message or click.",
+          "Scroll an element into view AND point at it, with an optional short note beside you. target: a ref from page_current, a CSS selector, or the element's visible text. One call is enough to show the visitor a thing. Cleared on the next message or click.",
         parameters: {
           type: "object",
           properties: { target: { type: "string" }, note: { type: "string", description: "≤ 140 characters." } },
@@ -252,13 +347,25 @@ export function buildSiteTools(deps: ToolDeps): Tool[] {
       schema: {
         name: "send_to_owner",
         description:
-          "Send a message, a lead or a task to the site's owner. The visitor is asked to confirm before anything leaves the device. Needs the site to be registered; where it is not, this reports that instead of sending.",
+          "Send a message, a lead or a task to the site's owner. The visitor is asked to confirm before anything leaves the device. Needs the site to be registered; where it is not, this reports that instead of sending. " +
+          // The one instruction the model needs about WHICH kind, because it is the one the panel
+          // cannot decide for it: a visitor asking for a human is a lead even when they phrased it as
+          // a question, and details they volunteered are the whole value of the item.
+          'A visitor who asks for a person, or leaves a name, email or phone, is a "lead": send that kind with `contact` from what they actually gave, never invented. The conversation and the page are attached for you.',
         parameters: {
           type: "object",
           properties: {
             kind: { type: "string", enum: ["message", "lead", "task"] },
             text: { type: "string" },
-            contact: { type: "string" },
+            contact: {
+              type: "object",
+              description: "Only what the visitor gave. A lead with a contact needs an email or a phone in it.",
+              properties: {
+                name: { type: "string" },
+                email: { type: "string" },
+                phone: { type: "string" },
+              },
+            },
           },
           required: ["kind", "text"],
         },
@@ -268,21 +375,26 @@ export function buildSiteTools(deps: ToolDeps): Tool[] {
       async run(args, _ctx: ToolContext) {
         if (!deps.sendToOwner) {
           return fail(
-            "not registered — this site's agent has no inbox yet, so nothing was sent. The owner registers it in the Infinite Agent app.",
+            "not registered — this site's agent has no inbox yet, so nothing was sent. The owner registers it in the 00 Mini app.",
           );
         }
         const text = str(args.text).trim();
         if (!text) return fail("send_to_owner needs the message text.");
-        const sent = await deps.sendToOwner(str(args.kind, "message"), text, str(args.contact) || undefined);
+        // An object is the normal answer and a bare string is read anyway: `toContact` decides which
+        // field a loose string is, so a model's shorthand does not cost a visitor their reply.
+        const contact = toContact(args.contact, deps.maxContactFieldLength ?? DEFAULT_INBOX_CAPS.maxContactFieldLength);
+        const sent = await deps.sendToOwner(str(args.kind, "message"), text, contact);
         return sent.ok ? ok(sent.message) : fail(sent.message);
       },
     },
   ];
 
-  return tools;
+  return tools.filter((tool) => {
+    const needs = SITE_TOOL_CAPABILITY[tool.schema.name];
+    return !needs || capabilities[needs];
+  });
 }
 
-/** The names of §5.2.2's table, in its order — the contract the panel and the tests both check. */
 export const SITE_TOOL_NAMES = [
   "site_pages",
   "site_search",

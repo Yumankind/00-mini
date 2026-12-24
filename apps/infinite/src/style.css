@@ -33,7 +33,7 @@
   /* The primary button is INK ON VOID — white on black here, black on white in light — never mint. */
   --color-on-ink: var(--color-void);
   --color-glow: rgba(74, 222, 155, 0.05);
-  /* Behind the mark: a soft white halo on dark, a plain drop shadow on light — never the accent (Bruno, 2026-09-11). */
+  /* Behind the mark: a soft white halo on dark, a plain drop shadow on light — never the accent. */
   --face-shadow: drop-shadow(0 0 14px rgba(255, 255, 255, 0.16));
   --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.4);
   --shadow-float: 0 12px 40px rgba(0, 0, 0, 0.45);
@@ -136,11 +136,6 @@ body {
   letter-spacing: 0.04em;
 }
 
-/* ── Focus, once, for everything ───────────────────────────────────────────────────────────────────
-   No browser outline anywhere (Bruno, 2026-09-11: "fix or remove all the outlines"). The keyboard
-   still gets a mark — a soft ink ring on :focus-visible only, never the accent, never on a click: a
-   mouse user who clicks a button has already been told what they clicked, and a ring on every focus
-   reads as an error state. Fields mark focus with their border (`.ia-input:focus`), not a ring. */
 :where(button, a, input, textarea, select, [tabindex], [contenteditable]) {
   outline: none;
 }
@@ -149,13 +144,6 @@ body {
   border-radius: inherit;
 }
 
-/* ── Everything below is a COMPONENT LAYER ────────────────────────────────────────────────────────
-   Tailwind v4 puts its utilities in a cascade layer, and unlayered CSS beats a layered rule whatever
-   its specificity: a bare `.ia-btn { display: inline-flex }` in this file made `hidden sm:flex` in
-   the markup do nothing, and every responsive control was visible at every width (found on
-   2026-09-11, in the browser, where it was obvious and in no test). Declaring these as
-   `@layer components` puts them BELOW the utilities, which is where a house style belongs: the class
-   sets the shape, and a utility in the markup can always overrule it. */
 @layer components {
 .panel {
   background: var(--color-panel);
@@ -173,11 +161,7 @@ body {
 }
 
 /* The quiet control: no fill until it is touched, a hairline shape, ink-dim until it matters.
-
-   THE LAYOUT BITS ARE IN `:where()` ON PURPOSE. This file is imported after Tailwind's utilities, so
-   a bare `.ia-btn { display: inline-flex }` would beat `.hidden` and `sm:flex` — a responsive button
-   would then be visible at every width, which is exactly the bug it caused on 2026-09-11. `:where()`
-   has zero specificity, so a utility in the markup always wins. */
+   */
 :where(.ia-btn) {
   display: inline-flex;
   align-items: center;
@@ -269,7 +253,6 @@ body {
   box-shadow: none;
 }
 
-/* A remote card that offline has taken away. Greyed, not hidden — §4.4 wants the reason visible. */
 .ia-unreachable {
   opacity: 0.5;
   filter: saturate(0.4);
@@ -345,6 +328,48 @@ body {
   }
 }
 
+/* ── The one transient notice ──────────────────────────────────────────
+   A single line over the bottom of the thread column: a visitor wrote while the person was somewhere
+   else. It is `absolute` rather than `fixed` so it belongs to the column it is about and never lands on
+   top of the phone's bottom tabs, and it rises with `.ia-rise`, which is already off under
+   `prefers-reduced-motion`. Six seconds, no sound, one at a time — WebsiteToast.vue says why. */
+.ia-toast {
+  position: absolute;
+  inset-inline: 0;
+  bottom: 5.5rem;
+  z-index: 20;
+  margin-inline: auto;
+  width: max-content;
+  max-width: min(92%, 26rem);
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--color-line);
+  border-radius: 999px;
+  background: var(--color-panel-2);
+  box-shadow: var(--shadow-float);
+}
+.ia-toast-line,
+.ia-toast-x {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  border-radius: 999px;
+  color: var(--color-ink);
+  font-size: 12px;
+  padding: 6px 10px;
+}
+.ia-toast-x {
+  padding: 6px;
+  color: var(--color-ink-faint);
+}
+.ia-toast-line:hover,
+.ia-toast-x:hover {
+  background: var(--color-panel);
+}
+
 /* ── Rendered markdown ─────────────────────────────────────────────────────────────────────────────
    One body style for every place markdown is shown: the thread, the editor's preview toggle, a
    viewer. It is global rather than scoped because `MarkdownBlock.vue` puts the HTML in with `v-html`
@@ -398,7 +423,7 @@ body {
 }
 .md-body ul,
 .md-body ol {
-  padding-left: 1.4em;
+  padding-inline-start: 1.4em;
 }
 .md-body ul {
   list-style: disc;
@@ -416,7 +441,7 @@ body {
 /* A task list is a list with its bullets taken away — the box is the bullet. */
 .md-body ul.md-tasks {
   list-style: none;
-  padding-left: 0.2em;
+  padding-inline-start: 0.2em;
 }
 .md-body li.md-task {
   display: flex;
@@ -448,9 +473,21 @@ body {
   border-radius: 5px;
   padding: 0.12em 0.36em;
 }
+/* CODE DOES NOT MIRROR. Under `dir="rtl"` on `<html>` (src/state/language.ts) the shell turns round,
+   but a snippet, a path and a six-word code read left to right in every language — so they are bidi
+   islands of their own rather than lines the document's direction gets to reorder. */
+.md-body code,
+.md-body pre,
+.md-body .md-code,
+.fv-pre,
+.fv-code-wrap {
+  direction: ltr;
+  unicode-bidi: isolate;
+  text-align: left;
+}
 .md-body blockquote {
-  border-left: 2px solid var(--color-line);
-  padding-left: 0.9em;
+  border-inline-start: 2px solid var(--color-line);
+  padding-inline-start: 0.9em;
   color: var(--color-ink-dim);
 }
 .md-body hr {
@@ -473,7 +510,7 @@ body {
 .md-body td {
   border: 1px solid var(--color-line);
   padding: 0.4em 0.75em;
-  text-align: left;
+  text-align: start;
 }
 .md-body th {
   background: var(--color-panel);
@@ -558,6 +595,58 @@ body {
   padding: 6px 10px;
 }
 
+/* A TOOL CALL, DRAWN AS ONE. A local model on the prompt-tool fallback writes its calls as JSON into
+   the answer (packages/agent-models/src/tool-fallback.ts), and the raw object streams into the bubble
+   before the final message replaces it — so `markdown-lite.ts` turns each one into this chip and a
+   person reads a named step instead of a line of machine syntax. The gear is a `::before`, not an
+   icon component: this renderer only ever returns a string. */
+.md-body .md-toolcall {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.45em;
+  max-width: 100%;
+  vertical-align: baseline;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.5;
+  background: var(--color-panel);
+  border: 1px solid var(--color-line);
+  border-radius: 8px;
+  padding: 2px 8px 2px 6px;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.md-body .md-toolcall::before {
+  content: "⚙";
+  flex: none;
+  color: var(--color-ink-faint);
+  font-size: 10.5px;
+}
+.md-body .md-toolcall-name {
+  flex: none;
+  color: var(--color-ink);
+  font-weight: 600;
+}
+/* The arguments are the half that gives: a long `note` ellipses rather than pushing the name out. */
+.md-body .md-toolcall-args {
+  min-width: 0;
+  color: var(--color-ink-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.md-body .md-toolcall-count {
+  flex: none;
+  color: var(--color-ink-faint);
+}
+.md-body .md-toolcall-typing {
+  color: var(--color-ink-dim);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .md-body .md-toolcall-typing {
+    animation: ia-pulse 1.4s ease-in-out infinite;
+  }
+}
+
 /* Smaller type where markdown sits inside a dense pane (the workspace's viewer). */
 .md-body.md-sm {
   font-size: 13px;
@@ -565,7 +654,7 @@ body {
 }
 
 /* iOS SAFARI ZOOMS A FOCUSED FIELD WHOSE FONT IS UNDER 16px — the whole page jumps in and does not
-   always come back (Bruno, on his phone, 2026-09-11). The floor is set for iOS only: the
+   always come back. The floor is set for iOS only: the
    `-webkit-touch-callout` property exists on no other engine, so a desk keeps the 13px fields the
    design asks for. `!important` because the widget's `.mini-input` and the setup forms set `font:`
    as a shorthand, and a floor that a shorthand can undo is not a floor. `maximum-scale=1` in the
@@ -577,4 +666,791 @@ body {
   [contenteditable="true"] {
     font-size: 16px !important;
   }
+}
+
+/* ── THE FILE CARDS AND THE FULL-SCREEN READER ────────────────────────────────────────────────────
+   `components/FileCard.vue` and `components/FileViewer.vue` (2026-09-11). Everything here is `.fv-`
+   prefixed and touches no `.md-` rule: the markdown renderer's classes belong to `markdown-lite.ts`
+   and its stylesheet block above, and a viewer that restyled them would restyle every answer in the
+   thread as well.
+
+   BOTH THEMES COME FOR FREE because every colour here is a token — the tokens at the top of this
+   file are already defined three times over (dark, system-light, explicit-light), so no rule below
+   needs a media query of its own. */
+
+.fv-badge {
+  font-size: 10px;
+  line-height: 1;
+  padding: 3px 6px;
+  border-radius: 6px;
+  color: var(--color-ink-dim);
+  background: var(--color-panel);
+  border: 1px solid var(--color-line);
+  white-space: nowrap;
+}
+
+.fv-card {
+  cursor: pointer;
+  transition: border-color 160ms ease-out, background 160ms ease-out;
+}
+
+.fv-card:hover {
+  border-color: color-mix(in srgb, var(--color-phosphor) 35%, var(--color-line));
+}
+
+.fv-card:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--color-phosphor) 40%, transparent);
+  outline-offset: 1px;
+}
+
+/* The excerpt is READ, not clicked: the card's own click handler stands down while text is selected
+   (FileCard.vue), and this is the cursor that says so. */
+.fv-excerpt {
+  cursor: text;
+  max-height: 15rem;
+  overflow: hidden;
+  position: relative;
+  -webkit-mask-image: linear-gradient(to bottom, #000 78%, transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 78%, transparent 100%);
+}
+
+.fv-pre {
+  font-family: var(--font-mono);
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--color-ink-dim);
+  margin: 0;
+}
+
+/* ── The overlay ─────────────────────────────────────────────────────────────────────────────── */
+
+.fv-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2rem;
+  background: color-mix(in srgb, var(--color-void) 72%, transparent);
+  backdrop-filter: blur(6px);
+  animation: fv-in 160ms ease-out;
+}
+
+.fv-shell {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  width: min(64rem, 100%);
+  height: min(92vh, 100%);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-card);
+  background: var(--color-void);
+  box-shadow: var(--shadow-float);
+  outline: none;
+  overflow: hidden;
+}
+
+.fv-head {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.625rem 0.875rem;
+  border-bottom: 1px solid var(--color-line);
+  background: var(--color-panel);
+  flex-shrink: 0;
+}
+
+.fv-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  background: var(--color-void);
+}
+
+.fv-prose {
+  max-width: 46rem;
+  margin: 0 auto;
+  padding: 1.5rem 1.25rem 2rem;
+}
+
+.fv-frame {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: #fff;
+}
+
+/* Gutter and code share one row so they scroll together; the gutter is never part of a copy. */
+.fv-code-wrap {
+  display: flex;
+  align-items: flex-start;
+  min-height: 100%;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 1.65;
+}
+
+.fv-gutter {
+  margin: 0;
+  padding: 1rem 0.625rem 2rem;
+  text-align: right;
+  color: var(--color-ink-faint);
+  background: var(--color-card);
+  border-right: 1px solid var(--color-line);
+  user-select: none;
+  -webkit-user-select: none;
+  flex-shrink: 0;
+  font: inherit;
+  tab-size: 2;
+}
+
+.fv-code {
+  margin: 0;
+  padding: 1rem 1.25rem 2rem;
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  color: var(--color-ink);
+  white-space: pre;
+  font: inherit;
+  tab-size: 2;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+/* The pill over a selection. `translate(-50%, -100%)` puts it centred above the highlighted text;
+   the composer below is where the selection is actually spent. */
+.fv-pill {
+  position: fixed;
+  z-index: 80;
+  transform: translate(-50%, calc(-100% - 8px));
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.25rem 0.375rem;
+  border-radius: 999px;
+  border: 1px solid var(--color-line);
+  background: var(--color-panel-2);
+  box-shadow: var(--shadow-float);
+  animation: fv-in 120ms ease-out;
+}
+
+.fv-pill button {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  font-size: 11.5px;
+  padding: 0.25rem 0.5rem;
+  border-radius: 999px;
+  color: var(--color-ink);
+  white-space: nowrap;
+}
+
+.fv-pill button:hover {
+  background: var(--color-panel);
+}
+
+.fv-pill-sep {
+  width: 1px;
+  align-self: stretch;
+  background: var(--color-line);
+}
+
+.fv-foot {
+  flex-shrink: 0;
+  padding: 0.625rem 0.875rem;
+  border-top: 1px solid var(--color-line);
+  background: var(--color-void);
+}
+
+@keyframes fv-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* ── The phone ───────────────────────────────────────────────────────────────────────────────────
+   The reader is the WHOLE screen: there is no room for a document inside a card inside a backdrop.
+   `100dvh` rather than `100vh` because iOS Safari's toolbar makes `vh` taller than the window, which
+   pushes an anchored composer under the keyboard — the exact bug this layout exists to avoid. The
+   pill stops floating over the selection (a thumb is already there) and becomes a bar above the
+   composer. */
+@media (max-width: 640px) {
+  .fv-backdrop {
+    padding: 0;
+  }
+
+  .fv-shell {
+    width: 100%;
+    height: 100dvh;
+    max-height: 100dvh;
+    border: 0;
+    border-radius: 0;
+  }
+
+  .fv-foot {
+    padding-bottom: calc(0.625rem + env(safe-area-inset-bottom));
+  }
+
+  .fv-hide-sm {
+    display: none;
+  }
+
+  .fv-pill {
+    position: static;
+    transform: none;
+    border-radius: var(--radius-control);
+    box-shadow: none;
+    margin: 0 0.875rem 0.5rem;
+    justify-content: center;
+  }
+
+  .fv-prose {
+    padding: 1rem 1rem 1.5rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fv-backdrop,
+  .fv-pill {
+    animation: none;
+  }
+
+  .fv-card {
+    transition: none;
+  }
+}
+
+/* ── THE AVATAR GALLERY (`/avatars`, src/avatars/) ─────────────────────────────────────────────────
+   A review page and nothing else: every avatar style and every animation on one screen so a choice
+   can be made before anything is wired to it. These rules are namespaced `.av-` and are read by no
+   other surface — delete the folder and delete this block, and the app is exactly what it was.
+
+   Written as plain CSS on the app's tokens rather than as Tailwind utilities in the template, for
+   the same reason the rest of this file is: the page is a grid of ~50 tiles and the shared shapes
+   (tile, row, mock) want one definition each, not a class list repeated fifty times. */
+/* IT SCROLLS ITSELF, for the same reason the landing page does: this file locks `html, body, #app`
+   to the viewport with `overflow: hidden` so the app shell never rubber-bands on an iOS home-screen
+   install, and a long review page needs the opposite. Mutating the document's overflow from one
+   screen would be that screen reaching into another's rules, so the gallery is its own scroll
+   container — which `avatars/pointer.ts` already expects, listening for `scroll` in the capture
+   phase so an inner scroller still tells the avatars to re-measure. */
+.av-page {
+  height: 100%;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  padding-bottom: 64px;
+  font-family: var(--font-sans);
+}
+
+.av-head {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  padding: 16px 20px 12px;
+  background: color-mix(in srgb, var(--color-void) 92%, transparent);
+  backdrop-filter: blur(10px);
+  border-bottom: 1px solid var(--color-line);
+}
+
+.av-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px 22px;
+  margin-top: 14px;
+}
+.av-control {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* A segmented control: the states and the sizes. One row, no dependency. */
+.av-seg {
+  display: inline-flex;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-control);
+  overflow: hidden;
+  background: var(--color-panel);
+}
+.av-seg-btn {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--color-ink-dim);
+  font: 500 12px/1 var(--font-sans);
+  padding: 7px 11px;
+  cursor: pointer;
+}
+.av-seg-btn + .av-seg-btn {
+  border-inline-start: 1px solid var(--color-line);
+}
+.av-seg-btn:hover {
+  background: var(--color-panel-2);
+  color: var(--color-ink);
+}
+.av-seg-btn.av-on {
+  background: var(--color-ink);
+  color: var(--color-on-ink);
+}
+
+.av-swatches {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+}
+.av-swatch {
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  border: 2px solid transparent;
+  box-shadow: 0 0 0 1px var(--color-line);
+  cursor: pointer;
+  padding: 0;
+}
+.av-swatch.av-on {
+  border-color: var(--color-void);
+  box-shadow: 0 0 0 2px var(--color-ink);
+}
+.av-swatch-input {
+  background: var(--color-panel);
+  border: 1px dashed var(--color-line);
+}
+
+.av-main {
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+  max-width: 1200px;
+  margin: 0 auto;
+}
+.av-section {
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-card);
+  background: var(--color-card);
+  padding: 18px;
+}
+.av-h2 {
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.av-h3 {
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--color-ink-faint);
+  margin: 22px 0 10px;
+}
+.av-sub {
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--color-ink-dim);
+  max-width: 62ch;
+  margin-top: 4px;
+}
+
+/* The catalogue tiles. `auto-fill` rather than a fixed count so the phone gets two and a wide
+   monitor gets six without a media query per section. */
+.av-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(148px, 1fr));
+  gap: 12px;
+  margin-top: 14px;
+}
+.av-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 16px 10px 12px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-control);
+  background: var(--color-panel);
+  text-align: center;
+  min-height: 132px;
+  justify-content: flex-start;
+}
+/* "Use this face" — one button per tile, quiet until it is hovered, and lit when the agent is
+   already wearing what the tile draws. `margin-top: auto` pins it to the bottom of a tile whose
+   caption is one line and of one whose caption is three. */
+.av-use {
+  margin-top: auto;
+  padding: 4px 9px;
+  border: 1px solid var(--color-line);
+  border-radius: 999px;
+  background: var(--color-void);
+  color: var(--color-ink-dim);
+  font-size: 11px;
+  cursor: pointer;
+}
+.av-use:hover:not(:disabled) {
+  background: var(--color-panel-2);
+  color: var(--color-ink);
+}
+.av-use:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.av-use.av-worn {
+  border-color: var(--color-phosphor);
+  color: var(--color-phosphor);
+}
+.av-use-wide {
+  width: auto;
+  padding: 6px 14px;
+}
+
+.av-tile-tight {
+  min-height: 0;
+  padding: 12px 8px 10px;
+}
+.av-name {
+  display: block;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-ink);
+}
+.av-note {
+  display: block;
+  margin-top: 3px;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--color-ink-faint);
+}
+
+/* A single row of frames — the mark's expressions, the noise stills, the picture at three grids. */
+.av-frames {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: flex-start;
+}
+.av-frame {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-control);
+  background: var(--color-panel);
+  font-size: 11px;
+  color: var(--color-ink-faint);
+}
+.av-source {
+  width: 96px;
+  height: 96px;
+  border-radius: 8px;
+  object-fit: cover;
+  image-rendering: auto;
+}
+
+/* THE MOODS BOARD (2026-09-12) — one row per emotion, the pixel face beside the bloub.
+   A grid and not two lists, so the two families line up on the same emotion; it wraps to two
+   columns on a wide screen and stays one on a phone, where the name column is what a thumb reads. */
+.av-moods {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 8px;
+}
+@media (min-width: 820px) {
+  .av-moods {
+    grid-template-columns: 1fr 1fr;
+    gap: 8px 20px;
+  }
+}
+.av-mood-row {
+  display: grid;
+  grid-template-columns: 8.5rem 60px 60px 1fr;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 10px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-control);
+  background: var(--color-panel);
+}
+.av-mood-name {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 12px;
+  color: var(--color-ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.av-mood-face {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 60px;
+  height: 60px;
+}
+.av-mood-note {
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--color-ink-faint);
+}
+/* On a phone the note is the column that goes: the name and the two faces ARE the row, and a
+   375 px screen that scrolls sideways to reach an aside is a row nobody reads either half of. */
+@media (max-width: 600px) {
+  .av-mood-row {
+    grid-template-columns: minmax(0, 1fr) 52px 52px;
+    gap: 8px;
+  }
+  .av-mood-face {
+    width: 52px;
+    height: 52px;
+  }
+  .av-mood-note {
+    display: none;
+  }
+}
+
+.av-row {
+  display: flex;
+  gap: 14px;
+  align-items: flex-start;
+  padding: 12px 0;
+  border-top: 1px solid var(--color-line);
+}
+.av-row:first-of-type {
+  border-top: 0;
+}
+.av-row-name {
+  flex: none;
+  width: 108px;
+  padding-top: 14px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-ink-dim);
+}
+/* A grid and not a flex wrap: the names are different lengths ("Mint pill", "Magenta rounded
+   square") and flex sizes each tile to its caption, which leaves a row of avatars sitting at six
+   different widths. */
+.av-row-items {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+  gap: 10px;
+  flex: 1;
+  min-width: 0;
+}
+
+.av-drop {
+  margin-top: 14px;
+  padding: 14px;
+  border: 1px dashed var(--color-line);
+  border-radius: var(--radius-control);
+  background: var(--color-panel);
+}
+.av-file {
+  font-size: 12px;
+  color: var(--color-ink-dim);
+  max-width: 100%;
+}
+
+/* The three sizes in context. Mockups, drawn with the real components and wired to nothing. */
+.av-mocks {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 14px;
+}
+.av-mock-wide {
+  grid-column: 1 / -1;
+}
+.av-mock-label {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--color-ink-faint);
+  margin-bottom: 6px;
+}
+.av-mock-body {
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-control);
+  overflow: hidden;
+}
+.av-mock-sidebar {
+  background: var(--color-panel);
+}
+.av-mock-launcher {
+  background: var(--color-void);
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 22px;
+  min-height: 96px;
+}
+.av-launcher {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 16px 9px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--color-line);
+  background: var(--color-void);
+  color: var(--color-ink);
+  font: 600 13px/1 var(--font-sans);
+  box-shadow: var(--shadow-float);
+}
+.av-mock-thread {
+  background: var(--color-void);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  padding: 34px 20px 40px;
+}
+
+.av-foot {
+  font-size: 12px;
+  color: var(--color-ink-faint);
+  text-align: center;
+  padding: 8px 20px 0;
+}
+
+/* ── The bloub family ──────────────────────────────────────────────────────────────────────────────
+   The engine is vendored (src/avatars/bloub/engine/, after bloub by Jérémy Perret, MIT) and it draws
+   everything itself: there is no animation to write here, because `sample(t)` produces a whole frame
+   and Vue paints it. These rules are layout and the one colour the SVG cannot work out on its own.
+
+   THAT COLOUR IS `paper`. The eyes are HOLES punched in the body through a mask, so what shows
+   through them is whatever is behind the avatar — which means the component has to paint an opaque
+   backing in the surface's own colour, or the back half of the orbit rings reappears inside the eyes.
+   The component's default is `var(--color-panel)`, which is what `.av-tile` and `.av-frame` are
+   painted in, so a theme switch needs no JavaScript at all. Put one of these on a surface of another
+   colour and pass that colour as `paper`. */
+.av-bloub {
+  display: block;
+  flex: none;
+}
+/* The live sequence sits beside the fourteen frozen stills and is drawn bigger, so its tile needs to
+   stop the row from jumping every time a state with a wider silhouette comes round. */
+.av-frame-live {
+  min-width: 132px;
+  justify-content: center;
+}
+.av-credit {
+  font-size: 11.5px;
+  color: var(--color-ink-faint);
+  margin-top: 6px;
+}
+.av-credit a {
+  color: var(--color-ink-dim);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.av-credit code {
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+/* `.av-control` already lays a label beside its control; inside a section it just needs the air — and
+   a width, because `.ia-input` is a form control with no intrinsic one and a `<select>` allowed to
+   stretch takes the whole 1200 px column for sixteen one-word options. */
+.av-control-inline {
+  margin-top: 12px;
+}
+.av-control-inline select {
+  width: 180px;
+  flex: none;
+}
+
+/* ── The SVG avatar's own two animations ───────────────────────────────────────────────────────── */
+.av-svg {
+  display: block;
+  flex: none;
+}
+/* The lid closes by squashing the eye about its own centre; the transition is what makes it a blink
+   and not a frame drop. */
+.av-lid {
+  transition: transform 90ms ease-out;
+}
+@keyframes av-ring {
+  0% {
+    opacity: 0.25;
+    stroke-dashoffset: 0;
+  }
+  50% {
+    opacity: 0.9;
+  }
+  100% {
+    opacity: 0.25;
+    stroke-dashoffset: -120;
+  }
+}
+.av-ring {
+  opacity: 0.5;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .av-ring {
+    animation: av-ring 1.8s linear infinite;
+  }
+}
+/* Reduced motion takes the blink and the ring; the eyes still follow, because following is the
+   content of this family and not its decoration (DESIGN.md, "Motion"). */
+@media (prefers-reduced-motion: reduce) {
+  .av-lid {
+    transition: none;
+  }
+}
+
+@media (max-width: 640px) {
+  /* The controls wrap to four rows on a phone, and a sticky header that tall eats half the screen —
+     so on a phone it scrolls away with everything else. */
+  .av-head {
+    position: static;
+    padding: 12px 14px 10px;
+    backdrop-filter: none;
+  }
+  .av-main {
+    padding: 14px;
+    gap: 20px;
+  }
+  .av-section {
+    padding: 14px;
+  }
+  .av-grid {
+    grid-template-columns: repeat(auto-fill, minmax(118px, 1fr));
+    gap: 10px;
+  }
+  /* `align-items: stretch` matters here: stacked, the row's cross axis is the WIDTH, and
+     `flex-start` would size the grid of avatars to its widest caption instead of to the screen. */
+  .av-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+  }
+  .av-row-name {
+    width: auto;
+    padding-top: 0;
+  }
+  .av-controls {
+    gap: 12px 16px;
+  }
+}
+
+/* ── Right-to-left: the one thing mirroring cannot do on its own ─────────────────────────────────
+   `dir="rtl"` on `<html>` (src/state/language.ts) turns the layout round, because every physical
+   left/right in this file and in the shell's Tailwind classes is a logical property. What it cannot
+   turn round is a GLYPH: a back arrow that keeps pointing left in Arabic points forward, not back.
+   So the handful of icons whose meaning IS a direction wear this class and are flipped. Icons whose
+   meaning is not (a gear, a down arrow to the newest message) are left exactly as they are —
+   mirroring those would be motion for its own sake. */
+[dir="rtl"] .ia-flip {
+  transform: scaleX(-1);
+}
+
+/* A NAME IS WHATEVER SCRIPT IT IS WRITTEN IN. "00 Mini" is a number, a space and a Latin word, and
+   the bidi algorithm reads that inside an Arabic line as three runs it is entitled to reorder — so
+   the product's own name came out "Mini 00". `plaintext` lets each of these elements take its
+   direction from its own first strong character instead of from the page, which is right for the
+   product's name, for an agent a person named in Hebrew, and for a thread titled in either. */
+.ia-name {
+  unicode-bidi: plaintext;
 }

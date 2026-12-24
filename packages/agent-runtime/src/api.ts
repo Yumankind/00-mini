@@ -1,5 +1,5 @@
 /**
- * The runtime's public surface — FROZEN CONTRACT for Phase 0/1 (docs/HANDOFF-infinite-agent.md §2, §4).
+ * The runtime's public surface — FROZEN CONTRACT for Phase 0/1.
  *
  * The PWA (apps/infinite/src) and the embed (apps/infinite/embed) are written against this and
  * nothing deeper. Change this file only with those owners in the loop.
@@ -70,6 +70,35 @@ export interface Tool {
    * cannot talk its way out of a confirmation.
    */
   tierFor?(args: Record<string, unknown>, ctx: ToolContext): PermissionTier | Promise<PermissionTier>;
+  /**
+   * A TOOL THAT IS FINISHED AFTER ONE SUCCESSFUL CALL (additive, 2026-09-17).
+   *
+   * `finish_onboarding` is the case that found this. The run's tool table was pinned once at the top
+   * of `run()`, so every later step of the SAME run was still offered the tool and still read "call
+   * `finish_onboarding` exactly once" in the prompt, and a small local brain, being told to do a
+   * thing it could still see, did it again. Three identical calls in a row, and the loop guard ended
+   * the turn. A tool whose meaning is "this part of the conversation is over" cannot stay on the menu
+   * of the conversation it just ended.
+   *
+   * THE RULE, IN BOTH HALVES. Retired for the rest of the run once it succeeds: after a call that did
+   * not come back as an error the loop drops the name from THIS run's offered names and schemas and
+   * rebuilds the system prompt, so the instructions that asked for the call go with it. And never
+   * offered at all in a run that STARTS with setup already done: "not available in the next turn"
+   * covers the next run too, and a conversation whose interview finished yesterday would otherwise be
+   * handed the tool on every turn for the rest of its life. The loop asks the workspace the same
+   * question the system prompt asks (`onboardingState`), so the menu and the instructions can never
+   * disagree.
+   *
+   * Which is to say the flag means ONE-SHOT SETUP, not one-shot in general: a tool that carries it is
+   * offered only while `workspace/BOOTSTRAP.md` says the first run is still happening. The REGISTRY is
+   * untouched by either half.
+   *
+   * A RETIRED TOOL MUST STILL BE SAFE TO NAME. A brain that ignores the schema can ask for it anyway;
+   * the loop answers that call itself, running nothing and asking the person nothing. A tool setting
+   * this flag must also answer its own already-done case idempotently, for the paths where the loop
+   * is not the caller (a host running the tool directly, a test).
+   */
+  retiresOnSuccess?: boolean;
   run(args: Record<string, unknown>, ctx: ToolContext): Promise<ToolResult>;
 }
 
@@ -126,7 +155,7 @@ export interface RunOptions {
   /** Provider id or `auto` (the router picks). */
   model?: string;
   /**
-   * WHICH CLASS OF BRAIN THIS RUN WANTS — `auto` by default (class-aware routing 2026-09-10, §6).
+   * WHICH CLASS OF BRAIN THIS RUN WANTS — `auto` by default.
    *
    * `auto` does NOT mean one class for the run: the runtime derives a class PER MODEL CALL from the
    * shape of that call (`classifyCall` in brain-class.ts — a tool-less short question is `small`,
@@ -168,15 +197,32 @@ export interface RunResult {
 /**
  * WHERE A TOOL MAY GO ON THE NETWORK — the first network policy this runtime has (gap B17).
  *
- * One field, and it is an ALLOW list rather than a block list, because the only safe default for an
- * agent in a browser is "nowhere without being asked". A host on it is a `safe` fetch; a host off it
- * is not refused (an agent that cannot read a page it was given the link to is a poor agent) — it is
- * a `confirm`, so the person sees the URL before it is dialled. Entries are HOSTS (`example.com`),
- * matching that host and its subdomains; `*` means every host, which is a thing an owner may
- * legitimately choose for their own browser and must never be the default.
+ * TWO ALLOW LISTS, NOT ONE, and never a block list, because the only safe default for an agent in a
+ * browser is "nowhere without being asked". A host on `allow` is a `safe` READ; a host off it is not
+ * refused (an agent that cannot read a page it was given the link to is a poor agent) — it is a
+ * `confirm`, so the person sees the URL before it is dialled. `allowPost` is the same shape for the
+ * one tool that can CHANGE something at the far end, and the two never leak into each other.
+ * Entries are HOSTS (`example.com`), matching that host and its subdomains; `*` means every host,
+ * which is a thing an owner may legitimately choose for their own browser and must never be the
+ * default.
  */
 export interface NetworkPolicy {
   allow: string[];
+  /**
+   * HOSTS THE PERSON HAS ALLOWED TO BE **POSTED TO** (additive, contract revision 2026-09-18).
+   *
+   * A SECOND LIST, AND NEVER READ OFF THE FIRST. `allow` is a reading permission — "you may look at
+   * this site" — and somebody granting it is answering a question about their own attention, not
+   * about what may be written into a stranger's database. `http_post` therefore consults this list
+   * and only this list, so approving a host for reading cannot, by any road, become permission to
+   * send to it. Absent or empty — the default, and what every host that predates this field means —
+   * is "every POST asks the person first", which is where that tool starts.
+   *
+   * Entries match exactly as `allow`'s do (`hostAllowed`). What WRITES here matters as much as what
+   * reads it: the approval dialog appends the exact host it was about to dial and nothing else, so a
+   * wildcard is only ever on this list because the person typed it on a settings screen.
+   */
+  allowPost?: string[];
   /**
    * A READ-ONLY PROXY TO RETRY A BLOCKED FETCH THROUGH (additive, contract revision 2026-09-11).
    *
@@ -196,12 +242,12 @@ export interface NetworkPolicy {
    * direct fetch has failed — it is a second road to the same URL, never a road to a URL the person
    * did not approve.
    *
-   * IT MAY ANSWER WITH HEADERS, AND IT MAY BE ASYNC (additive, contract revision 2026-09-11 (f)).
-   * §14's companion is a proxy on the person's own computer that authenticates every call with a
-   * per-device signature, and a signature is minted per request (it binds the method, the path and
-   * the body) and minted with WebCrypto, which is asynchronous. A host that returns a bare string
-   * behaves exactly as before; the headers are sent on the proxy request ONLY, never on the direct
-   * one, because they are a credential for the proxy and not for the site.
+   * IT IS NOT A ROAD FOR `http_post`, and this is a rule about honesty rather than about safety: the
+   * site's `/~fetch` is GET-and-HEAD-only and sends no body at all, and the companion signs each
+   * call over the method `GET`. Handing either of them a POST would drop the body and let the far
+   * side answer a READ — a request the person confirmed, sent as something else. So a POST the
+   * browser will not let this page make is reported as blocked, and nothing is retried.
+   *
    */
   proxy?: (url: URL) => ProxyTarget | null | Promise<ProxyTarget | null>;
 }

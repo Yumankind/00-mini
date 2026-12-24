@@ -2,20 +2,15 @@
  * `read_public` — the owner's own words, served by the owner's own site.
  *
  * WHY it is capped and same-origin: this is the embed's copy of the Mac agent's `workspace/public/`
- * boundary (§5.5). The owner names a few text files in `site.json`; the embed may read those and
+ * boundary. The owner names a few text files in `site.json`; the embed may read those and
  * nothing else. A path that leaves the origin is not fetched, a non-text answer is dropped, and the
- * whole set is capped at 256 KB (§5.2.4) so a knowledge base cannot become a download.
+ * whole set is capped at 256 KB so a knowledge base cannot become a download.
  *
  * With this in place, an owner has a persona and an FAQ on their embed with no account, no
- * registration and no server of ours (§5.2.4, closing note).
+ * registration and no server of ours.
  *
- * ── AND THE SECOND SOURCE: THE PUBLIC BUNDLE (§5.5) ────────────────────────────────────────────
+ * ── AND THE SECOND SOURCE: THE PUBLIC BUNDLE ────────────────────────────────────────────
  *
- * An owner who cannot host files publishes `PERSONA.md` + `workspace/public/` as a signed bundle
- * instead, and the embed merges it with the site crawl. Those files are ALREADY IN MEMORY when this
- * reader is built (`registry/bundle.ts` unpacked them, under its own caps), so they are answered
- * without a fetch and they come FIRST: the bundle is carrier 1 of §5.1's precedence, and a persona
- * the owner signed outranks a file that whoever can write the site root can change.
  */
 
 import { normalisePath } from "./site-config.js";
@@ -26,6 +21,13 @@ export interface KnowledgeReader {
   /** The paths the owner declared, already validated. */
   list(): string[];
   read(path: string): Promise<string | null>;
+  /**
+   * Drop everything this reader has fetched, and give the budget back.
+   *
+   * "Clear memory" is a promise about what is on the device (`embed/src/clear.ts`), and a reader
+   * holding the owner's FAQ in a Map is as much on the device as the index is.
+   */
+  forget(): void;
 }
 
 export interface KnowledgeOptions {
@@ -54,6 +56,10 @@ export function createKnowledgeReader(opts: KnowledgeOptions): KnowledgeReader {
 
   return {
     list: () => [...Object.keys(opts.bundle?.() ?? {}), ...allowed],
+    forget(): void {
+      cache.clear();
+      spent = 0;
+    },
     async read(path: string): Promise<string | null> {
       const fromBundle = inBundle(path);
       if (fromBundle !== null) return fromBundle.slice(0, KNOWLEDGE_BUDGET_BYTES);

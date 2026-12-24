@@ -20,10 +20,11 @@
  */
 import { computed, ref } from "vue";
 import type { AgentEvent } from "@00/agent-runtime";
-import { BuiltinShell } from "../power/shell.js";
+import { BuiltinShell, browserLabel } from "../power/shell.js";
 import { createPowerGit } from "../power/git-bridge.js";
 import { agent } from "./agent.js";
 import { companionGitRemote } from "./companion.js";
+import { sitePublishDoor } from "./publish.js";
 import { refreshFiles } from "./files.js";
 import { ensurePortRuntime } from "./ports.js";
 
@@ -99,10 +100,18 @@ export function terminal(): BuiltinShell | null {
     // The network policy travels: a script `node` runs reaches exactly the hosts the person put on
     // the agent's own list, and nothing else (src/power/node-runtime-worker.ts, `hostAllowed`).
     shell = new BuiltinShell(owned.fs, {
-      // The person's own terminal gets the same road out as the agent's `bash` (§14): `git push`
+      // The person's own terminal gets the same road out as the agent's `bash`: `git push`
       // works here exactly when the companion is paired, and says why when it is not.
       git: createPowerGit(owned.fs, "workspace", { remote: companionGitRemote }),
       network: owned.settings().network ?? null,
+      // What `id` and `uname` answer. A getter for the name, which Settings → Looks can change
+      // while this shell is alive.
+      agent: () => ({ id: owned.profile.id, displayName: owned.profile.displayName }),
+      browser: browserLabel(typeof navigator === "undefined" ? null : navigator.userAgent),
+      // `publish ./dir` is the durable twin of `serve` (src/registry/publish.ts). The SAME door the
+      // agent's `publish_site` tool uses, so a folder published by hand and one published by the
+      // agent take the same road and ask the person the same question.
+      publish: sitePublishDoor,
     });
     cwdRef.value = shell.cwd;
     // `serve` and `node`'s `listen` register virtual ports the moment they are typed, and the service

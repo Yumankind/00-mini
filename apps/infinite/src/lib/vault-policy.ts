@@ -1,15 +1,4 @@
 /**
- * When the vault locks, and what it will and will not do — docs/HANDOFF-infinite-agent.md §4.5.
- *
- * WHY THE POLICY IS SEPARATE FROM THE CRYPTO. §4.5 makes four promises that are policy, not
- * cryptography: the password is asked EVERY time the person enters, unlocked material dies on tab
- * close / lock / 30 minutes idle, `Lock now` is always one click away, and a passkey-wrapped vault
- * cannot travel because the PRF secret never leaves that authenticator. Those are the rules a person
- * relies on, so they are stated once, here, where a test can hold them — and the WebAuthn and AES
- * work sits in webauthn-prf.ts and in the vault the runtime package owns.
- *
- * ── THE FIFTH PROMISE, ADDED 2026-09-10 (gap audit A2): THE VAULT DOES NOT TRAVEL SILENTLY ───────
- *
  * `vault.json` sits at the AGENT ROOT and `@00/shared`'s `classify()` calls it `record` — the class
  * that travels in a full move. That classification is right for the Mac, where a burst bundle goes
  * from one of the owner's machines to another over a channel the owner controls; it is wrong as a
@@ -18,14 +7,9 @@
  * to redefine) and the EXPORT decides instead: every export path in this app passes an `include`
  * predicate that drops `vault.json` unless the person ticked *carry my secrets*.
  *
- * WHAT TRAVELS WHEN THE TICK IS ON is §4.5's rule, unchanged and deliberately not re-encrypted: a
- * password-wrapped vault travels AS IT IS, because its own password is what opens it on the far side
- * — re-wrapping it under the transfer secret would make the six-word code, which is read out loud and
- * dies with the flow, the only key to a person's API keys. A passkey-wrapped vault never travels at
- * all: the PRF secret cannot leave the authenticator, so those bytes would be dead weight the far
- * side can never open. Hence `canCarrySecrets()` gates the tick, and a passkey vault is shown the
- * reason instead of a control that cannot help it.
  */
+
+import { t } from "../i18n/i18n.js";
 
 /**
  * The vault's file name at the agent root — `VAULT_PATH` in @00/agent-runtime, spelled here so the
@@ -46,7 +30,6 @@ export interface VaultState {
   lastActivity: number;
 }
 
-/** §4.5, stated as a number in one place. */
 export const IDLE_LOCK_MS = 30 * 60 * 1000;
 
 export function emptyVaultState(): VaultState {
@@ -84,10 +67,6 @@ export function kindLabel(kind: VaultKind | null): string {
   return "No vault yet";
 }
 
-/**
- * The travel rule of §4.5, as the sentence the export flow shows. A password-wrapped vault may ride
- * inside a `.00agent`; a passkey-wrapped one cannot, and the honest answer is to re-wrap or re-enter.
- */
 export function travelNote(kind: VaultKind | null): string {
   if (kind === "passkey") {
     return "Your vault is held by this device's passkey, so it cannot travel. Re-wrap it under a password to carry it, or re-enter the keys on the far side.";
@@ -127,7 +106,6 @@ export interface CarryOffer {
   /** The tick is shown exactly when a password-wrapped vault exists to carry. */
   offered: boolean;
   label: string;
-  /** Non-null when there IS a vault but it cannot travel — §4.5's passkey rule, in one line. */
   reason: string | null;
 }
 
@@ -162,6 +140,110 @@ export function passwordProblem(password: string): string | null {
   if (!password) return "A password is required.";
   if (password.length < 8) return "At least 8 characters.";
   return null;
+}
+
+/**
+ * WHAT THIS PASSWORD COVERS, AND WHAT IT DOES NOT — the one sentence the gate owes a person before
+ * it asks for anything (QA 2026-09-11, B4).
+ *
+ * The vault holds SECRETS. The agent's files, its sessions and its memory are ordinary bytes in this
+ * origin's storage and nothing here encrypts them. A screen that does not say so reads as "the whole
+ * agent is behind this password", which is exactly what made one mistyped password feel like a lost
+ * agent — and it is not true, which is the reason `skipUnlock` can exist at all.
+ *
+ * A FUNCTION and not a const, since the languages landed: it is read on the gate, which is the first
+ * screen a person sees, and a const would fix it in English before a language file has landed.
+ */
+export function vaultScopeLine(): string {
+  return t("Your files, sessions and memory are not encrypted by this password; only your saved keys are.");
+}
+
+/** What the app says about itself while it runs with the vault left locked (state/vault.ts). */
+export function lockedSecretsLine(secretCount: number): string {
+  if (secretCount === 0) return "Your vault is locked. Nothing else is — your files, sessions and memory are open as usual.";
+  return `Your vault is locked, so the ${secretCount} sealed ${
+    secretCount === 1 ? "secret" : "secrets"
+  } cannot be spent — everything that does not need one still works.`;
+}
+
+/**
+ * THE ONLY HONEST THING A BROWSER CAN SAY ABOUT A PASSWORD IT NEVER STORES: how long it is.
+ *
+ * No entropy score, no green bar, no "strong": a meter that calls `Passw0rd!` strong because it has a
+ * symbol is a lie told with a colour, and this password has no recovery behind it. Length is the one
+ * property that is measured rather than guessed, so length is the one property that is reported.
+ */
+export function passwordStrengthLine(password: string): string {
+  const n = [...password].length;
+  if (n === 0) return "Length is the only thing measured here — nothing else about it is stored or scored.";
+  const chars = `${n} character${n === 1 ? "" : "s"}`;
+  if (n < 8) return `${chars} — ${8 - n} more before it can be used.`;
+  if (n < 16) return `${chars}. Longer is the only thing that makes it harder to guess.`;
+  return `${chars}. Length is no longer what limits it, and nothing here grades it further.`;
+}
+
+/**
+ * Why a CREATION cannot go ahead: the floor first, then the confirmation. One sentence at a time,
+ * because a form that lists two problems at once is answered by fixing neither.
+ *
+ * The second field exists because there is no way back (QA 2026-09-11, B4): "nobody can recover it,
+ * including us" and one unconfirmed typing of it were being shown on the same screen.
+ */
+export function createProblem(password: string, again: string): string | null {
+  const floor = passwordProblem(password);
+  if (floor) return floor;
+  if (!again) return "Type it a second time.";
+  if (password !== again) return "The two do not match.";
+  return null;
+}
+
+/**
+ * A wrong password, said plainly and COUNTED — there is no lockout, and pretending otherwise would be
+ * a threat this app cannot carry out. The count is this tab's, and dies with it.
+ */
+export function wrongPasswordLine(attempts: number): string {
+  if (attempts <= 1) return "That did not open it.";
+  return `That did not open it — ${attempts} tries. Nothing locks you out, and nothing about the password is stored.`;
+}
+
+// ── Adding a secret by hand ───────────────────────────────────────────────────────────────────────
+//
+// Until 2026-09-11 the ONLY writer into this vault was "Seal the key" on the BYOK card, so an SSH key
+// or an API token a person wanted their agent to spend had no road in at all (QA G5). The name rule
+// is the runtime's, not a new one: `${secret:NAME}` in packages/agent-runtime/src/secrets.ts matches
+// `[A-Za-z0-9_.:-]+`, and a name this form accepted but that placeholder could not carry would be a
+// secret that seals fine and can never be used.
+
+/** The characters `${secret:NAME}` can carry — the runtime's own placeholder class, spelled once. */
+export const SECRET_NAME_RE = /^[A-Za-z0-9_.:-]+$/;
+
+export function secretNameProblem(name: string, existing: readonly string[] = []): string | null {
+  const trimmed = name.trim();
+  if (!trimmed) return "A name is needed — the agent sees the name and never the value.";
+  if (!SECRET_NAME_RE.test(trimmed)) {
+    return "Letters, numbers and . _ : - only, with no spaces — that is what ${secret:NAME} can carry.";
+  }
+  if (existing.includes(trimmed)) return `There is already a secret called ${trimmed}. Forget that one first.`;
+  return null;
+}
+
+/** How the thing that was just sealed gets spent, shown beside the form rather than in a doc. */
+export function secretUsageLine(name: string): string {
+  return `Use it as \${secret:${name.trim() || "NAME"}} in a tool argument: the value is filled in as the tool runs, and never appears in the conversation.`;
+}
+
+/**
+ * ONE sentence about travel in the vault pane, instead of the two that read as opposites (QA R9:
+ * "your vault can travel if you tick…" one line above "backups and moves leave the vault behind
+ * unless you tick…"). Both were true; together they read as a contradiction, so the default and the
+ * exception are said in one breath, in that order.
+ */
+export function vaultTravelLine(kind: VaultKind | null): string {
+  if (kind === "passkey") return travelNote("passkey");
+  if (kind === "password") {
+    return "Backups and moves leave your vault behind unless you tick carry my secrets on the screen that makes them — ticked, it rides inside the file, encrypted twice.";
+  }
+  return "No secrets are stored yet, so nothing travels.";
 }
 
 /** The agent sees NAMES only; values resolve at use. This is what the settings list may show. */

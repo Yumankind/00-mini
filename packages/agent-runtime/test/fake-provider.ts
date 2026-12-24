@@ -48,6 +48,8 @@ export class FakeProvider implements ModelProvider {
       supportsTools?: boolean;
       /** What its rows declare as context. Absent = a catalogue that says nothing, like every cloud peer. */
       contextTokens?: number;
+      /** Rows that are NOT on this device — a cloud brain (Overblast, BYOK). Absent = local rows. */
+      cloud?: boolean;
     } = {},
   ) {}
 
@@ -66,7 +68,7 @@ export class FakeProvider implements ModelProvider {
       id: `${this.id}-${cls}`,
       label: `${this.id} ${cls}`,
       class: cls,
-      local: true,
+      local: !this.opts.cloud,
       supportsTools: this.opts.supportsTools ?? true,
       ...(this.opts.contextTokens === undefined ? {} : { contextTokens: this.opts.contextTokens }),
     }));
@@ -130,6 +132,8 @@ export class ChunkedProvider implements ModelProvider {
   private readonly callsByTurn = new Map<number, ToolCall[]>();
   /** Throw after this many chunks of the given turn (a stream that dies mid-answer). */
   private failAt?: { turn: number; afterChunks: number; error: unknown };
+  /** See `parsesCallsOutOfText`. */
+  private stripsText = false;
 
   constructor(
     readonly id: string,
@@ -138,6 +142,17 @@ export class ChunkedProvider implements ModelProvider {
 
   callsOnTurn(turn: number, calls: ToolCall[]): this {
     this.callsByTurn.set(turn, calls);
+    return this;
+  }
+
+  /**
+   * The PROMPT-TOOL FALLBACK's shape: what was streamed is the call's JSON, and the closing response
+   * has that JSON parsed OUT of the text — so the deltas said something and the final message says
+   * nothing. A local brain with no native function calling answers exactly like this, and it is the
+   * turn that left raw JSON in the bubble (QA 2026-09-11, B3).
+   */
+  parsesCallsOutOfText(): this {
+    this.stripsText = true;
     return this;
   }
 
@@ -178,7 +193,11 @@ export class ChunkedProvider implements ModelProvider {
       response: {
         // The closing response repeats the text, as a real SSE `done` does. The loop must prefer
         // what it accumulated, so a test that changes this string would catch a double-append.
-        message: { role: "assistant", content: pieces.join(""), ...(calls.length ? { toolCalls: calls } : {}) },
+        message: {
+          role: "assistant",
+          content: this.stripsText ? "" : pieces.join(""),
+          ...(calls.length ? { toolCalls: calls } : {}),
+        },
         finishReason: calls.length ? "tool_calls" : "stop",
       },
     };

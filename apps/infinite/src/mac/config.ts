@@ -7,13 +7,6 @@
  * and poll to a 404 for a day). A browser has no account registry to derive it from, so it is written
  * here once, and it is written as THE SAME ORIGIN the engine derives.
  *
- * WHERE THE VALUE COMES FROM, exactly: `apps/00d/src/overblast-client.ts` has
- * `DEFAULT_BASE = "https://brain.deployd.network/v1"`, and `relayFor()` in
- * `apps/00d/src/mobile-connect-client.ts` calls `new URL(overblastBaseUrl()).origin` — so the Mac and
- * the phone both speak to `https://brain.deployd.network`. Until 2026-09-10 this file said
- * `https://api.overblast.com`, a host that does not resolve: both directions of §8.4/§8.5 failed as a
- * bare network error with nothing on screen to explain it (gap audit A1). Changing the engine's
- * default means changing this line, and nothing else in this app.
  */
 
 /** The origin the engine derives, written down. Overridden by `VITE_RELAY_ORIGIN` (see `.env.example`). */

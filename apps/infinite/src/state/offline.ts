@@ -1,6 +1,4 @@
 /**
- * The one place the app knows whether it is online — docs/HANDOFF-infinite-agent.md §4.4.
- *
  * Nothing touches `window` at module scope: `startOffline()` is called once from the app's mount, so
  * this module imports cleanly in a node test and the reducer it wraps stays the thing under test.
  */

@@ -70,6 +70,26 @@ export function buildTree(files: WalkedFile[], root = ""): TreeNode[] {
   return sortTree(top);
 }
 
+/**
+ * SHOULD THE TREE BE WALKED AGAIN BEFORE SOMETHING READS IT — the palette's question, asked purely.
+ *
+ * ⌘K promised "Search commands and files…" and found no file until the workspace panel had been
+ * opened once (QA 2026-09-11, G2): `refreshFiles()` was called from the two panes that draw a tree
+ * and from nowhere else, so on a fresh load the palette searched an empty array and said "Nothing
+ * matches". Anything that SEARCHES the tree without drawing it has to be able to ask for it, and the
+ * rule is the same one a cache has: empty is stale, and so is old.
+ *
+ * `loadedAt` of 0 means "never walked". The default window is a minute, which is long enough that
+ * opening the palette four times in a row costs one walk and short enough that a file the agent
+ * wrote while the panel was closed is findable by the time a person goes looking for it — and
+ * `watchFileChanges()` keeps the tree current whenever anything is actually writing.
+ */
+export function treeIsStale(nodeCount: number, loadedAt: number, now: number, windowMs = 60_000): boolean {
+  if (nodeCount === 0) return true;
+  if (loadedAt <= 0) return true;
+  return now - loadedAt >= windowMs;
+}
+
 /** Folders first, then files, each alphabetical — the order every file pane in 00 uses. */
 export function sortTree(nodes: TreeNode[]): TreeNode[] {
   const sorted = [...nodes].sort((a, b) => {

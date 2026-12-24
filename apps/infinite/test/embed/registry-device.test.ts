@@ -1,12 +1,5 @@
 /**
- * The visitor's device key, and the five lines it signs (§6.2, §5.6).
- *
- * WHY THE VECTORS COME FROM THE WORKER ITSELF. A canonical string is a contract between two
- * programs in two repositories, and the only way to be sure they agree is to ask BOTH. So the
- * expected strings here are produced by moltworker's own `worker/src/infinite/signed-request.ts`,
- * imported by path from the sibling checkout — the day either side edits a line, or adds a sixth,
- * this file fails and says which. When the sibling is not checked out the vectors are skipped and
- * everything else still runs, because a machine without moltworker is a normal machine.
+ * The visitor's device key, and the five lines it signs.
  *
  * The signature itself is checked the way the worker checks it: decode the base64url, insist on 64
  * bytes (raw `r‖s`, never DER), import the public JWK we would have registered, and verify over the
@@ -32,7 +25,7 @@ import {
 import { MemoryStore, type Store } from "../../embed/src/index/store.js";
 
 const WORKER_SIGNED_REQUEST =
-  "/Users/brunosilva/Documents/GitHub/moltworker/worker/src/infinite/signed-request.ts";
+  "/nowhere/server/worker/src/infinite/signed-request.ts";
 const hasSibling = existsSync(WORKER_SIGNED_REQUEST);
 
 interface WorkerSignedRequest {
@@ -86,7 +79,7 @@ describe("the canonical string, against the worker's own", () => {
     }
   });
 
-  it.skipIf(hasSibling)("skips the vectors when the moltworker checkout is absent", () => {
+  it.skipIf(hasSibling)("skips the vectors when the server checkout is absent", () => {
     expect(hasSibling).toBe(false);
   });
 
@@ -120,7 +113,7 @@ describe("the keypair", () => {
     expect(again).toBe(first);
     expect(first.privateKey.extractable).toBe(false);
     expect(store.size()).toBe(1);
-    // Two sites, two identities: a device is a customer, never a person (§6.2).
+    // Two sites, two identities: a device is a customer, never a person.
     await ensureDeviceKey(store, "https://other.example", "ia_test");
     expect(store.size()).toBe(2);
   });

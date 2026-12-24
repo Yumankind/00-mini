@@ -22,6 +22,7 @@ import { describe, expect, it, vi, afterEach } from "vitest";
 import {
   GEMMA_4_E2B_ONNX_FILES,
   GEMMA_4_E2B_ONNX_PROBE_FILE,
+  GRANITE_4_1B_ONNX_FILES,
   LOCAL_MODEL_CATALOG,
   ONNX_DEFAULT_WASM_PATH,
   TRANSFORMERS_CATALOG,
@@ -55,7 +56,7 @@ import type {
   TransformersProgress,
 } from "../src/transformers.js";
 import { LITERT_CATALOG, LLAMA_3_2, MIT } from "../src/litert.js";
-import { offeredOn } from "../src/types.js";
+import { modelRole, offeredOn, toolMode } from "../src/types.js";
 import { collect } from "./helpers.js";
 
 /**
@@ -68,6 +69,11 @@ const packageDir = resolve(dirname(fileURLToPath(import.meta.url)), "../node_mod
 const installed = JSON.parse(readFileSync(join(packageDir, "package.json"), "utf8")) as { version: string; dependencies: Record<string, string> };
 
 const BASE = "https://models.example/onnx";
+
+/** A row by id, since the catalogue's ORDER changed on 2026-09-17 (the agent rows lead it now). */
+const row = (id: string) => TRANSFORMERS_CATALOG.find((r) => r.id === id)!;
+/** What a provider with no `modelId` loads, which is what every progress test below is about. */
+const DEFAULT_ROW = () => row(TRANSFORMERS_DEFAULT_MODEL_ID);
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -223,6 +229,9 @@ function fakeLibrary(
     {
       apply_chat_template(messages: TransformersChatMessage[], options: Record<string, unknown> = {}) {
         lib.templated.push({ messages, options });
+        // LIKE THE REAL ONE: a tokenizer's `apply_chat_template` answers token ids unless it is asked
+        // for text. The provider forgot to ask on 2026-09-17 and handed the model an empty prompt.
+        if (options.tokenize !== false) return [1, 2, 3];
         return messages
           .map((m) => {
             const body =
@@ -396,8 +405,10 @@ describe("what the installed library actually is", () => {
 // ── The catalogue ────────────────────────────────────────────────────────────────────────────────
 
 describe("the catalogue", () => {
-  it("offers six rows: the Gemma vision row, three Qwen3.5 and two text models", () => {
+  it("offers eight rows, the two that call tools first, then the Gemma vision row and the rest", () => {
     expect(TRANSFORMERS_CATALOG.map((r) => r.id)).toEqual([
+      "granite-4.0-1b-onnx-q4",
+      "granite-4.0-350m-onnx-fp16",
       "gemma-4-E2B-it-onnx-q4f16",
       "qwen3.5-0.8B-onnx-q4f16",
       "qwen3.5-2B-onnx-q4f16",
@@ -405,8 +416,8 @@ describe("the catalogue", () => {
       "phi-4-mini-instruct-onnx-q4f16",
       "llama-3.2-3B-instruct-onnx-q4f16",
     ]);
-    const row = TRANSFORMERS_CATALOG[0]!;
-    expect(row).toMatchObject({
+    const vision = row("gemma-4-E2B-it-onnx-q4f16");
+    expect(vision).toMatchObject({
       id: "gemma-4-E2B-it-onnx-q4f16",
       label: "Gemma 4 E2B · vision (ONNX)",
       class: "small",
@@ -421,24 +432,115 @@ describe("the catalogue", () => {
       dtype: "q4f16",
       family: "gemma",
     });
-    expect(row.license.id).toBe("apache-2.0");
+    expect(vision.license.id).toBe("apache-2.0");
     // Apache-2.0 carries no use restrictions to show first, unlike the Gemma-terms rows.
-    expect(row.license.useRestrictionsUrl).toBeUndefined();
-    expect(row.id).toBe(TRANSFORMERS_DEFAULT_MODEL_ID);
+    expect(vision.license.useRestrictionsUrl).toBeUndefined();
+    // STILL what a provider with no `modelId` loads, and no longer the first row: "what does a
+    // provider with no instructions load" and "what does a first visit download" are two questions.
+    expect(vision.id).toBe(TRANSFORMERS_DEFAULT_MODEL_ID);
+  });
+
+  /**
+   * *"offer brains that work (tool calling, vision preferably), so we don't offer a brain that is not
+   * good enough"*. Every number here was read from the Hub on that day: the sizes and the LFS hashes
+   * from the models API, the window from each repo's own `config.json`, the licence from the export
+   * and from `ibm-granite/granite-4.0-<size>` beneath it.
+   */
+  it("pins the two Granite rows, which are the only local rows that call a tool natively", () => {
+    expect(row("granite-4.0-1b-onnx-q4")).toMatchObject({
+      label: "Granite 4.0 1B · tools (ONNX)",
+      class: "strong",
+      local: true,
+      supportsTools: true,
+      tools: "native",
+      // THE STRONG BRAIN A FIRST VISIT DOWNLOADS, at the one quantisation of it that answers on this
+      // runtime: q4f16 crashes ONNX Runtime's GroupQueryAttention kernel, fp16 overflows to `!!!!`
+      // on 4.2.0 and on 4.3.0, and q4 answered in 3.3 s (all measured 2026-09-17).
+      agentDefault: true,
+      vision: false,
+      contextTokens: 4096,
+      vramMb: 2500,
+      runtime: "transformers",
+      family: "granite",
+      dtype: "q4",
+      assetFile: "granite-4.0-1b-ONNX-web",
+      repo: "onnx-community/granite-4.0-1b-ONNX-web",
+      revision: "b5b6a8c3c6073b2e8c72576416ad961382f24f47",
+      probeFile: "onnx/model_q4.onnx_data",
+      hosts: ["browser-desktop"],
+    });
+    expect(row("granite-4.0-1b-onnx-q4").hidden).toBeUndefined();
+    expect(offeredOn(row("granite-4.0-1b-onnx-q4"), "browser-desktop")).toBe(true);
+    expect(row("granite-4.0-350m-onnx-fp16")).toMatchObject({
+      label: "Granite 4.0 350M · tools (ONNX)",
+      class: "small",
+      tools: "native",
+      // Offered, and not the marked default: the 1B beside it is the strong brain, and this is what
+      // `agentRow` falls back to where 1.79 GB will not go.
+      vision: false,
+      contextTokens: 4096,
+      vramMb: 1000,
+      dtype: "fp16",
+      revision: "25ed491901f51273649619f51e89f1b77f720bc0",
+      assetFile: "granite-4.0-350m-ONNX-web",
+    });
+    // 1.25 GB and 355 MB, as the sums of their own file lists.
+    expect(row("granite-4.0-1b-onnx-q4").sizeBytes).toBe(GRANITE_4_1B_ONNX_FILES.reduce((n, f) => n + f.bytes, 0));
+    expect(row("granite-4.0-1b-onnx-q4").sizeBytes).toBe(1_785_699_516);
+    expect(row("granite-4.0-350m-onnx-fp16").sizeBytes).toBe(713_321_110);
+    // Apache-2.0 on both, so nothing has to be shown before the download.
+    for (const id of ["granite-4.0-1b-onnx-q4", "granite-4.0-350m-onnx-fp16"]) {
+      expect(row(id).license.id, id).toBe("apache-2.0");
+      expect(row(id).license.useRestrictionsUrl, id).toBeUndefined();
+    }
+    // Offered, and not the marked default: exactly one row in the catalogue carries that.
+    expect(row("granite-4.0-350m-onnx-fp16").agentDefault).toBeUndefined();
+    expect(row("granite-4.0-350m-onnx-fp16").hidden).toBeUndefined();
+    // The same template to the byte in both repos, which is why one parser reads both.
+    const template = (id: string) => row(id).files.find((f) => f.file === "chat_template.jinja")!;
+    expect(template("granite-4.0-1b-onnx-q4")).toEqual(template("granite-4.0-350m-onnx-fp16"));
+  });
+
+  it("names exactly one row in the whole local catalogue as the brain a first visit downloads", () => {
+    const marked = LOCAL_MODEL_CATALOG.filter((r) => r.agentDefault);
+    expect(marked.map((r) => r.id)).toEqual(["granite-4.0-1b-onnx-q4"]);
+    // A marked row must be able to do the thing it is marked for, must be offered somewhere, and
+    // must not be one nobody is offered at all: a withdrawn default is a default that never happens.
+    expect(toolMode(marked[0]!)).toBe("native");
+    expect(marked[0]!.hidden).toBeUndefined();
+    expect(offeredOn(marked[0]!, "browser-desktop")).toBe(true);
+  });
+
+  it("says what each row is GOOD FOR, derived rather than stored", () => {
+    expect(TRANSFORMERS_CATALOG.map((r) => modelRole(r))).toEqual([
+      "agent",
+      "agent",
+      "vision",
+      "vision",
+      "vision",
+      "vision",
+      "chat",
+      "chat",
+    ]);
+    // A row that gains native tools becomes an agent row by gaining them: nothing else to keep in step.
+    expect(modelRole({ supportsTools: true, vision: true, tools: "native" })).toBe("agent");
+    expect(modelRole({ supportsTools: false })).toBe("chat");
   });
 
   it("says out loud what the row costs, because both halves are surprising", () => {
-    const note = TRANSFORMERS_CATALOG[0]!.note ?? "";
+    const note = row("gemma-4-E2B-it-onnx-q4f16").note ?? "";
     expect(note).toContain("Sees pictures");
     expect(note).toContain("slower than LiteRT");
-    expect(note).toContain("does not resume");
+    // It DOES resume since 2026-09-12 — `prefetchToCache` streams the files in slices with a `Range`
+    // header, so the sentence the rows carried for a day is the opposite of what they carry now.
+    expect(note).toContain("resumes where it stopped");
     // Measured, not guessed: a 3.0 GB Cache Storage quota refused the two 1.5 GB files on 2026-09-11.
     expect(note).toContain("3.4 GB of browser storage");
   });
 
   it("adds its file list up to the row's own sizeBytes, which is the download bar's denominator", () => {
     const sum = GEMMA_4_E2B_ONNX_FILES.reduce((n, f) => n + f.bytes, 0);
-    expect(TRANSFORMERS_CATALOG[0]!.sizeBytes).toBe(sum);
+    expect(row("gemma-4-E2B-it-onnx-q4f16").sizeBytes).toBe(sum);
     expect(sum).toBe(3_401_448_652);
   });
 
@@ -468,9 +570,15 @@ describe("the catalogue", () => {
     // None of them runs on the Mac engine or a headless install: those hosts serve their own models.
     expect(TRANSFORMERS_CATALOG.some((r) => offeredOn(r, "mac") || offeredOn(r, "headless"))).toBe(false);
     // The old VRAM filter still exists and still answers about MEMORY rather than about a device.
-    expect(transformersCatalogFor({ maxVramMb: 2000 }).map((r) => r.id)).toEqual(["qwen3.5-0.8B-onnx-q4f16"]);
+    // The 1B row is not in this list: 2,500 MB of estimated working set against the 2,000 asked for.
+    // The small agent row and the small vision row are what is under it.
+    expect(transformersCatalogFor({ maxVramMb: 2000 }).map((r) => r.id)).toEqual([
+      "granite-4.0-350m-onnx-fp16",
+      "qwen3.5-0.8B-onnx-q4f16",
+    ]);
     expect(transformersCatalogFor({ host: "browser-phone" }).map((r) => r.id)).toEqual(["qwen3.5-0.8B-onnx-q4f16"]);
-    expect(transformersCatalogFor()).toHaveLength(6);
+    expect(TRANSFORMERS_CATALOG).toHaveLength(8);
+    expect(transformersCatalogFor()).toHaveLength(8);
   });
 
   it("lists the files each row's own load fetches, hashed, and adds them up to its sizeBytes", () => {
@@ -478,6 +586,10 @@ describe("the catalogue", () => {
     // in each repo's `config.json` decides how many `_data` chunks a graph has — one for the small
     // Qwen rows, two for the 4B decoder and both text rows.
     const counts: Record<string, number> = {
+      // Both Granite rows are `DecoderOnly` with ONE graph, and one external-data chunk each at the
+      // dtypes they ship at: five text files and two graph files apiece.
+      "granite-4.0-1b-onnx-q4": 7,
+      "granite-4.0-350m-onnx-fp16": 7,
       "gemma-4-E2B-it-onnx-q4f16": 15,
       "qwen3.5-0.8B-onnx-q4f16": 13,
       "qwen3.5-2B-onnx-q4f16": 13,
@@ -497,12 +609,17 @@ describe("the catalogue", () => {
       // A repo id that is also the mirror's directory, and the directory the picker joins on.
       expect(row.repo.endsWith(`/${row.assetFile}`), row.id).toBe(true);
       expect(row.revision, row.id).toMatch(/^[0-9a-f]{40}$/);
-      expect(row.dtype, row.id).toBe("q4f16");
+      // q4f16 everywhere but the two Granite rows, which do not RUN at q4f16 (the file list's header
+      // has the two failures, measured 2026-09-17). The dtype is in the id, so the two agree.
+      expect(row.dtype, row.id).toBe(row.id.startsWith("granite-4.0-1b") ? "q4" : row.id.startsWith("granite-") ? "fp16" : "q4f16");
+      expect(row.id.endsWith(row.dtype), row.id).toBe(true);
       // 4096: the prefill measurements in the catalogue's header, not the weights' limit.
       expect(row.contextTokens, row.id).toBe(4096);
     }
     // The exact totals, so a byte that changes anywhere shows up here rather than in a download bar.
-    expect(TRANSFORMERS_CATALOG.map((r) => r.sizeBytes)).toEqual([3_401_448_652, 666_085_872, 1_600_200_215, 3_019_398_759, 2_564_860_424, 2_419_252_013]);
+    expect(TRANSFORMERS_CATALOG.map((r) => r.sizeBytes)).toEqual([
+      1_785_699_516, 713_321_110, 3_401_448_652, 666_085_872, 1_600_200_215, 3_019_398_759, 2_564_860_424, 2_419_252_013,
+    ]);
   });
 
   it("names each row's licence where the Hub declares it, and carries Llama's extra obligation", () => {
@@ -527,7 +644,16 @@ describe("the catalogue", () => {
   });
 
   it("says which family each row's own chat template speaks, for the cut and nothing else", () => {
-    expect(TRANSFORMERS_CATALOG.map((r) => r.family)).toEqual(["gemma", "chatml", "chatml", "chatml", "phi", "llama3"]);
+    expect(TRANSFORMERS_CATALOG.map((r) => r.family)).toEqual([
+      "granite",
+      "granite",
+      "gemma",
+      "chatml",
+      "chatml",
+      "chatml",
+      "phi",
+      "llama3",
+    ]);
   });
 
   it("tells the sighted rows from the text ones, and only Gemma 4 pays for an audio encoder", () => {
@@ -547,6 +673,44 @@ describe("the catalogue", () => {
     }
   });
 
+  /**
+   * THE PICKER'S SHAPE, ACROSS ALL THREE RUNTIMES (2026-09-17).
+   *
+   */
+  it("gives the picker two tiers and three roles, with the Gemma 3 rows still withdrawn", () => {
+    const offered = LOCAL_MODEL_CATALOG.filter((r) => !r.hidden);
+    const byRole = (want: string) => offered.filter((r) => modelRole(r) === want).map((r) => r.id);
+    // The rows that can do the work: both Granite, and nothing else anywhere in the list.
+    expect(byRole("agent")).toEqual(["granite-4.0-1b-onnx-q4", "granite-4.0-350m-onnx-fp16"]);
+    // The rows that can be shown a picture: LiteRT's Gemma 3n pair, and the four ONNX vision rows.
+    expect(byRole("vision")).toEqual([
+      "gemma-3n-E2B-it-int4-Web",
+      "gemma-3n-E4B-it-int4-Web",
+      "gemma-4-E2B-it-onnx-q4f16",
+      "qwen3.5-0.8B-onnx-q4f16",
+      "qwen3.5-2B-onnx-q4f16",
+      "qwen3.5-4B-onnx-q4f16",
+    ]);
+    // And Gemma 4 E2B stays what it has been all along: the brain you talk to.
+    expect(byRole("chat")).toContain("gemma-4-E2B-it-web");
+    expect(modelRole(LITERT_CATALOG.find((r) => r.id === "gemma-4-E2B-it-web")!)).toBe("chat");
+    // The vision row of the LiteRT catalogue, which is the one the ruling names.
+    expect(modelRole(LITERT_CATALOG.find((r) => r.id === "gemma-3n-E4B-it-int4-Web")!)).toBe("vision");
+    // Withdrawn since 2026-09-12, kept, and still withdrawn. Nothing else is: the Granite 1B was
+    // hidden for an hour on 2026-09-17, between the fp16 run that overflowed and the q4 run that
+    // answered, and it is offered again at the dtype that works.
+    expect(LOCAL_MODEL_CATALOG.filter((r) => r.hidden).map((r) => r.id)).toEqual([
+      "gemma3-270m-it-q4_0-web",
+      "gemma3-1b-it-int4-web",
+    ]);
+    for (const id of ["gemma3-270m-it-q4_0-web", "gemma3-1b-it-int4-web"]) {
+      expect(offeredOn(LOCAL_MODEL_CATALOG.find((r) => r.id === id)!, "browser-desktop"), id).toBe(false);
+      expect(offeredOn(LOCAL_MODEL_CATALOG.find((r) => r.id === id)!, "browser-phone"), id).toBe(false);
+    }
+    // Two tiers, still: no third word crept in with the roles.
+    expect([...new Set(LOCAL_MODEL_CATALOG.map((r) => r.class))].sort()).toEqual(["small", "strong"]);
+  });
+
   it("joins the LiteRT rows into one list for the picker, LiteRT first", () => {
     expect(LOCAL_MODEL_CATALOG).toHaveLength(LITERT_CATALOG.length + TRANSFORMERS_CATALOG.length);
     expect(LOCAL_MODEL_CATALOG.slice(0, LITERT_CATALOG.length)).toEqual(LITERT_CATALOG);
@@ -555,9 +719,19 @@ describe("the catalogue", () => {
     for (const row of LITERT_CATALOG) expect(row.runtime).toBeUndefined();
   });
 
-  it("takes the prompt fallback, and says the native road exists", () => {
+  it("takes the prompt fallback on every row but the two that have a road of their own", () => {
+    // The DEFAULT a row falls back to is unchanged, and so is every row written before 2026-09-17.
     expect(TRANSFORMERS_NATIVE_TOOLS).toBe(false);
     expect(provider().p.usesFallbackTools).toBe(true);
+    expect(provider().p.nativeTools).toBe(false);
+    for (const model of TRANSFORMERS_CATALOG) {
+      const expected = model.id.startsWith("granite-");
+      expect(toolMode(model), model.id).toBe(expected ? "native" : "prompt");
+      expect(provider({ modelId: model.id }).p.nativeTools, model.id).toBe(expected);
+      expect(provider({ modelId: model.id }).p.usesFallbackTools, model.id).toBe(!expected);
+    }
+    // And a row that is in no catalogue can still be told which road it takes.
+    expect(provider({ modelId: "x", repo: "o/m", nativeTools: true }).p.usesFallbackTools).toBe(false);
   });
 });
 
@@ -576,6 +750,28 @@ describe("where the files come from", () => {
     expect(pathTemplateFor("https://hf.co")).toBe(TRANSFORMERS_HUB_PATH_TEMPLATE);
     expect(transformersFileUrl(TRANSFORMERS_HUB_HOST, "org/model", "abc123", "config.json")).toBe(
       "https://huggingface.co/org/model/resolve/abc123/config.json",
+    );
+  });
+
+  /**
+   * THE ROAD A ROW TAKES BEFORE THE MIRROR HAS IT (2026-09-17).
+   *
+   * A new row cannot be tried on the mirror until somebody has published it, and publishing three
+   * quarters of a gigabyte to check whether a model can call a tool is the wrong order. Pointing
+   * `VITE_ONNX_MODEL_BASE` at the Hub is the whole of the setting: `pathTemplateFor` switches the
+   * layout on its own, and the row's pinned revision goes into the URL. This asserts the exact URL a
+   * Granite load fetches on that road, because "it should work" is how an afternoon of 404s starts.
+   */
+  it("loads a row straight from the Hub when the base IS the Hub, at the revision the row pins", () => {
+    const granite = row("granite-4.0-1b-onnx-q4");
+    const p = new TransformersProvider({ modelBaseUrl: TRANSFORMERS_HUB_HOST, modelId: granite.id });
+    expect(p.pathTemplate).toBe(TRANSFORMERS_HUB_PATH_TEMPLATE);
+    expect(p.fileUrl(granite.probeFile)).toBe(
+      "https://huggingface.co/onnx-community/granite-4.0-1b-ONNX-web/resolve/b5b6a8c3c6073b2e8c72576416ad961382f24f47/onnx/model_q4.onnx_data",
+    );
+    // And the mirror's own layout for the same row, which is what a published deploy serves.
+    expect(transformersFileUrl("https://dl.0-0.chat/onnx", granite.repo, granite.revision, "config.json")).toBe(
+      "https://dl.0-0.chat/onnx/onnx-community/granite-4.0-1b-ONNX-web/config.json",
     );
   });
 
@@ -615,7 +811,7 @@ describe("readiness", () => {
     expect(lib.loads).toEqual([]);
   });
 
-  it("names the size and the no-resume caveat when nothing is on the device", async () => {
+  it("names the size and the resume promise when nothing is on the device", async () => {
     withWebGpu();
     const { p } = provider();
     const readiness = await p.readiness();
@@ -623,7 +819,7 @@ describe("readiness", () => {
     if (readiness.ready) return;
     expect(readiness.reason).toBe("download");
     expect(readiness.detail).toContain("3.4 GB");
-    expect(readiness.detail).toContain("does not resume");
+    expect(readiness.detail).toContain("resumes where it stopped");
   });
 
   it("is ready when the decoder's data file is already in OUR cache, under the library's own key", async () => {
@@ -659,7 +855,7 @@ describe("readiness", () => {
     // Held open: the callback is in hand and the sessions are not built yet, which is the state every
     // assertion below is about.
     await lib.modelStarted;
-    const total = TRANSFORMERS_CATALOG[0]!.sizeBytes;
+    const total = DEFAULT_ROW().sizeBytes;
     lib.emit({ status: "progress", name: "x", file: "a", progress: 50, loaded: total / 2, total: total / 2 });
     let readiness = await p.readiness();
     expect(readiness.ready).toBe(false);
@@ -690,7 +886,7 @@ describe("readiness", () => {
     lib.emit({ status: "progress", name: "x", file: "b", progress: 10, loaded: 1_000, total: 10_000 });
     expect(seen).toHaveLength(2);
     expect(seen[0]).toBeLessThan(seen[1]!);
-    expect(seen[1]).toBeCloseTo(2_000 / TRANSFORMERS_CATALOG[0]!.sizeBytes, 12);
+    expect(seen[1]).toBeCloseTo(2_000 / DEFAULT_ROW().sizeBytes, 12);
     lib.release();
     await loading;
   });
@@ -724,7 +920,7 @@ describe("readiness", () => {
     const { p } = provider({}, lib);
     const loading = p.load();
     await lib.modelStarted;
-    const total = TRANSFORMERS_CATALOG[0]!.sizeBytes;
+    const total = DEFAULT_ROW().sizeBytes;
     const small = 19_481_894;
     lib.emit({ status: "progress", name: "x", file: "tokenizer.json", progress: 100, loaded: small, total: small });
     lib.emit({ status: "progress", name: "x", file: "decoder.onnx_data", progress: 100, loaded: total - small, total: total - small });
@@ -813,7 +1009,7 @@ describe("the library's global env", () => {
     await p.load();
     expect(lib.loads).toHaveLength(2);
     expect(lib.loads[0]).toMatchObject({ repo: "onnx-community/gemma-4-E2B-it-ONNX" });
-    expect(lib.loads[1]!.options).toMatchObject({ device: "webgpu", dtype: "q4f16", revision: TRANSFORMERS_CATALOG[0]!.revision });
+    expect(lib.loads[1]!.options).toMatchObject({ device: "webgpu", dtype: "q4f16", revision: DEFAULT_ROW().revision });
   });
 
   it("refuses to load at all without WebGPU, with the provider's own words", async () => {
@@ -937,6 +1133,125 @@ describe("the prompt and the pictures", () => {
     expect(second.lib.templated[0]!.messages[0]!.content).toContain("read_file(path: string)");
     // 8192 is under FALLBACK_SCHEMAS_MIN_CONTEXT, so signatures and not raw schemas.
     expect(second.lib.templated[0]!.messages[0]!.content).not.toContain("arguments schema");
+  });
+
+  // ── THE NATIVE ROAD (2026-09-17) ──────────────────────────────────────────────────────────────
+
+  /**
+   * A GRANITE TURN, end to end, against the fake library.
+   *
+   * What is being pinned is the WIRE this provider builds when a row says `tools: "native"`: the
+   * declarations reach the template as `tools` (which is what `apply_chat_template` forwards into
+   * the repo's Jinja), the prose instruction is not written, and a tool result goes back as a `tool`
+   * turn rather than as a sentence in a user turn. Get any of the three wrong and the model is told
+   * about its tools in a shape it was never trained on.
+   */
+  const GRANITE = { modelId: "granite-4.0-1b-onnx-q4" };
+  const READ_TOOL = {
+    name: "read_file",
+    description: "Read a file.",
+    parameters: { type: "object", properties: { path: { type: "string" } }, required: ["path"] },
+  };
+
+  it("asks the tokenizer's template for TEXT, and encodes that text, on the road with no processor", async () => {
+    // Granite 4.0 1B, 2026-09-17: the tokenizer's template answered token ids, `encode` tokenised
+    // those, and ONNX Runtime was handed an input of shape [1, 0]. The fake above answers ids too
+    // unless it is asked for text, so this pins the ask.
+    withWebGpu();
+    const { p, lib } = provider(GRANITE);
+    await p.chat({ messages: [{ role: "user", content: "hi" }] });
+    const asked = lib.templated.at(-1)!;
+    expect(asked.options.tokenize).toBe(false);
+    const encoded = lib.processed.at(-1)!;
+    expect(typeof encoded.prompt).toBe("string");
+    expect(encoded.prompt).toContain("<user>hi");
+  });
+
+  it("hands a native row's tools to the template instead of describing them in prose", async () => {
+    withWebGpu();
+    const { p, lib } = provider(GRANITE);
+    await p.chat({ messages: [{ role: "system", content: "you are Zero" }, HELLO], tools: [READ_TOOL] });
+    // The declarations, in the OpenAI function shape the template's `tojson` writes into `<tools>`.
+    expect(lib.templated[0]!.options.tools).toEqual([
+      { type: "function", function: { name: "read_file", description: "Read a file.", parameters: READ_TOOL.parameters } },
+    ]);
+    // And the system turn is the person's own, untouched: no second description of the same tools.
+    expect(lib.templated[0]!.messages[0]!.content).toBe("you are Zero");
+    expect(String(lib.templated[0]!.messages[0]!.content)).not.toContain("To use a tool");
+  });
+
+  it("keeps the tool role and replays a call as the template reads one", async () => {
+    withWebGpu();
+    const { p, lib } = provider(GRANITE);
+    await p.chat({
+      messages: [
+        HELLO,
+        { role: "assistant", content: "", toolCalls: [{ id: "c1", name: "read_file", arguments: { path: "a.txt" } }] },
+        { role: "tool", content: "contents", toolCallId: "c1", name: "read_file" },
+      ],
+      tools: [READ_TOOL],
+    });
+    const turns = lib.templated[0]!.messages;
+    expect(turns.map((m) => m.role)).toEqual(["user", "assistant", "tool"]);
+    expect(turns[1]!.tool_calls).toEqual([{ type: "function", function: { name: "read_file", arguments: { path: "a.txt" } } }]);
+    // The result is the result, not "Result of read_file: …" wrapped in a user turn.
+    expect(turns[2]!.content).toBe("contents");
+  });
+
+  it("asks the template for nothing when no tools were offered, on either road", async () => {
+    withWebGpu();
+    const { p, lib } = provider(GRANITE);
+    await p.chat({ messages: [HELLO] });
+    expect(lib.templated[0]!.options.tools).toBeUndefined();
+    const fallback = provider();
+    await fallback.p.chat({ messages: [HELLO], tools: [READ_TOOL] });
+    expect(fallback.lib.templated[0]!.options.tools).toBeUndefined();
+  });
+
+  /**
+   * THE RECORDED SAMPLE. This is the shape `granite-4.0-1b-ONNX-web`'s own `chat_template.jinja`
+   * teaches the model, tag for tag, so a change to the parser that stops reading it is a change that
+   * stops the agent loop working on the row the first visit downloads.
+   */
+  it("reads the `<tool_call>` a Granite answer carries, and keeps the sentence around it", async () => {
+    withWebGpu();
+    const pieces = [
+      "I will write the identity file.\n",
+      "<tool_call>\n",
+      '{"name": "write", "arguments": {"path": "AGENT.md", "content": "# 00"}}',
+      "\n</tool_call>",
+    ];
+    const { p } = provider(GRANITE, fakeLibrary(pieces));
+    const answer = await p.chat({ messages: [HELLO], tools: [READ_TOOL] });
+    expect(answer.finishReason).toBe("tool_calls");
+    expect(answer.message.toolCalls).toEqual([
+      { id: "call_0", name: "write", arguments: { path: "AGENT.md", content: "# 00" } },
+    ]);
+    expect(answer.message.content).toBe("I will write the identity file.");
+  });
+
+  it("gives a native row the fallback parser as a second chance, never as the first", async () => {
+    withWebGpu();
+    // No tag anywhere: a model that answered in the prompt-taught shape is still answering.
+    const { p } = provider(GRANITE, fakeLibrary(['Fine. {"tool_call": {"name": "read_file", "arguments": {"path": "a.txt"}}}']));
+    const answer = await p.chat({ messages: [HELLO], tools: [READ_TOOL] });
+    expect(answer.message.toolCalls).toEqual([{ id: "call_0", name: "read_file", arguments: { path: "a.txt" } }]);
+    // And with a tag present, the tag is what is read: the object in the prose stays prose.
+    const tagged = provider(
+      GRANITE,
+      fakeLibrary(['Not this one: {"name": "read_file", "arguments": {"path": "wrong.txt"}}\n<tool_call>{"name": "read_file", "arguments": {"path": "right.txt"}}</tool_call>']),
+    );
+    const second = await tagged.p.chat({ messages: [HELLO], tools: [READ_TOOL] });
+    expect(second.message.toolCalls?.map((c) => c.arguments.path)).toEqual(["right.txt"]);
+  });
+
+  it("streams a native call as a `tool_call` chunk, like every other road", async () => {
+    withWebGpu();
+    const { p } = provider(GRANITE, fakeLibrary(["ok\n", '<tool_call>{"name": "read_file", "arguments": {"path": "a.txt"}}</tool_call>']));
+    const chunks = await collect(p.stream({ messages: [HELLO], tools: [READ_TOOL] }));
+    const calls = chunks.filter((c) => c.type === "tool_call");
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatchObject({ call: { name: "read_file", arguments: { path: "a.txt" } } });
   });
 
   it("is greedy unless a temperature is asked for, and then uses the card's sampling numbers", async () => {
@@ -1152,7 +1467,7 @@ describe("a text row loads through the tokenizer, not a processor", () => {
     withWebGpu();
     const { p, lib } = textRow();
     await p.chat({ messages: [{ role: "user", content: "hi" }] });
-    expect(lib.templated[0]?.options).toEqual({ enable_thinking: false, add_generation_prompt: true });
+    expect(lib.templated[0]?.options).toEqual({ enable_thinking: false, add_generation_prompt: true, tokenize: false });
     // No `{ type: "image" }` placeholder anywhere: a text row's messages are strings.
     expect(lib.templated[0]?.messages.every((m) => typeof m.content === "string")).toBe(true);
   });
@@ -1429,12 +1744,266 @@ describe("the publish script mirrors exactly what this package asks for", () => 
   });
 
   it("publishes the verbatim copies the two restrictive licences require, from the tracked folder", () => {
-    // Gemma §3.1 and Llama §1.b: the terms travel with the weights. `termsCopyUrl` in the catalogue
-    // points at these two objects, so a publish that stopped uploading them would leave a dead link
-    // on a consent line — which is worse than no link at all.
     expect(script).toContain("litert/GEMMA_TERMS.md");
     expect(script).toContain("litert/LLAMA_3_2_LICENSE.txt");
     expect(script).toContain("litert/LLAMA_3_2_USE_POLICY.md");
     expect(script).toContain('"attribution": "Built with Llama"');
+  });
+});
+
+// ── The streamed, resumable download (2026-09-12) ─────────────────────────────────────────────────
+//
+// Fact 3's rewrite. The library reads each file into ONE `Uint8Array` before it caches it, which is
+// what killed an iPhone tab on a 0.67 GB row; `prefetchToCache` gets there first and streams the
+// bytes into Cache Storage in slices under the library's own key, so `checkCachedResource` finds
+// them and `loadResourceFile` never fetches. What is asserted here is the three promises it makes:
+// nothing bigger than one slice is ever held, an interrupted download resumes with a `Range`, and a
+// browser that will not let it write is not a broken download but yesterday's download.
+
+/** A cache that can be written to — and that remembers what was put, and how big each body was. */
+function writableCaches(seeded: string[] = []): TransformersCacheStorageLike & {
+  entries: Map<string, Uint8Array>;
+  writes: { key: string; bytes: number }[];
+} {
+  const entries = new Map<string, Uint8Array>(seeded.map((url) => [url, new Uint8Array(4)]));
+  const writes: { key: string; bytes: number }[] = [];
+  const cache: TransformersCacheLike = {
+    async match(request: string) {
+      const hit = entries.get(request);
+      return hit === undefined ? undefined : new Response(hit.slice().buffer as ArrayBuffer);
+    },
+    async put(request: string, response: Response) {
+      // `arrayBuffer()` here is the TEST reading what the browser would have written to disk; the
+      // provider handed a stream, which is the whole point of the exercise.
+      const body = new Uint8Array(await response.arrayBuffer());
+      entries.set(request, body);
+      writes.push({ key: request, bytes: body.byteLength });
+    },
+    async delete(request: string) {
+      return entries.delete(request);
+    },
+  };
+  return {
+    entries,
+    writes,
+    async open() {
+      return cache;
+    },
+    async delete() {
+      return false;
+    },
+  };
+}
+
+/** A row of two small files, so a slice size of a few bytes is a real multi-slice download. */
+const TINY_FILES = [
+  { file: "config.json", bytes: 4, sha256: "a" },
+  { file: "onnx/model_q4f16.onnx_data", bytes: 10, sha256: "b" },
+] as const;
+
+const TINY_ROW = {
+  id: "tiny-onnx",
+  label: "Tiny (ONNX)",
+  class: "small" as const,
+  local: true,
+  supportsTools: true,
+  contextTokens: 4096,
+  vramMb: 100,
+  assetFile: "Tiny-ONNX",
+  repo: "onnx-community/Tiny-ONNX",
+  revision: "abc",
+  dtype: "q4f16",
+  files: TINY_FILES,
+  probeFile: "onnx/model_q4f16.onnx_data",
+  sizeBytes: TINY_FILES.reduce((n, f) => n + f.bytes, 0),
+  family: "chatml" as const,
+  runtime: "transformers" as const,
+  license: MIT,
+};
+
+const TINY_BASE = `${BASE}/onnx-community/Tiny-ONNX`;
+
+function tiny(caches: TransformersCacheStorageLike, partBytes = 4): { p: TransformersProvider; lib: FakeLibrary } {
+  const lib = fakeLibrary(["hi"]);
+  const p = new TransformersProvider({
+    modelBaseUrl: BASE,
+    createLibrary: async () => lib,
+    caches,
+    catalog: [TINY_ROW],
+    modelId: TINY_ROW.id,
+    partBytes,
+  });
+  return { p, lib };
+}
+
+/** A `fetch` that streams a file's bytes, honours `Range`, and records every call it was given. */
+function streamingFetch(sizes: Record<string, number>, opts: { ignoreRange?: boolean } = {}): {
+  calls: { url: string; range: string | null }[];
+  impl: (input: string, init?: RequestInit) => Promise<Response>;
+} {
+  const calls: { url: string; range: string | null }[] = [];
+  const impl = async (input: string, init?: RequestInit): Promise<Response> => {
+    const url = String(input);
+    const headers = new Headers(init?.headers as HeadersInit | undefined);
+    const range = headers.get("Range");
+    calls.push({ url, range });
+    const total = sizes[url.slice(TINY_BASE.length + 1)] ?? 0;
+    const from = !opts.ignoreRange && range ? Number(/bytes=(\d+)-/.exec(range)?.[1] ?? 0) : 0;
+    const body = new Uint8Array(total - from).fill(7);
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        // Two chunks, so the slicing loop is actually exercised rather than handed one whole buffer.
+        controller.enqueue(body.subarray(0, Math.ceil(body.length / 2)));
+        controller.enqueue(body.subarray(Math.ceil(body.length / 2)));
+        controller.close();
+      },
+    });
+    return new Response(stream, { status: from && !opts.ignoreRange ? 206 : 200 });
+  };
+  return { calls, impl };
+}
+
+describe("the streamed download", () => {
+  it("writes every file of the row under the library's own key, in slices no bigger than one part", async () => {
+    withWebGpu();
+    const caches = writableCaches();
+    const { calls, impl } = streamingFetch({ "config.json": 4, "onnx/model_q4f16.onnx_data": 10 });
+    vi.stubGlobal("fetch", impl);
+    const { p } = tiny(caches, 4);
+    await p.load();
+    for (const row of TINY_FILES) {
+      expect(caches.entries.get(p.fileUrl(row.file))?.byteLength, row.file).toBe(row.bytes);
+    }
+    // The slices are gone once the whole file is written: nothing is stored twice.
+    expect([...caches.entries.keys()].some((k) => k.includes("?00part="))).toBe(false);
+    expect([...caches.entries.keys()].some((k) => k.includes("?00parts"))).toBe(false);
+    // NOTHING BIGGER THAN A SLICE — except the assembled entry, which the provider handed over as a
+    // stream and only this fake ever made into a buffer.
+    const partWrites = caches.writes.filter((w) => w.key.includes("?00part="));
+    expect(partWrites.length).toBeGreaterThan(1);
+    for (const write of partWrites) expect(write.bytes).toBeLessThanOrEqual(4);
+    expect(calls.map((c) => c.range)).toEqual([null, null]);
+  });
+
+  it("skips a file that is already in the cache, and asks the host for nothing", async () => {
+    withWebGpu();
+    const caches = writableCaches([`${TINY_BASE}/config.json`]);
+    const { calls, impl } = streamingFetch({ "config.json": 4, "onnx/model_q4f16.onnx_data": 10 });
+    vi.stubGlobal("fetch", impl);
+    await tiny(caches, 4).p.load();
+    expect(calls.map((c) => c.url)).toEqual([`${TINY_BASE}/onnx/model_q4f16.onnx_data`]);
+  });
+
+  it("resumes from the last whole slice with a Range header", async () => {
+    withWebGpu();
+    const caches = writableCaches([`${TINY_BASE}/config.json`]);
+    const url = `${TINY_BASE}/onnx/model_q4f16.onnx_data`;
+    // What an interrupted visit left behind: one whole 4-byte slice and the meta that counts it.
+    caches.entries.set(`${url}?00part=0`, new Uint8Array(4));
+    caches.entries.set(`${url}?00parts`, new TextEncoder().encode(JSON.stringify({ totalBytes: 10, parts: 1 })));
+    const { calls, impl } = streamingFetch({ "onnx/model_q4f16.onnx_data": 10 });
+    vi.stubGlobal("fetch", impl);
+    await tiny(caches, 4).p.load();
+    expect(calls).toEqual([{ url, range: "bytes=4-" }]);
+    expect(caches.entries.get(url)?.byteLength).toBe(10);
+  });
+
+  it("starts over when the host answers 200 to a Range — two answers are never stitched", async () => {
+    withWebGpu();
+    const caches = writableCaches([`${TINY_BASE}/config.json`]);
+    const url = `${TINY_BASE}/onnx/model_q4f16.onnx_data`;
+    caches.entries.set(`${url}?00part=0`, new Uint8Array(4));
+    caches.entries.set(`${url}?00parts`, new TextEncoder().encode(JSON.stringify({ totalBytes: 10, parts: 1 })));
+    const { impl } = streamingFetch({ "onnx/model_q4f16.onnx_data": 10 }, { ignoreRange: true });
+    vi.stubGlobal("fetch", impl);
+    await tiny(caches, 4).p.load();
+    expect(caches.entries.get(url)?.byteLength).toBe(10);
+  });
+
+  it("throws away a meta record that claims more bytes than the row has", async () => {
+    withWebGpu();
+    const caches = writableCaches([`${TINY_BASE}/config.json`]);
+    const url = `${TINY_BASE}/onnx/model_q4f16.onnx_data`;
+    caches.entries.set(`${url}?00part=0`, new Uint8Array(8));
+    caches.entries.set(`${url}?00part=1`, new Uint8Array(8));
+    caches.entries.set(`${url}?00parts`, new TextEncoder().encode(JSON.stringify({ totalBytes: 99, parts: 2 })));
+    const { calls, impl } = streamingFetch({ "onnx/model_q4f16.onnx_data": 10 });
+    vi.stubGlobal("fetch", impl);
+    await tiny(caches, 8).p.load();
+    // No `Range`: what was on disk could not be vouched for, so the file starts again.
+    expect(calls).toEqual([{ url, range: null }]);
+    expect(caches.entries.get(url)?.byteLength).toBe(10);
+  });
+
+  it("steps aside when the cache cannot be written to — the library downloads the way it always did", async () => {
+    withWebGpu();
+    const readOnly = memoryCaches();
+    const { calls, impl } = streamingFetch({ "config.json": 4, "onnx/model_q4f16.onnx_data": 10 });
+    vi.stubGlobal("fetch", impl);
+    await tiny(readOnly, 4).p.load();
+    expect(calls).toEqual([]);
+  });
+
+  it("steps aside when Cache Storage refuses to open at all", async () => {
+    withWebGpu();
+    const angry: TransformersCacheStorageLike = {
+      async open() {
+        throw new Error("private mode");
+      },
+      async delete() {
+        return false;
+      },
+    };
+    const { calls, impl } = streamingFetch({ "config.json": 4 });
+    vi.stubGlobal("fetch", impl);
+    await tiny(angry, 4).p.load();
+    expect(calls).toEqual([]);
+  });
+
+  it("lets one file's failure pass and still loads — the library will fetch that one", async () => {
+    withWebGpu();
+    const caches = writableCaches();
+    vi.stubGlobal("fetch", async (input: string) =>
+      String(input).endsWith("config.json") ? new Response("nope", { status: 500 }) : new Response(new Uint8Array(10)),
+    );
+    const { p } = tiny(caches, 4);
+    await expect(p.load()).resolves.toBeTruthy();
+    expect(caches.entries.has(`${TINY_BASE}/config.json`)).toBe(false);
+    expect(caches.entries.get(`${TINY_BASE}/onnx/model_q4f16.onnx_data`)?.byteLength).toBe(10);
+  });
+
+  it("reports the bytes as they land, so the bar moves during the download and not after it", async () => {
+    withWebGpu();
+    const caches = writableCaches();
+    const seen: number[] = [];
+    const { impl } = streamingFetch({ "config.json": 4, "onnx/model_q4f16.onnx_data": 10 });
+    vi.stubGlobal("fetch", impl);
+    const lib = fakeLibrary(["hi"]);
+    const p = new TransformersProvider({
+      modelBaseUrl: BASE,
+      createLibrary: async () => lib,
+      caches,
+      catalog: [TINY_ROW],
+      modelId: TINY_ROW.id,
+      partBytes: 4,
+      onProgress: (info) => seen.push(info.loadedBytes),
+    });
+    await p.load();
+    expect(seen.length).toBeGreaterThan(2);
+    expect(seen.at(-1)).toBe(TINY_ROW.sizeBytes);
+    expect(seen).toEqual([...seen].sort((a, b) => a - b));
+  });
+
+  it("stops when the load is aborted rather than downloading on inside the library", async () => {
+    withWebGpu();
+    const caches = writableCaches();
+    vi.stubGlobal("fetch", async (_input: string, init?: RequestInit) => {
+      if (init?.signal?.aborted) throw new DOMException("aborted", "AbortError");
+      return new Response(new Uint8Array(4));
+    });
+    const { p } = tiny(caches, 4);
+    const pending = p.load();
+    p.abortLoad();
+    await expect(pending).rejects.toThrow();
   });
 });

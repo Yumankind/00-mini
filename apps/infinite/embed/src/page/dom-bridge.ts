@@ -1,10 +1,6 @@
 /**
  * The browser half of the PageBridge: reading the host page and pointing at things in it.
  *
- * WHY it draws its own overlay rather than restyling the page: touching a host page's styles is a
- * modification, and §13 forbids modifying. The outline and the callout are absolutely-positioned
- * elements the embed owns, inside its own container, removed on the next message or the next click.
- * The host page's DOM is read; it is never written to.
  */
 
 import type { AuthState } from "../types.js";
@@ -15,10 +11,26 @@ const AX_SELECTOR =
   "h1,h2,h3,h4,h5,h6,a[href],button,[role=button],input:not([type=hidden]),select,textarea,summary," +
   "[role=link],[role=menuitem],[role=tab],[role=search],nav,main,form,label";
 
+/**
+ *   · A field's VALUE: a field is named by its label, aria-label, placeholder or title and never by what is
+ *     typed in it, so a password box is "the password field" and nothing more.
+ *   · A container's WHOLE TEXT: `main`, `nav` and `form` are named by their aria-label alone, never by the
+ *     first sentences inside them (which is where a customer's message or an address would be).
+ *   · Anything inside `[data-infinite-private]`: the host marks a region, and it is not in the snapshot,
+ *     not described and not named. The Overblast console marks its customer-data pages this way.
+ *   · Anything shaped like a key or a token, wherever it appears: masked to `•••`.
+ */
+const PRIVATE = "[data-infinite-private]";
+const SECRET = /\b(?:sk|pk|rk|whsec|ob_live|ob_test|ghp|gho|xox[abp]|AIza)[A-Za-z0-9_-]{10,}|\b[A-Za-z0-9+/_-]{32,}/g;
+const masked = (s: string): string => s.replace(SECRET, "•••");
+
 export interface DomBridgeOptions {
   origin: string;
   authState: () => AuthState;
-  /** Called before a navigation so the panel can park its state (§5.2.2, `page_open`). */
+  /**
+   * Called before a REAL navigation (never an in-place one) so the panel can park its transcript and,
+   * mid-turn, leave the resume note the next page carries the turn on from.
+   */
   beforeOpen?: (url: string) => void;
 }
 
@@ -51,16 +63,88 @@ export function createDomBridge(opts: DomBridgeOptions): PageBridge {
   };
 
   const name = (el: Element): string => {
-    const aria = el.getAttribute("aria-label");
-    if (aria?.trim()) return aria.trim();
-    const text = (el.textContent ?? "").replace(/\s+/g, " ").trim();
-    if (text) return text.slice(0, 120);
-    return (
-      el.getAttribute("placeholder")?.trim() ||
-      el.getAttribute("title")?.trim() ||
-      el.getAttribute("value")?.trim() ||
-      ""
-    );
+    const aria = el.getAttribute("aria-label")?.trim();
+    // Fields and the big containers are never named by their contents (see PRIVATE above). A field IS named
+    // by its <label>, which is how most forms say what a field is for, and what page_fill needs a ref by.
+    const field = /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName);
+    const own = field || /^(MAIN|NAV|FORM)$/.test(el.tagName) ? "" : (el.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 120);
+    const label = field ? ((el as HTMLInputElement).labels?.[0]?.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 120) : "";
+    return masked(aria || own || label || el.getAttribute("placeholder")?.trim() || el.getAttribute("title")?.trim() || "");
+  };
+
+  /** Put a ring's rectangle where the element's is. The layer is fixed, so a viewport box IS the spot. */
+  const placeRing = (node: HTMLElement, el: Element): void => {
+    const box = el.getBoundingClientRect();
+    Object.assign(node.style, {
+      left: `${box.left - 4}px`,
+      top: `${box.top - 4}px`,
+      width: `${box.width + 8}px`,
+      height: `${box.height + 8}px`,
+    });
+  };
+
+  /**
+   * THE RING — one node, re-measured, never rebuilt, and the only one there is (2026-09-27).
+   *
+   * The pointer of `capabilities.feedback` moves it dozens of times a second as a mouse crosses a page,
+   * and the plain `highlight` below puts it on one element: one element that is moved, one pair of
+   * listeners registered on the first call of a session so the ring keeps up with a page the visitor
+   * scrolls, and a `flash` that ends a feedback round on one blink. Before the chat module's guide took
+   * the agent's highlights over, `highlight` built a ring per call with a callout and a forty-frame
+   * settle loop; that was the guide's job done twice.
+   */
+  let hoverRing: HTMLElement | null = null;
+  let hoverEl: Element | null = null;
+  let hoverFollowing = false;
+  let flashTimer: ReturnType<typeof setTimeout> | undefined;
+  const followHover = (): void => {
+    if (hoverRing?.isConnected && hoverEl) placeRing(hoverRing, hoverEl);
+  };
+
+  const ring = (el: Element | null, opts?: { flash?: boolean }): void => {
+    if (flashTimer) clearTimeout(flashTimer);
+    flashTimer = undefined;
+    if (!el) {
+      hoverEl = null;
+      hoverRing?.remove();
+      return;
+    }
+    const host = ensureLayer();
+    if (!hoverRing?.isConnected) {
+      hoverRing = document.createElement("div");
+      Object.assign(hoverRing.style, {
+        position: "absolute",
+        border: "2px solid #ffbb22",
+        borderRadius: "8px",
+        boxShadow: "0 0 0 9999px rgba(0,0,0,.18)",
+        transition: "opacity .2s",
+      } satisfies Partial<CSSStyleDeclaration>);
+      host.appendChild(hoverRing);
+    }
+    hoverEl = el;
+    placeRing(hoverRing, el);
+    if (!hoverFollowing) {
+      hoverFollowing = true;
+      // Registered once and left: `ring(null)` takes the node away, and a pair of listeners that
+      // measure nothing costs less than adding and removing them on every mouse move.
+      window.addEventListener("scroll", followHover, { passive: true, capture: true });
+      window.addEventListener("resize", followHover, { passive: true });
+    }
+    if (opts?.flash) {
+      const node = hoverRing;
+      // One blink, on the element the visitor just sent feedback about — the ring's own 200 ms
+      // opacity transition is what makes it a blink rather than a disappearance.
+      flashTimer = setTimeout(() => {
+        node.style.opacity = "0";
+        flashTimer = setTimeout(() => {
+          if (hoverRing === node) {
+            hoverEl = null;
+            node.remove();
+            node.style.opacity = "";
+          }
+        }, 240);
+      }, 260);
+    }
   };
 
   const role = (el: Element): string => {
@@ -69,18 +153,23 @@ export function createDomBridge(opts: DomBridgeOptions): PageBridge {
     const tag = el.tagName.toLowerCase();
     if (/^h[1-6]$/.test(tag)) return "heading";
     if (tag === "a") return "link";
-    if (tag === "input") return (el.getAttribute("type") ?? "text") === "submit" ? "button" : "textbox";
+    if (tag === "input") {
+      const type = el.getAttribute("type") ?? "text";
+      return type === "submit" ? "button" : type === "checkbox" || type === "radio" ? type : "textbox";
+    }
     return tag;
   };
 
-  return {
+  const bridge: PageBridge = {
+    find: resolve,
     current(): CurrentPage {
       refs.clear();
       counter = 0;
       const tree: AxNode[] = [];
       for (const el of document.querySelectorAll(AX_SELECTOR)) {
-        // The embed's own shadow host is not part of the page it is describing.
-        if (el.closest("[data-infinite-agent]")) continue;
+        // The embed's own shadow host is not part of the page it is describing, and a private region
+        // is not part of what it may read.
+        if (el.closest(`[data-infinite-agent],${PRIVATE}`)) continue;
         const label = name(el);
         const r = role(el);
         if (!label && r !== "form" && r !== "nav" && r !== "main") continue;
@@ -114,7 +203,7 @@ export function createDomBridge(opts: DomBridgeOptions): PageBridge {
       };
     },
 
-    open(url: string): { ok: boolean; message: string } {
+    async open(url: string): Promise<{ ok: boolean; message: string }> {
       let abs: URL;
       try {
         abs = new URL(url, location.href);
@@ -122,10 +211,22 @@ export function createDomBridge(opts: DomBridgeOptions): PageBridge {
         return { ok: false, message: `${url} is not a URL` };
       }
       // Same origin only. This is the one place the embed changes what the visitor is looking at,
-      // and it may only ever move them within the site the snippet is on.
+      // and it may only ever move them within the site the snippet is on. Checked BEFORE the in-app
+      // attempt, so a pushState is never even tried for another origin.
       if (abs.origin !== opts.origin) return { ok: false, message: `${abs.origin} is not this site` };
-      opts.beforeOpen?.(abs.toString());
-      location.assign(abs.toString());
+      const href = abs.toString();
+      // The spotlight belongs to the page it was drawn on: gone before the page changes under it.
+      bridge.clearHighlights();
+      // A single-page app moves without a load, and the turn goes on (`inPlace`, from `m/chat.js`).
+      const moved = await bridge.inPlace?.(href);
+      if (moved) {
+        // The old page's refs name elements that are gone; `page_current` hands out new ones.
+        refs.clear();
+        return { ok: true, message: `opened ${abs.pathname} in place; call page_current to read it` };
+      }
+      opts.beforeOpen?.(href);
+      // `false` means the attempt already pushed this URL: replacing that entry keeps Back at one step.
+      location[moved === false ? "replace" : "assign"](href);
       return { ok: true, message: `opening ${abs.pathname}` };
     },
 
@@ -136,50 +237,28 @@ export function createDomBridge(opts: DomBridgeOptions): PageBridge {
       return true;
     },
 
-    highlight(target: string, note?: string): boolean {
+    /**
+     * THE PLAIN OUTLINE: scrolled to, and the pointer's one ring on it, following the page as it moves.
+     *
+     * Since 2026-09-27 this is the version BEFORE `m/chat.js` lands — the chat module replaces this method
+     * with its page guide (a face and a cursor that fly to the element, the spotlight, the note in a
+     * bubble; `chat/guide.ts`) on the panel's first open, which is before any turn can ask for one. What
+     * stays here is what a journey rule's `then.highlight` needs on a panel nobody opened: the ring,
+     * re-measured on scroll and resize by the pointer's own listeners (`ring` below), and no callout —
+     * the note is the guide's bubble now, and a second, older bubble is ~300 bytes of `e.js` for the
+     * few hundred milliseconds before the module is there.
+     */
+    highlight(target: string): boolean {
       const el = resolve(target);
       if (!el) return false;
       el.scrollIntoView({ behavior: "smooth", block: "center" });
-      const box = el.getBoundingClientRect();
-      const host = ensureLayer();
-      host.replaceChildren();
-
-      const ring = document.createElement("div");
-      Object.assign(ring.style, {
-        position: "absolute",
-        left: `${box.left - 4}px`,
-        top: `${box.top - 4}px`,
-        width: `${box.width + 8}px`,
-        height: `${box.height + 8}px`,
-        border: "2px solid #ffbb22",
-        borderRadius: "8px",
-        boxShadow: "0 0 0 9999px rgba(0,0,0,.18)",
-        transition: "opacity .2s",
-      } satisfies Partial<CSSStyleDeclaration>);
-      host.appendChild(ring);
-
-      if (note) {
-        const callout = document.createElement("div");
-        callout.textContent = note.slice(0, 140);
-        Object.assign(callout.style, {
-          position: "absolute",
-          left: `${Math.max(8, box.left - 4)}px`,
-          top: `${Math.max(8, box.top - 40)}px`,
-          maxWidth: "260px",
-          padding: "6px 10px",
-          borderRadius: "8px",
-          background: "#111",
-          color: "#fff",
-          font: "500 13px/1.35 system-ui,-apple-system,sans-serif",
-        } satisfies Partial<CSSStyleDeclaration>);
-        host.appendChild(callout);
-      }
+      ring(el);
       return true;
     },
 
     describe(target: string): string | null {
       const el = resolve(target);
-      if (!el) return null;
+      if (!el || el.closest(PRIVATE)) return null;
       const r = role(el);
       const label = name(el) || "(no accessible name)";
       const where: string[] = [];
@@ -203,8 +282,12 @@ export function createDomBridge(opts: DomBridgeOptions): PageBridge {
         .join("; ");
     },
 
+    ring,
+
     clearHighlights(): void {
+      hoverEl = null;
       layer?.replaceChildren();
     },
   };
+  return bridge;
 }

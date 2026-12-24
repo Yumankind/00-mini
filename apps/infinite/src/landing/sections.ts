@@ -6,9 +6,6 @@
  * scrolled to `#vault` rather than with a paragraph. A section list hand-written twice would drift,
  * and the drift would be an agent pointing at an anchor that no longer exists.
  *
- * EVERY CLAIM HERE IS A THING THAT SHIPS (DESIGN.md, "Voice"). What is not live is said to be not
- * live, in the same sentence — the live hand-over over the relay, and hosted registration. The rest
- * is checked against docs/HANDOFF-infinite-agent.md §4, §5 and §7.
  */
 
 export interface LandingSection {
@@ -18,23 +15,86 @@ export interface LandingSection {
   title: string;
   /** One line, for the agent's map of the page. */
   summary: string;
+  /**
+   * WHERE THE ROAD STOPS, when it stops short of what the band shows. Absent means the band is true
+   * as written.
+   *
+   * Added in phase D's copy pass, because three of these bands were not. The owner's own view of a
+   * visit, the journey and the lead all travel through the REGISTRY, and the registry is dark on this
+   * deployment: `VITE_INFINITE_API_BASE` is unset in every build this repo makes, so the widget on a
+   * stranger's site answers `not_connected` before it makes a call (`embed/src/registry/api-base.ts`,
+   * and `features.ts`'s "Registration for extra power" row says the same thing in the same words).
+   * Showing those three as though they shipped is the one thing DESIGN.md's voice rules out, and the
+   * page that says it plainly is the page a reader believes about everything else.
+   */
+  footnote?: string;
 }
 
-/** The order of the page, and the agent's index of it. */
+/**
+ * THE ONE HONEST LINE THE THREE REGISTRY BANDS CARRY. Written once: three bands making the same
+ * admission in three slightly different sentences is three chances to soften it by accident.
+ */
+export const REGISTRY_FOOTNOTE =
+  "Not switched on yet. Registration is dark on this deployment, so this is real on the demo and nowhere else.";
+
+/**
+ * The order of the page, and the agent's index of it.
+ *
+ * SINCE THE SPLIT THESE ARE THE WEBSITES STORY. The hero is the two
+ * halves, and scrolling off it hands the page to the Websites half — so the bands below are that
+ * half's story, told in order, and the last one is the Code half's single line back to `/app?tour`.
+ * The Code half's own full story is the tour and `/features`, which is why none of it is here.
+ *
+ * The `summary` is not just the agent's note any more: it is the one sentence the band SHOWS under
+ * its title. Two readers, one sentence, and no way for the page to promise something the agent's map
+ * has never heard of.
+ */
 export const LANDING_SECTIONS: LandingSection[] = [
-  { id: "hero", title: "An AI agent you don't install", summary: "What this is, and the widget in the corner that is already running." },
-  { id: "code", title: "Everything a coding agent has", summary: "Files, an editor, a terminal, Git, a live preview, and Node with npm — in the tab." },
-  { id: "mobile", title: "It works on your phone", summary: "The same app on a phone, installable to the home screen as a PWA." },
-  { id: "file", title: "The whole agent is one file", summary: "Download, back up, restore, or hand it to the 00 Mac app as one encrypted .00agent." },
-  { id: "qr", title: "Bring it with you", summary: "A QR code opens the receive flow on the other device. The file road works today." },
-  { id: "vault", title: "Encrypted at rest", summary: "The vault opens with a passkey or a password; embedded agents never hold secrets." },
-  { id: "offline", title: "No account, and it works offline", summary: "Nothing to sign up for, offline after the first load, one agent per browser profile." },
-  { id: "brains", title: "The brains", summary: "Gemma on your own GPU, or sponsored answers, or your own keys." },
-  { id: "embed", title: "Put it on your website", summary: "One script tag puts this same widget on any site you own." },
-  { id: "faq", title: "Questions", summary: "Six short answers: storage, privacy, cost, browsers, limits, and leaving." },
+  { id: "corner", title: "It sits in the corner", summary: "A launcher on your own pages that opens into a conversation, and answers from the page it found the answer on." },
+  { id: "guide", title: "It shows you, and it does the typing", summary: "Ask where something is and its face flies there, points and explains. Ask for help with a form and it fills it in, then leaves the button for you to press." },
+  { id: "owner", title: "You see it, live", summary: "The same conversation in your own view, as it happens, with the visitor given a name and a face.", footnote: REGISTRY_FOOTNOTE },
+  { id: "journey", title: "Every step, and what broke", summary: "Which pages they opened, what they clicked, how far they read — and the runtime error the page threw at them.", footnote: REGISTRY_FOOTNOTE },
+  { id: "leads", title: "When it needs a person", summary: "It asks for a way to reach them rather than inventing an answer, and the lead arrives with the whole conversation attached.", footnote: REGISTRY_FOOTNOTE },
+  { id: "faces", title: "It has a face, and moods", summary: "A pixel face, a bloub, a photo or an icon — sixteen expressions, and it reacts to how the conversation is going." },
+  { id: "placement", title: "Put it where you like", summary: "Corner, size, drawer or bubble, light or dark, your colour and your words." },
+  // Drawn by `ProvidersStrip.vue` rather than by the story's own band markup, because the same strip
+  // is at the bottom of `/demo`'s Install slide-over — but the title and the sentence are HERE, like
+  // every other band's, so the agent's map of the page and the words on it are the one list.
+  { id: "anywhere", title: "Works with any website", summary: "One script tag, pasted once. No plugin, no build step." },
+  { id: "install", title: "Paste one line", summary: "One script tag, minted here, ready to paste. No account, nothing to host, and nothing to pay." },
+  // 2026-09-25: "never by us" read as "we never pay" to some readers and "we never charge" to others.
+  // The sentence now says what happens, and nothing about who.
+  { id: "free", title: "Free", summary: "Local brains cost nothing. A cloud brain is optional and billed by use." },
+  // `#faq` closes the Websites story. It is the last band before the door back
+  // to the Code half, because the questions on it are the ones a reader has after they have seen
+  // everything and before they decide — and because an answer that follows the claim it qualifies
+  // is an answer; one that precedes it is a warning.
+  { id: "faq", title: "Questions", summary: "What it costs, where the data lives, which browsers, your own keys, and how it goes on your site." },
+  { id: "code", title: "Building something?", summary: "00 Mini Code is the same agent in your tab: files, a terminal, Git, npm and a live preview." },
 ];
 
-/** `#code` — what shipped in the power shell (§1's row, BuiltinShell, the JS runner, virtual ports). */
+/**
+ * THE PROMISE, AND WHO IT IS FOR (2026-09-25 redesign). The hero's visible `<h1>` and the one line
+ * under it, said before either product is named, because a reader has to know what the family is
+ * before they can choose a door. The promise is the sentence the split hero kept in a pill on its
+ * seam; the lead names the two readers the two cards below are for.
+ */
+export const PROMISE = "An AI agent you don't install.";
+export const PROMISE_LEAD = "It runs in a browser tab: yours when you are building, your visitors' when they have a question.";
+
+/**
+ * THE FREE SENTENCE, IN ONE PLACE.
+ *
+ * The plan ends BOTH halves of the hero on it, and the story has a band of its own for it. Three
+ * places, one string: a promise about money written out three times is a promise that ends up
+ * slightly different in one of them, and the one that drifts is the one somebody quotes back.
+ */
+export const FREE_LINE = ((): string => {
+  const free = LANDING_SECTIONS.find((section) => section.id === "free")!;
+  return `${free.title}. ${free.summary}`;
+})();
+
+/** `#code` — what shipped in the power shell. */
 export const CODE_POINTS: { icon: string; title: string; body: string }[] = [
   {
     icon: "folder",
@@ -78,7 +138,6 @@ export interface ModelRow {
   vision?: boolean;
 }
 
-/** §12.7's mirror, live on dl.0-0.chat/litert. Sizes are the download. */
 export const MODELS: ModelRow[] = [
   { name: "Gemma 4 E2B", size: "2.0 GB", role: "The default on a laptop. Text.", licence: "Apache-2.0" },
   { name: "Gemma 4 E4B", size: "3.0 GB", role: "Stronger, same machine. Text.", licence: "Apache-2.0" },
@@ -94,46 +153,98 @@ export const GEMMA_NOTICE_URL = "https://dl.0-0.chat/litert/NOTICE.txt";
 export const TERMS_URL = "https://0-0.chat/terms";
 export const PRIVACY_URL = "https://0-0.chat/privacy";
 
-/** `#embed` — the two halves of the promise to a site owner (§13). */
+/** `#embed` — the two halves of the promise to a site owner. */
 export const EMBED_CAN = [
   "Know every page of your site, and which one answers the question.",
   "Search the words on those pages, not a summary of them.",
-  "Open the right page, and keep the conversation across the load.",
-  "Scroll to the button and draw an outline around it.",
+  "Open the right page, and carry on with the task once it is there.",
+  "Fly its face to the button, point at it and say what it does.",
+  "Fill in a form for the visitor, when you switch that on.",
   "Read the knowledge files you list — your FAQ, your persona.",
 ];
 
+/**
+ * WHAT IT WILL NOT DO. The first line changed on 2026-09-27, when form filling shipped: "never clicks,
+ * fills or submits" stopped being true the day an owner can turn `tools.fill` on. What is still true
+ * is the part a site owner is actually trusting — the press is always the visitor's, filling is the
+ * owner's choice and off by default, and the fields a stranger must never type into are refused by
+ * name (`embed/src/tools/page-fill.ts`).
+ */
 export const EMBED_CANNOT = [
-  "It never clicks, fills or submits anything. It shows the person where the button is.",
+  "It never clicks or submits anything: the visitor presses the button. It fills in a form only if you allow it, and never a password, a one-time code or payment details.",
   "It reads your origin only, with plain GETs, and never follows a link off your site.",
   "It has no vault and holds no secrets — an embedded agent has nothing worth stealing.",
   "What it reads stays in the visitor's browser. Not uploaded, not to us, not to you.",
 ];
 
-export const FAQ: { q: string; a: string }[] = [
+export interface FaqItem {
+  q: string;
+  a: string;
+  /**
+   * Where the answer sends a reader who wants to do the thing rather than read about it. A `#hash`
+   * is one of this page's own bands and `landing-sections.test.ts` holds it to `LANDING_SECTIONS` —
+   * an answer pointing at an anchor no band carries is as broken as one pointing at a 404.
+   */
+  links?: { href: string; label: string }[];
+}
+
+/**
+ * THREE OF THE SIX OLD ANSWERS SURVIVED, BECAUSE THEY WERE STILL TRUE — where the agent lives (now
+ * inside "where does my data live"), what a hosted brain costs, and the browser row. The rest were
+ * written for a page that was one product, and the page is two: a reader on this half is a SITE
+ * OWNER, so the questions that earn their place are the ones about somebody else's visitors, their
+ * law and their CMS. What was dropped was not deleted — "what if I clear my browser data" and "can
+ * I leave" are the Code half's questions and live on `/features`.
+ *
+ * EVERY ANSWER IS CHECKED AGAINST THE CODE IT DESCRIBES, not against the pitch: the privacy one
+ * against `embed/src/journey/consent.ts` (which is stricter than the law asks and says so in its own
+ * header), the browsers one against the WebGPU row in `features.ts`, the companion one against
+ * `companion/client.ts`'s six words.
+ */
+export const FAQ: FaqItem[] = [
   {
-    q: "Where does the agent actually live?",
-    a: "In this browser's own storage — its files, its sessions and its memory. One agent per browser profile; a different browser is a different agent.",
+    q: "Is it really free?",
+    a: "Yes. Nothing to install, no account, nothing to host. A brain on your own device costs you the download and then nothing at all. A cloud brain is optional and billed by use.",
+    links: [{ href: "#free", label: "What free means here" }],
   },
   {
-    q: "Do you see anything I type?",
-    a: "Not when the brain is on your device: the model runs on your GPU and nothing leaves. Answers from a hosted brain go to that provider, and the chip in the composer always names which one is answering.",
+    q: "Where does my data live?",
+    a: "In the browser it is running in — the agent's files, its sessions and its memory are in that browser's own storage, and a different browser is a different agent. Nothing leaves unless you send it. On a website, the companion in the corner reads your pages and answers from them with nothing going anywhere; only a registered site sends the conversation on, to your own inbox.",
+    links: [{ href: "#owner", label: "The owner's view" }],
   },
   {
-    q: "What does it cost?",
-    a: "Nothing to open, nothing to install, no account. A local model costs you the download. A hosted brain costs whatever you already pay for it — your own key, your own credits.",
+    q: "Does it work offline?",
+    a: "The app does, once it has been opened: it installs itself, its files are local and a model on your device answers with no network at all. A hosted brain needs the network, and the composer says which one is answering. The companion on a website needs your pages, which the visitor's browser already has.",
   },
   {
-    q: "Which browsers work?",
-    a: "Anything current with WebGPU for the local models; without WebGPU the app still runs and says so, and a hosted brain answers instead. Safari, Chrome and Edge all install it to the home screen.",
+    q: "Which browsers?",
+    a: "The app wants a current desktop browser — Chromium (Chrome, Edge, Arc, Brave) or Safari — and a local brain wants WebGPU on top of that; without WebGPU the app still runs, says so, and a hosted brain answers instead. The companion on your website is far smaller and runs on any modern browser, desktop or phone.",
   },
   {
-    q: "What happens if I clear my browser data?",
-    a: "The agent goes with it. That is why the export is one file and the app asks to be installed: installed storage is not evicted after a week of not visiting. Back it up like anything else you would miss.",
+    q: "Can I bring my own keys?",
+    a: "Yes. OpenAI, Anthropic, Google, OpenRouter and the rest: the key is sealed in this browser's vault, the tools spend it without seeing it, and it is never sent anywhere but to the provider it belongs to.",
+    links: [{ href: "/features", label: "Every feature, one line each" }],
   },
   {
-    q: "Can I leave?",
-    a: "Download the .00agent and you have all of it — files, memory, sessions. Open it in the 00 Mac app and it carries on there. Nothing of ours has to be running for that file to be yours.",
+    q: "How do I install it on my website?",
+    a: "One script tag, pasted once, anywhere before the end of the page. There is no plugin, no build step and no account — the tag on this page is already yours, keys and all.",
+    links: [
+      { href: "#install", label: "Copy the tag" },
+      { href: "#anywhere", label: "Where it goes on WordPress, Wix, Squarespace…" },
+    ],
+  },
+  {
+    q: "Is it open source?",
+    a: "Yes, Apache-2.0. The whole browser agent — the app, the embed and the tests — is one public repository you can read, fork and run yourself.",
+    links: [{ href: "https://github.com/Yumankind/00-mini", label: "github.com/Yumankind/00-mini" }],
+  },
+  {
+    q: "What about GDPR and consent on my website?",
+    a: "Journeys and errors are off until you turn them on, and even then a visitor's own browser wins: Do Not Track and Global Privacy Control stop everything being sent, whatever a banner said. Your cookie banner can say no faster through one hook — window.__00mini.consent(false) stops the sending and drops whatever was queued. The panel's footer says which of the two it is, rather than the more reassuring one.",
+  },
+  {
+    q: "Can it talk to the 00 Mac app?",
+    a: "On the same computer, yes. The companion is the 00 app on your Mac; you pair it once with six words it shows you, and after that the browser agent can push to a git host, use the credentials a tab may not hold, and hand the whole agent over as one file.",
   },
 ];
 

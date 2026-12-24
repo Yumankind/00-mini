@@ -98,7 +98,7 @@ describe("the site index", () => {
   });
 });
 
-describe("staleness (§5.2.1)", () => {
+describe("staleness", () => {
   it("re-fetches past the TTL, home page first", () => {
     const index = makeIndex(20 * DAY);
     index.merge([

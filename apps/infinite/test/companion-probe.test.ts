@@ -1,5 +1,3 @@
-// THE 1.5-SECOND QUESTION — §14.1's probe, and the four ways it can go wrong.
-//
 // Every assertion here is about a SENTENCE a person reads, because the probe's whole output is one:
 // the card offers a different thing for "nothing is installed", "it is there but too old" and
 // "Safari will not let this page reach localhost", and the last of those cannot be fixed by running
@@ -16,7 +14,7 @@ import {
   probeFailureReason,
 } from "../src/companion/probe.js";
 
-const HEALTH = { name: "Bruno's MacBook", engineFp: "a1b2c3d4e5f60718", version: "0.9.7", scopes: ["git", "fetch"] };
+const HEALTH = { name: "Sam's MacBook", engineFp: "a1b2c3d4e5f60718", version: "0.9.7", scopes: ["git", "fetch"] };
 
 function answering(body: unknown, init: ResponseInit = {}): typeof globalThis.fetch {
   return (async () => new Response(JSON.stringify(body), { status: 200, ...init })) as typeof globalThis.fetch;
@@ -65,7 +63,7 @@ describe("what the engine says", () => {
     expect(calls).toEqual([`http://127.0.0.1:4600${COMPANION_HEALTH_PATH}`]);
     expect(result).toEqual({
       state: "found",
-      name: "Bruno's MacBook",
+      name: "Sam's MacBook",
       engineFp: "a1b2c3d4e5f60718",
       version: "0.9.7",
       scopes: ["git", "fetch"],

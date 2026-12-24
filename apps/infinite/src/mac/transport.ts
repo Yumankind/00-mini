@@ -1,6 +1,4 @@
 /**
- * §8.4's SECOND DOOR: the Mac's agent as a brain for this browser, over the relay we already speak.
- *
  * The argument for why this is allowed at all lives in `packages/agent-models/src/remote.ts` and is
  * not repeated here. This file is the plumbing under it: a `RemoteTransport` — three methods — built
  * out of the same `MacClient` the chat box in `MacConnectCard.vue` drives. Nothing new goes on the
@@ -37,6 +35,7 @@ import { MacClientError, createMacClient, readAnswerText, readSessionRows, type 
 import { clientIdentity } from "./keys.js";
 import { createRelay } from "./relay.js";
 import { RELAY_TOKEN_SECRET, macChosen, macEngines, macTargetSession } from "./state.js";
+import { needDetail, sealedNeed, type BrainNeed, type VaultFacts } from "../lib/brain-need.js";
 
 /** Where one frame is aimed: the session, the Mac, the agent, and the key its answers are checked with. */
 export interface MacTarget {
@@ -192,6 +191,19 @@ export function chosenMacTarget(): MacTarget | null {
   return { sessionId: row.engineFp, engineFp: row.engineFp, agentId, engineDeviceKey: row.deviceKey };
 }
 
+/**
+ * THE MACHINE'S OWN NAME, beside the agent's (2026-09-18, for the brain tiles).
+ *
+ * `chosenMacLabel` answers WHO is thinking; this answers WHERE, which is the half that matters on a
+ * screen listing five brains — "Zero" says nothing about that brain being a laptop whose lid may be
+ * shut. Undefined when the relay row carries no label of its own, and the tile then names the agent
+ * alone rather than printing a fingerprint at somebody.
+ */
+export function chosenMacMachine(): string | undefined {
+  const { engineFp } = macChosen.value;
+  return macEngines.value.find((e) => e.engineFp === engineFp)?.label?.trim() || undefined;
+}
+
 /** The far agent's name, as its Mac calls it — the label the chip and the picker show. */
 export function chosenMacLabel(): string | undefined {
   const { engineFp, agentId } = macChosen.value;
@@ -238,24 +250,42 @@ async function clientFor(): Promise<MacClient> {
  * saying what to do about it. That is the same shape the other three connected peers have when they
  * are not set up, so the card, the picker and the offline reducer need no special case for this one.
  */
-export async function macBrainHandle(vault: MacVault): Promise<{
+export async function macBrainHandle(
+  vault: MacVault,
+  facts?: VaultFacts,
+): Promise<{
   id: string;
   peer: "remote";
   provider: ModelProvider | null;
   readiness: Readiness;
+  need?: BrainNeed;
 }> {
-  const off = (detail: string): { id: string; peer: "remote"; provider: null; readiness: Readiness } => ({
+  const off = (
+    detail: string,
+    need?: BrainNeed | null,
+  ): { id: string; peer: "remote"; provider: null; readiness: Readiness; need?: BrainNeed } => ({
     id: REMOTE_PROVIDER_ID,
     peer: "remote",
     provider: null,
     readiness: { ready: false, reason: "credential", detail },
+    ...(need ? { need } : {}),
   });
   if (!relayConfigured()) return off("this build has no relay origin");
   const target = chosenMacTarget();
   if (!target) return off("connect this browser to your Mac");
 
   sealedToken = vault.unlocked ? (await vault.get(RELAY_TOKEN_SECRET).catch(() => ""))?.trim() || null : null;
-  if (!sealedToken) return off(vault.unlocked ? "add your relay key on the Mac card" : "unlock your vault");
+  if (!sealedToken) {
+    // WHAT IS ACTUALLY MISSING (2026-09-24, `lib/brain-need.ts`): with the vault's own facts, "unlock"
+    // is said only when the relay key is sealed in a shut vault, and no vault at all is "create one".
+    // A caller that has no facts to give keeps the older two-way answer.
+    const need = facts
+      ? sealedNeed(facts, RELAY_TOKEN_SECRET, null)
+      : vault.unlocked
+        ? null
+        : ("unlock-vault" as const);
+    return off(need ? needDetail("remote", need) : "add your relay key on the Mac card", need);
+  }
 
   const key = `${target.engineFp}|${target.agentId}`;
   if (!built || built.key !== key) {

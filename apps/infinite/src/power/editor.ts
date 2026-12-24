@@ -90,7 +90,7 @@ export function gutter(text: string): string {
 
 /**
  * Has the file changed under us? Compared on mtime AND size, because an adapter that cannot know an
- * mtime answers 0 for every file (the contract says so) and two writes of different lengths are then
+ * mtime answers 0 for every file and two writes of different lengths are then
  * the only signal left. Equal-and-unknown reads as "unchanged", which is the safe way round: the
  * person is warned about a real overwrite, not nagged about a phantom one.
  */

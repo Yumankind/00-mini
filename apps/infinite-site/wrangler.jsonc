@@ -6,35 +6,43 @@
   "compatibility_date": "2026-01-01",
 
   // No custom domain yet — the workers.dev URL is what the snippet points at until the hostname is
-  // decided (docs/HANDOFF-infinite-agent.md §12). Adding a route later changes nothing else here.
+  // decided. Adding a route later changes nothing else here.
   "workers_dev": true,
+  // mini.0-0.chat is the product origin: the landing, the demo shop and the
+  // loader every website agent's script tag names. A custom domain, so wrangler makes the DNS
+  // record and the certificate on deploy; the zone is on this account. workers.dev stays on as
+  // the preview host the README describes.
+  "routes": [{ "pattern": "mini.0-0.chat", "custom_domain": true }],
   "observability": { "enabled": true },
 
-  // ONE binding, and it holds no state of ours. Phases 0–2 still need no backend (§9.1): the loader
-  // and the PWA are static files, the crawl and the index live in the visitor's browser, and the
-  // owner's settings come from the owner's own site. D1 and KV arrive with registration in Phase 3,
-  // or in a second Worker (§9.4) — not here.
+  // THE REGISTRY'S BASE: `/e/iaa_<id>.js` for an app whose chat is off is
+  // served the monitoring loader (`w.js`) instead of `e.js`, decided from that app's public settings door
+  // under this base (src/embed-mode.ts). The same value build-site.sh bakes into the embed. Public.
+  "vars": { "INFINITE_API_BASE": "https://brain.deployd.network/infinite" },
+
+  // TWO bindings, and this Worker WRITES TO NEITHER. Phases 0–2 still need no backend of our own
+  //: the loader and the PWA are static files, the crawl and the index live in the visitor's
+  // browser, and the owner's settings come from the owner's own site. D1 and KV arrive with
+  // registration in Phase 3, or in a second Worker, not here.
   //
   // MODELS is READ-ONLY USE of the public download bucket (`00-downloads`, also served as
   // dl.0-0.chat): MediaPipe's wasm under mediapipe/genai/<version>/wasm/ and the LiteRT weights
-  // under litert/, both published by scripts/publish-litert-models.sh (§12.7). The Worker only ever
+  // under litert/, both published by scripts/publish-litert-models.sh. The Worker only ever
   // calls head() and get() on it. It is here because each wasm binary is ~27 MB and Cloudflare caps
   // a static asset at 25 MiB, and because same-origin is what lets the PWA's service worker keep
-  // the runtime for offline (§4.4) — see src/index.ts and README.md.
-  "r2_buckets": [{ "binding": "MODELS", "bucket_name": "00-downloads" }],
-
+  // the runtime for offline — see src/index.ts and README.md.
   //
-  // "none" matters, and for the same reason it matters in apps/skills-site: with SPA or 404-page
-  // handling the asset layer would answer /e/<ref>.js with index.html before the Worker ever ran,
-  // and every embed on the web would load an HTML page as a script. "none" falls through to the
-  // Worker for anything that is not a real file, and src/index.ts decides.
-  // "run_worker_first" is new here and it is what makes cross-origin isolation possible at all.
-  // By default the asset layer answers a request that matches a real file WITHOUT invoking the
-  // Worker — so `/` (index.html) and `/sw.js` would go out with no
-  // `Cross-Origin-Opener-Policy` / `Cross-Origin-Embedder-Policy`, the page would not be
-  // `crossOriginIsolated`, and `SharedArrayBuffer` would not exist in it. Those two headers can only
-  // come from code, so the code has to run. src/headers.ts then decides per route, and the cost is
-  // one Worker invocation per asset — the price of a synchronous filesystem in the power shell.
+  // INFINITE_BUCKET is READ-ONLY USE of somebody else's bucket, and it carries THAT worker's name
+  // on purpose: `infinite-public` belongs to the registry worker, which is where the public bundles
+  // already live and where the SIGNED PUBLISH DOOR writes a published folder, one key per file, at
+  // `publish/<ref>/<slug>/<path>`. `/p/<ref>/<slug>/…` serves them back (src/publish-site.ts) with
+  // `get`, and nothing else. A deployment whose account has no such bucket may drop this entry:
+  // `/p/…` then answers a plain-text 404, which is what the Worker does when the binding is absent.
+  "r2_buckets": [
+    { "binding": "MODELS", "bucket_name": "00-downloads" },
+    { "binding": "INFINITE_BUCKET", "bucket_name": "infinite-public" }
+  ],
+
   "assets": {
     "directory": "public",
     "binding": "ASSETS",

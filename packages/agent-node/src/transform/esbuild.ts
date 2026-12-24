@@ -38,6 +38,13 @@
  * loader — the files are already on the disk and change while you watch. Nor does it typecheck:
  * esbuild strips types, it does not verify them, which is the same deal `ts-node --swc` and Vite
  * give and should be said out loud.
+ *
+ * A HOST MAY STILL BUNDLE, and `startEsbuild` at the foot of this file is how (2026-09-18). The 00
+ * Mini's shell grew a `bundle` command, which is `esbuild.build` with a plugin that reads the
+ * agent's own filesystem — that plugin belongs to the host, and this package's part is only to hand
+ * over the ONE initialized esbuild there may be. Going through here rather than importing
+ * `esbuild-wasm` a second time is what keeps the version of the wasm and the version of the JS half
+ * pinned together, and keeps this file the only one in the product that names the package.
  */
 
 import { NodeCompatError } from "../errors.js";
@@ -58,11 +65,26 @@ export interface EsbuildTransformerOptions {
   load?: () => Promise<EsbuildApi>;
 }
 
+/** One diagnostic, as esbuild reports it. Exactly the fields a caller needs to print a line. */
+export interface EsbuildMessage {
+  text: string;
+  location?: { file?: string; line?: number; column?: number; lineText?: string } | null;
+}
+
+/** What `build({ write: false })` answers with. */
+export interface EsbuildBuildResult {
+  outputFiles?: { path: string; text: string; contents: Uint8Array }[];
+  errors?: EsbuildMessage[];
+  warnings?: EsbuildMessage[];
+}
+
 /** The sliver of esbuild-wasm's surface this file uses. Written out so nothing here imports it. */
 export interface EsbuildApi {
   initialize(options: { wasmURL?: string; wasmModule?: WebAssembly.Module; worker?: boolean }): Promise<void>;
   transform(source: string, options: Record<string, unknown>): Promise<{ code: string; map: string }>;
   transformSync?(source: string, options: Record<string, unknown>): { code: string; map: string };
+  /** Present on both entries; used by a HOST that bundles (see the header), never by this file. */
+  build?(options: Record<string, unknown>): Promise<EsbuildBuildResult>;
   stop?(): void | Promise<void>;
   version?: string;
 }
@@ -255,4 +277,14 @@ export function createEsbuildTransformer(opts: EsbuildTransformerOptions = {}): 
       await esbuild?.stop?.();
     },
   };
+}
+
+/**
+ * The one initialized esbuild in this module instance, for a host that wants `build` rather than
+ * `transform` (the 00 Mini's `bundle` command). Same singleton, same options, same negotiation
+ * between the browser and the node entry — `initialize` may only be called once, so this is the door
+ * rather than a second `import("esbuild-wasm")` somewhere else.
+ */
+export async function startEsbuild(opts: EsbuildTransformerOptions = {}): Promise<EsbuildApi> {
+  return await start(opts);
 }

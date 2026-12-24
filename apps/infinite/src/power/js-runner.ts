@@ -88,6 +88,12 @@ export interface RunScriptOptions {
   network?: NetworkPolicy | null;
   /** Whose workspace the service opens, when this browser holds more than one agent. */
   agentId?: string;
+  /**
+   * How the runtime chunk is probed when a Worker dies without saying why, and what to do when the
+   * answer is "this build is gone". Both are seams: the app passes neither.
+   */
+  fetch?: ChunkFetch;
+  onStaleBuild?: () => void;
 }
 
 export interface RunScriptResult {
@@ -112,6 +118,142 @@ export const EXIT_ERROR = 1;
 export const NO_PACKAGES_LINE =
   "this browser installs pure-JS packages from npm and runs scripts and static sites; anything that " +
   "needs a real toolchain needs your Mac";
+
+// ── A Worker that died without a word (2026-09-18) ────────────────────────────────────────────────
+//
+// THE REPORT. An agent living in the tab wrote that `node` never works: every call answered
+// `node: the script's Worker failed`, on a page where `node` had worked an hour earlier.
+//
+// THE CAUSE, and it is not in this file's logic at all. Every deploy renames the hashed chunks, so
+// the `new Worker(new URL("./node-runtime-worker.ts", import.meta.url))` of a tab opened BEFORE the
+// deploy asks for a chunk name the server no longer has. The site Worker used to answer that miss
+// with the SPA shell (200, text/html) — see `apps/infinite-site/src/index.ts`, which now answers 404
+// — and a module Worker handed an HTML document fires an `ErrorEvent` with **no message, no filename
+// and no line**. There is nothing in that event to report, which is how six deploys in one day
+// turned into "node is broken" in the agent's own notes.
+//
+// THE RULE HERE: an error with a message is reported as it stands (plus the file and line, which
+// were being thrown away). An error with NO message is a question about the build, so the chunk is
+// fetched once — and a 404 or an HTML answer means this tab is running a build that is gone, which
+// is a page reload and not a bug in anybody's script. The same reload offer the update banner shows
+// is raised at the same time, because the honest fix is one button the person already knows.
+
+/** The sentence for a tab whose build the server has replaced. One place, asserted in the test. */
+export const STALE_BUILD_LINE =
+  "node: this tab is running an older build of the Mini and its runtime chunk is gone; reload the " +
+  "page to pick up the new build";
+
+/** What a Worker that failed for any other reason says when it says nothing itself. */
+export const WORKER_FAILED_LINE = "node: the script's Worker failed";
+
+/**
+ * What an empty failure means on a cross-origin-isolated page whose build is still there (2026-09-24):
+ * the browser refused to START the Worker, and the one refusal it gives no words for is a Worker
+ * script that arrived without a compatible `Cross-Origin-Embedder-Policy` (`ERR_BLOCKED_BY_RESPONSE`,
+ * apps/infinite-site/src/headers.ts). Nothing of the person's ran, and saying so is the difference
+ * between "fix your script" and "this is ours".
+ */
+export const WORKER_REFUSED_LINE =
+  "node: the browser refused to start the script's Worker, so nothing ran — this page is cross-origin " +
+  "isolated and the runtime's script arrived without the embedder policy it needs. Reload the page; " +
+  "if it happens again, it is the Mini's deploy and not your script";
+
+/** The `ErrorEvent` fields `createBrowserNodeWorker` forwards, as they arrive over postMessage. */
+export interface WorkerErrorDetail {
+  message?: unknown;
+  filename?: unknown;
+  lineno?: unknown;
+}
+
+/** `fetch`, as this probe uses it — narrow enough for a test to pass a function of four lines. */
+export type ChunkFetch = (
+  url: string,
+  init?: { method?: string; cache?: string },
+) => Promise<{ ok: boolean; status: number; headers: { get(name: string): string | null } }>;
+
+/**
+ * The chunks THIS page was built from, newest road first.
+ *
+ * WHY THE DOCUMENT AND NOT THE WORKER'S OWN URL. vite rewrites `new URL("./node-runtime-worker.ts",
+ * import.meta.url)` only where it sits inside `new Worker(...)`, so the built chunk name exists
+ * nowhere this module can read it back. The document's own module script is the same build and is
+ * renamed by the same deploy, so it answers the same question: is what this tab was built from still
+ * on the server? `event.filename` is tried first when the browser fills it in, because that IS the
+ * worker chunk.
+ */
+export function buildChunkUrls(doc?: {
+  querySelectorAll(selector: string): ArrayLike<{ getAttribute(name: string): string | null }>;
+}): string[] {
+  const target = doc ?? (typeof document === "undefined" ? null : document);
+  if (!target) return [];
+  const out: string[] = [];
+  const nodes = target.querySelectorAll('script[type="module"][src], link[rel="modulepreload"][href]');
+  for (let i = 0; i < nodes.length; i++) {
+    const node = nodes[i]!;
+    const url = node.getAttribute("src") ?? node.getAttribute("href");
+    if (url) out.push(url);
+  }
+  return out;
+}
+
+/** `"gone"` = not there any more, or not JavaScript. `"js"` = still served. `"unknown"` = no answer. */
+async function probeChunk(url: string, fetcher: ChunkFetch): Promise<"gone" | "js" | "unknown"> {
+  try {
+    let response = await fetcher(url, { method: "HEAD", cache: "no-store" });
+    // A server that will not answer a HEAD is asked once more the only other way there is.
+    if (response.status === 405 || response.status === 501) {
+      response = await fetcher(url, { method: "GET", cache: "no-store" });
+    }
+    if (!response.ok) return "gone";
+    // The old failure exactly: a 200 whose body is the SPA shell. HTML is not a module.
+    return /^text\/html\b/i.test(response.headers.get("content-type") ?? "") ? "gone" : "js";
+  } catch {
+    // Offline, blocked, aborted: this says nothing about the build, so it must not claim it does.
+    return "unknown";
+  }
+}
+
+/**
+ * One line for the terminal, out of whatever the Worker's `onerror` carried. Async because the empty
+ * case asks the network one question; the ordinary case resolves without a fetch.
+ */
+export async function workerErrorLine(
+  detail: WorkerErrorDetail,
+  opts: { fetch?: ChunkFetch; chunkUrls?: string[]; onStaleBuild?: () => void; isolated?: boolean } = {},
+): Promise<string> {
+  const message = typeof detail.message === "string" ? detail.message.trim() : "";
+  const filename = typeof detail.filename === "string" ? detail.filename.trim() : "";
+  const lineno = typeof detail.lineno === "number" && detail.lineno > 0 ? detail.lineno : 0;
+  const where = filename ? ` (${filename}${lineno ? `:${lineno}` : ""})` : "";
+  if (message) return `node: ${message}${where}`;
+
+  const fetcher =
+    opts.fetch ?? (typeof fetch === "function" ? (fetch as unknown as ChunkFetch) : null);
+  const candidates = [filename, ...(opts.chunkUrls ?? buildChunkUrls())].filter((u) => u.length > 0);
+  if (fetcher) {
+    for (const url of candidates) {
+      const verdict = await probeChunk(url, fetcher);
+      if (verdict === "gone") {
+        opts.onStaleBuild?.();
+        return STALE_BUILD_LINE;
+      }
+      // The build is still there, so the failure is the script's own and there is nothing to add.
+      if (verdict === "js") break;
+    }
+  }
+  const isolated = opts.isolated ?? (globalThis as { crossOriginIsolated?: boolean }).crossOriginIsolated === true;
+  // No words and no file on an isolated page: the spawn itself was refused, before any script ran.
+  if (isolated && !filename) return WORKER_REFUSED_LINE;
+  return `${WORKER_FAILED_LINE}${where}`;
+}
+
+/** The app's half of the stale-build answer: the update banner, raised from here. */
+async function offerReload(): Promise<void> {
+  // Imported lazily so `src/power` keeps no static dependency on the app's state layer (and so a
+  // node test that only runs a script never pulls Vue in).
+  const mod = await import("../state/update.js");
+  mod.announceUpdateReady();
+}
 
 // ── The snapshot ──────────────────────────────────────────────────────────────────────────────────
 
@@ -236,6 +378,8 @@ export async function runScript(fs: AgentFs, opts: RunScriptOptions): Promise<Ru
   let settled = false;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let child: ChildProcess | null = null;
+  /** The Worker's failure, being put into words — the run settles only after it is printed. */
+  let explaining: Promise<void> | null = null;
 
   return await new Promise<RunScriptResult>((resolve) => {
     /** Everything that outlives the promise, released in one place: the channel and the ports. */
@@ -258,6 +402,11 @@ export async function runScript(fs: AgentFs, opts: RunScriptOptions): Promise<Ru
       resolve({ exitCode, listening: keepPorts ? listening : [] });
     };
     const kill = (code: number, message?: string): void => {
+      // The `settled` guard belongs HERE and not only in `finish`: a Worker can report the same
+      // death twice (the factory posts a boot message and a start message, and a broken Worker
+      // answers both), and the second report used to print its sentence again under a run that had
+      // already ended.
+      if (settled) return;
       if (message) stderr(message);
       finish(code, false);
     };
@@ -333,7 +482,22 @@ export async function runScript(fs: AgentFs, opts: RunScriptOptions): Promise<Ru
           return;
         }
         case "error":
-          kill(EXIT_ERROR, `node: ${String(message.message ?? "the script's Worker failed")}\n`);
+          // Asked rather than assumed: an empty ErrorEvent is a question about the build, and the
+          // answer takes one fetch (see "A Worker that died without a word").
+          //
+          // THE RUN WAITS FOR THE SENTENCE (2026-09-24). agent-node's manager turns this same message
+          // into the child's `close` one macrotask later, and a real probe takes a network round
+          // trip — so the run used to settle first and the terminal (and the agent's `bash`) read
+          // `exit 1` with no words at all. `explaining` is what the `close` handler below waits on.
+          if (!explaining) {
+            explaining = (async () => {
+              const line = await workerErrorLine(message as WorkerErrorDetail, {
+                ...(opts.fetch ? { fetch: opts.fetch } : {}),
+                onStaleBuild: opts.onStaleBuild ?? (() => void offerReload().catch(() => undefined)),
+              });
+              kill(EXIT_ERROR, `${line}\n`);
+            })().catch(() => kill(EXIT_ERROR, `${WORKER_FAILED_LINE}\n`));
+          }
           return;
         default:
           return;
@@ -374,9 +538,16 @@ export async function runScript(fs: AgentFs, opts: RunScriptOptions): Promise<Ru
       kill(EXIT_ERROR, `node: ${err instanceof Error ? err.message : String(err)}\n`);
       return;
     }
+    // A bare `error` event on an EventEmitter with no listener THROWS, and `@00/agent-node`'s manager
+    // raises one for the same `{ t: "error" }` message the page has already turned into a sentence
+    // of its own (see `answer` above). One listener, so the page reports it once and nothing throws.
+    child.on("error", () => undefined);
     child.stdout?.on("data", (chunk: Uint8Array) => stdout(decodeChunk(chunk)));
     child.stderr?.on("data", (chunk: Uint8Array) => stderr(decodeChunk(chunk)));
-    child.on("close", (code: number | null) => finish(code ?? EXIT_ERROR, false));
+    child.on("close", (code: number | null) => {
+      if (explaining) void explaining.finally(() => finish(code ?? EXIT_ERROR, false));
+      else finish(code ?? EXIT_ERROR, false);
+    });
   });
 }
 

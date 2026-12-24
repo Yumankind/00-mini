@@ -1,6 +1,6 @@
 /**
  * `dist/embed/m/registry.js` — the registry client, fetched the first time a registered site
- * actually needs the registry (§5.3–§5.6).
+ * actually needs the registry.
  *
  * WHY IT IS NOT IN `e.js`. Read the client's own header: "NOT ONE BYTE BEFORE IT IS REACHED FOR."
  * That was true of the CALLS and it is now true of the CODE. There are exactly three doors, and each
@@ -18,3 +18,12 @@
 
 export { createRegistryClient } from "../registry/client.js";
 export type { RegistryClient, ClientOptions } from "../registry/client.js";
+
+/**
+ * AND THE LEAD FORM, for the same reason. `registry/lead-form.ts`'s header argues it:
+ * the form is three inputs and four validation sentences that only a site WITH a registry can ever
+ * show, and by the time one is wanted this module is usually already in the browser — the message
+ * that triggered it went through the client above. `panel/lead-seam.ts` is the door.
+ */
+export { renderLeadForm } from "../registry/lead-form.js";
+export type { LeadFormOptions } from "../registry/lead-form.js";

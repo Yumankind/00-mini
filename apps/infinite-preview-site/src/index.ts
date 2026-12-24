@@ -2,8 +2,7 @@
  * infinite-preview-site — a second origin, and nothing else.
  *
  * WHY THIS WORKER EXISTS. The Infinite Agent's preview pane used to be a snapshot, and the reason was
- * measured rather than guessed (docs/HANDOFF-infinite-agent.md, review item 15, and the write-up at
- * the top of `apps/infinite/src/power/virtual-ports.ts`): on ONE origin a browser offers exactly two
+ * measured rather than guessed: on ONE origin a browser offers exactly two
  * frames, and neither is a preview. A frame with `sandbox="allow-scripts"` and no `allow-same-origin`
  * has an OPAQUE origin, and a service worker never serves an opaque client — the navigation is not
  * intercepted at all. Drop the sandbox and the frame IS served, and it is also the app's own origin,
@@ -63,6 +62,19 @@ const COEP = "credentialless";
  */
 const NO_STORE = "no-store, must-revalidate";
 
+/**
+ * EVERY ANSWER FROM THIS HOST CONSENTS TO BEING LOADED BY THE APP'S ORIGIN. The app is
+ * cross-origin isolated, and under that isolation a cross-origin frame's document is treated like
+ * any other cross-origin resource: without `Cross-Origin-Resource-Policy: cross-origin` the
+ * browser blocks it before a byte renders. `credentialless` on OUR side spares the pages we serve
+ * from demanding the header of THEIR subresources; it does nothing for the app framing us.
+ * Measured 2026-09-18 on the live app: the inspector script (which had the header) drew inside a
+ * frame, the bootstrap (which did not) drew a blank page and never posted `00-preview-ready`, and
+ * the pane fell back to the snapshot every time. There is nothing on this host to protect from
+ * being read cross-origin, which is the whole point of it.
+ */
+const CORP = "cross-origin";
+
 function js(source: string, extra: Record<string, string> = {}): Response {
   return new Response(source, {
     headers: {
@@ -71,6 +83,7 @@ function js(source: string, extra: Record<string, string> = {}): Response {
       // A service worker inherits its isolation from ITS OWN response, not from the page that
       // registers it, so the header goes on the scripts too and not only on the document.
       "cross-origin-embedder-policy": COEP,
+      "cross-origin-resource-policy": CORP,
       ...extra,
     },
   });
@@ -106,6 +119,7 @@ export default {
           "content-type": "text/html; charset=utf-8",
           "cache-control": NO_STORE,
           "cross-origin-embedder-policy": COEP,
+          "cross-origin-resource-policy": CORP,
         },
       });
     }

@@ -1,24 +1,6 @@
 /**
  * `sessions/<ts>_<uuid>.jsonl` — the engine's session store, written by a browser.
  *
- * WHY IT IS COPIED RATHER THAN INVENTED: an agent moves between hosts as one encrypted file and its
- * `sessions/` folder travels in the `record` class (docs/agent-layout.md). If the browser wrote a
- * shape of its own, a full move to the Mac would arrive with a history the Mac cannot open — the
- * agent would keep its memory and lose its conversations, which is exactly the "stranger wearing the
- * agent's name" the bundle policy exists to prevent.
- *
- * So the format is pi's `SessionManager` (@earendil-works/pi-coding-agent 0.84.2,
- * `dist/core/session-manager.js`), read off the implementation rather than a doc:
- *   · filename `${new Date().toISOString().replace(/[:.]/g, "-")}_${sessionId}.jsonl`
- *   · line 1 is the header `{ type: "session", version: 3, id, timestamp, cwd }`
- *   · every later line is an entry `{ type, id, parentId, timestamp, … }` — `id`/`parentId` make the
- *     file a TREE, not a list, which is how pi does branching. This writer only ever appends to the
- *     current leaf, so the tree it writes is a straight line; a reader that understands branches
- *     reads it correctly, and one that does not still gets the conversation in order.
- *   · a message entry carries pi's own message shape: `user` with `content: [{type:"text"}]`,
- *     `assistant` with `content: [text…, {type:"toolCall", id, name, arguments}]`, and a tool result
- *     as `role: "toolResult"` with `toolCallId`/`toolName`/`isError`.
- *
  * THE KNOWN GAPS, stated rather than hidden. pi's assistant messages also carry `api`, `provider`,
  * `model`, `usage` and `stopReason`; this writer fills what the neutral `ChatResponse` knows
  * (provider id, model, usage as far as it goes) and writes plausible defaults for the rest, because
@@ -183,11 +165,32 @@ export interface SessionManagerOptions {
 /**
  * One live session: opens or resumes a file, appends entries, and reads the folder back.
  *
- * `flush`-on-first-assistant (pi's `_persist`) is NOT copied: pi delays the write so an abandoned
- * prompt leaves no file, at the cost of losing everything if the process dies mid-turn. A browser
- * tab dies far more often than a daemon, so this writes every entry as it happens — an empty session
- * file is cheap and a lost conversation is not.
  */
+/**
+ * The line a person recognises a session by: the first line the person actually typed.
+ *
+ * A message may START with a fenced context block the app prepended — a picked element
+ * (```00-selected-element), a file selection (```00-file-context), the landing page's section map —
+ * and a title of "```00-file-context" told nobody anything (found 2026-09-11). Every leading fenced
+ * block is skipped; what follows is the title. Nothing but fences → the first line of the first
+ * fence's body, which is the closest thing to what was said.
+ */
+export function sessionTitle(text: string): string {
+  let rest = text.replace(/^\s+/, "");
+  const fence = /^```[^\n]*\n([\s\S]*?)\n```[ \t]*(?:\n|$)/;
+  let firstBody = "";
+  for (;;) {
+    const m = fence.exec(rest);
+    if (!m) break;
+    if (!firstBody) firstBody = m[1] ?? "";
+    rest = rest.slice(m[0].length).replace(/^\s+/, "");
+  }
+  const line = rest.split("\n")[0]?.trim();
+  if (line) return line;
+  const fallback = firstBody.split("\n").find((l) => l.trim())?.trim();
+  return fallback || "(empty)";
+}
+
 export class SessionManager {
   private readonly dir: string;
   private readonly cwd: string;
@@ -327,9 +330,7 @@ export class SessionManager {
       if (!header) continue;
       const messages = entries.filter((e): e is SessionMessageEntry => e.type === "message");
       const firstUser = messages.find((e) => e.message.role === "user");
-      const title = firstUser
-        ? (firstUser.message.content as TextContent[])[0]?.text.split("\n")[0]?.trim() || "(empty)"
-        : "(no messages)";
+      const title = firstUser ? sessionTitle((firstUser.message.content as TextContent[])[0]?.text ?? "") : "(no messages)";
       const lastTimestamp = messages.at(-1)?.timestamp ?? header.timestamp;
       out.push({ id: header.id, title, updatedAt: Date.parse(lastTimestamp) });
     }

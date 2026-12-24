@@ -1,6 +1,4 @@
 /**
- * GIT OPS THAT CHANGE THEIR MIND — the swap §14.4 needs, without rebuilding anything.
- *
  * The agent's git tools are built ONCE, at boot, out of one `GitOps` object (`fullTools({ git })`),
  * and the companion appears and disappears while that object is in use: someone runs
  * `00d companion`, someone closes the terminal, someone's laptop sleeps. Rebuilding the ops would

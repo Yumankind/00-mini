@@ -1,4 +1,4 @@
-// THE CARD'S FIVE STATES, AND THE TRANSITIONS BETWEEN THEM (§14.4).
+// THE CARD'S FIVE STATES, AND THE TRANSITIONS BETWEEN THEM.
 //
 // The store is what the card, the Git pane, the terminal and the network policy all read, so the
 // thing worth pinning is not any one call but the WALK: nothing → probing → found → paired →
@@ -10,15 +10,17 @@
 // write by design, so the persistence half is exercised here only as "it does not throw". What IS
 // pinned is everything downstream of it.
 
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryDeviceKeyStore } from "@00/agent-models";
 import {
   companionBusy,
   companionDeviceFp,
+  companionGaveUp,
   companionGitBlocked,
   companionGitRemote,
   companionHasScope,
   companionHidden,
+  companionLineState,
   companionName,
   companionPaired,
   companionProblem,
@@ -30,10 +32,11 @@ import {
   disconnect,
   probeCompanionNow,
   resetCompanion,
+  retryCompanion,
   startCompanionWatch,
 } from "../src/state/companion.js";
 
-const HEALTH = { name: "Bruno's MacBook", engineFp: "a1b2c3d4e5f60718", version: "0.9.7" };
+const HEALTH = { name: "Sam's MacBook", engineFp: "a1b2c3d4e5f60718", version: "0.9.7" };
 
 interface Fake {
   /** What `/health` answers. `null` throws, as a dead port does. */
@@ -67,7 +70,7 @@ function fresh(overrides: Partial<Fake> = {}): Fake {
   return {
     health: HEALTH,
     me: { status: 401, body: { code: "unknown_device" } },
-    pair: { status: 200, body: { fingerprint: "dev-fp", engineName: "Bruno's MacBook", scopes: ["git", "fetch"] } },
+    pair: { status: 200, body: { fingerprint: "dev-fp", engineName: "Sam's MacBook", scopes: ["git", "fetch"] } },
     calls: [],
     ...overrides,
   };
@@ -83,7 +86,7 @@ describe("the walk", () => {
     wire(fake);
     expect(companionStatus.value).toBe("idle");
     expect(await probeCompanionNow()).toBe("found");
-    expect(companionName.value).toBe("Bruno's MacBook");
+    expect(companionName.value).toBe("Sam's MacBook");
     expect(companionPaired.value).toBe(false);
     expect(companionScopes.value).toEqual([]);
     // With no record of a grant, `me` is never even asked: there is nothing to ask with.
@@ -237,6 +240,134 @@ describe("the watch", () => {
     await new Promise((resolve) => setTimeout(resolve, 90));
     // The immediate probe happened; the interval's did not.
     expect(fake.calls.length).toBe(first);
+    stop();
+  });
+
+  /**
+   * THE FIVE REQUESTS, AND THE SIXTH THAT NEVER HAPPENS (2026-09-12).
+   *
+   * The rungs are scaled down here (`everyMs` is the steady poll, not the ladder) by counting
+   * refusals rather than waiting out 82 seconds: the ladder's SHAPE is pinned in
+   * `companion-schedule.test.ts`, and what has to be pinned HERE is that the store actually walks it
+   * — that the counter survives across probes, that it reaches `gaveUp`, and that nothing is asked
+   * afterwards. A watch whose timer was correct but whose counter reset every round would pass the
+   * pure test and still fill somebody's console forever.
+   */
+  it("stops asking after five refusals, and says so", async () => {
+    const fake = fresh({ health: null });
+    wire(fake);
+    for (let i = 1; i <= 4; i += 1) {
+      expect(await probeCompanionNow()).toBe("unreachable");
+      expect(companionGaveUp.value).toBe(false);
+    }
+    expect(await probeCompanionNow()).toBe("unreachable");
+    expect(companionGaveUp.value).toBe(true);
+    expect(fake.calls.length).toBe(5);
+    expect(companionLineState.value).toEqual({ kind: "gave-up", retry: true, tone: "warn" });
+  });
+
+  it("puts the ladder back on its first rung when a person presses Retry", async () => {
+    const fake = fresh({ health: null });
+    wire(fake);
+    for (let i = 0; i < 5; i += 1) await probeCompanionNow();
+    expect(companionGaveUp.value).toBe(true);
+    const spent = fake.calls.length;
+
+    retryCompanion();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    // ONE more attempt, not five — and the ladder is climbing again rather than given up.
+    expect(fake.calls.length).toBe(spent + 1);
+    expect(companionGaveUp.value).toBe(false);
+    expect(companionLineState.value.kind).toBe("looking");
+  });
+
+  it("restarts the ladder when something actually wants the companion", async () => {
+    // A git push, a clone, an `http_get` that wanted this network: asking for a scope is the best
+    // evidence there is that the person has just started the thing.
+    const fake = fresh({ health: null });
+    wire(fake);
+    for (let i = 0; i < 5; i += 1) await probeCompanionNow();
+    expect(companionGaveUp.value).toBe(true);
+    expect(companionHasScope("git")).toBe(false);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(companionGaveUp.value).toBe(false);
+  });
+
+  it("counts a refusal once per probe and forgets them all the moment it answers", async () => {
+    const fake = fresh({ health: null });
+    wire(fake);
+    await probeCompanionNow();
+    await probeCompanionNow();
+    expect(companionGaveUp.value).toBe(false);
+    // It came back. The counter is zero, so the NEXT outage gets its own full five.
+    fake.health = HEALTH;
+    expect(await probeCompanionNow()).toBe("found");
+    expect(companionLineState.value.kind).toBe("found");
+    fake.health = null;
+    for (let i = 0; i < 4; i += 1) expect(await probeCompanionNow()).toBe("unreachable");
+    expect(companionGaveUp.value).toBe(false);
+    await probeCompanionNow();
+    expect(companionGaveUp.value).toBe(true);
+  });
+
+  /**
+   * THE WHOLE LADDER, END TO END, ON A FAKE CLOCK — the test that would have caught the live bug.
+   *
+   * `nextProbeDelay(attempts, await probeCompanionNow())` reads `attempts` BEFORE the await (argument
+   * evaluation is left to right), so every gap was computed from the count of the PREVIOUS round and
+   * the watch made six requests instead of five. Nothing in the store's state showed it: `gaveUp`
+   * still arrived, one rung late. Only counting the requests against the clock does.
+   */
+  it("makes five requests at 2 s, 5 s, 15 s and 60 s, and then never another", async () => {
+    vi.useFakeTimers();
+    try {
+      const fake = fresh({ health: null });
+      wire(fake);
+      const stop = startCompanionWatch();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(fake.calls.length).toBe(1);
+
+      // Nothing at all in the second before the first rung, and one probe when it lands.
+      await vi.advanceTimersByTimeAsync(1_900);
+      expect(fake.calls.length).toBe(1);
+      await vi.advanceTimersByTimeAsync(200);
+      expect(fake.calls.length).toBe(2);
+
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(fake.calls.length).toBe(3);
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(fake.calls.length).toBe(4);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(fake.calls.length).toBe(5);
+      expect(companionGaveUp.value).toBe(true);
+
+      await vi.advanceTimersByTimeAsync(3_600_000);
+      expect(fake.calls.length).toBe(5);
+      stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("spends no rung on a round the tab slept through", async () => {
+    const fake = fresh({ health: null });
+    let seen = true;
+    configureCompanion({
+      store: new MemoryDeviceKeyStore(),
+      visible: () => seen,
+      matchMedia: () => ({ matches: false }),
+      innerWidth: 1440,
+      fetch: (async () => {
+        fake.calls.push("GET /health");
+        throw new TypeError("Failed to fetch");
+      }) as typeof globalThis.fetch,
+    });
+    // The first probe is immediate and happens even hidden; after that a hidden tab asks nothing.
+    seen = false;
+    const stop = startCompanionWatch(15);
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    expect(fake.calls.length).toBe(1);
+    expect(companionGaveUp.value).toBe(false);
     stop();
   });
 });

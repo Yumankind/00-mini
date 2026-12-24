@@ -7,6 +7,8 @@ import { MemoryFs } from "../src/memory-fs.js";
 import { gitFs, repoDir, toRel } from "../src/git-fs.js";
 import {
   DEFAULT_AUTHOR,
+  GIT_NO_COMMITS,
+  GIT_NO_REPO,
   GitRemoteUnavailableError,
   gitAdd,
   gitClone,
@@ -120,8 +122,6 @@ describe("git over an AgentFs", () => {
     ] as const) {
       await expect(call()).rejects.toBeInstanceOf(GitRemoteUnavailableError);
       await expect(call()).rejects.toMatchObject({ code: "git_remote_not_available" });
-      // The sentence names the road that WOULD work and says nothing left this browser — §14's
-      // companion, not the CORS proxy nobody ever chose.
       await expect(call()).rejects.toThrow(
         new RegExp(`git ${op} needs this computer's companion \\(Connections → This computer\\) — nothing was sent`),
       );
@@ -175,5 +175,49 @@ describe("the fs shim", () => {
     await p.mkdir("/dir/sub");
     await p.rmdir("/dir");
     expect(await fs.stat("dir")).toBeNull();
+  });
+});
+
+/**
+ * G7 of the QA pass: `git status` outside a repository printed isomorphic-git's own
+ * `Could not find HEAD.` — the library talking about its internals in a shell where every other
+ * refusal names the thing and the fix.
+ */
+describe("git status outside a repository", () => {
+  it("refuses by name with what to type, never with the library's sentence", async () => {
+    const fs = new MemoryFs();
+    await fs.writeFile("workspace/notes.md", "hello\n");
+    const err = await gitStatus(fs, "workspace").then(
+      () => null,
+      (e: unknown) => e as Error & { code?: string },
+    );
+    expect(err).not.toBeNull();
+    expect(err!.message).toBe(GIT_NO_REPO);
+    expect(err!.message).not.toContain("HEAD");
+    expect(err!.code).toBe("git_no_repo");
+    expect(GIT_NO_REPO).toContain("git init");
+  });
+
+  it("says `no commits yet` when there IS a `.git` and HEAD cannot be read", async () => {
+    // The other half of the same refusal, told apart by whether `.git` is there at all. An ordinary
+    // `git init` resolves HEAD fine (the test above commits into one), so the state that reaches
+    // this arm is a repository whose HEAD has not been written — never a missing repository.
+    const fs = await repo();
+    await fs.remove(`${REPO}/.git/HEAD`);
+    await fs.writeFile(`${REPO}/file.txt`, "x\n");
+    const err = await gitStatus(fs, REPO).then(
+      () => null,
+      (e: unknown) => e as Error & { code?: string },
+    );
+    expect(err!.message).toBe(GIT_NO_COMMITS);
+    expect(err!.code).toBe("git_no_commits");
+  });
+
+  it("lets every other failure through untouched", async () => {
+    // The catch is narrow on purpose: only the one sentence this call raises on its own is answered.
+    const fs = new MemoryFs();
+    await gitInit(fs, REPO);
+    await fs.writeFile(`${REPO}/ok.txt`, "x\n");
+    expect(await gitStatus(fs, REPO)).toEqual([{ path: "ok.txt", status: "untracked", staged: false }]);
   });
 });

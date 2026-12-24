@@ -1,6 +1,4 @@
 /**
- * The live transfer, mounted — docs/HANDOFF-infinite-agent.md §7.1.
- *
  * WHY `mountTransfer(deps)` AND NOT AN IMPORT OF THE AGENT. `runtime/bootstrap.ts` is THE place the
  * packages are constructed, and this folder deliberately does not reach into it: it takes the two
  * operations a transfer needs — seal the agent with a secret, land a bundle with a secret — and knows

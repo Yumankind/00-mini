@@ -5,7 +5,7 @@
  * WHY ONE COMPONENT AT EVERY WIDTH. The panes are identical whether this is a column on a desk or
  * the whole screen on a phone; only the box around it changes, and that box is `App.vue`'s. Two
  * components would mean two places to add the next pane and two places to forget it — the plan's
- * rule is that there is no phone build and no desktop build (§1).
+ * rule is that there is no phone build and no desktop build.
  *
  * THE TREE HANDS OFF TO THE EDITOR. Opening a file in the Files tab moves to the Editor tab, because
  * a panel this narrow cannot show both and a person who clicked a file meant "show me the file".

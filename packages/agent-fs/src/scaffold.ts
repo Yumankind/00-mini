@@ -1,15 +1,5 @@
 // A brand-new agent's folder, written into an AgentFs — the browser's half of
 // `apps/00d/src/scaffold.ts`.
-//
-// WHY IT IS A COPY AND NOT AN IMPORT: the engine's scaffold is Node (fs, path, nanoid, avatar
-// generation, machine-dependent capability defaults) and cannot run in a Worker. What it PRODUCES,
-// though, is a contract — the tree of docs/agent-layout.md and the starter text of the identity
-// files — and an agent scaffolded here has to be the same agent when it is exported and imported on
-// the Mac (HANDOFF-infinite-agent.md §11, Phase 0's proof). So the FILE LIST and the starter text
-// are mirrored from that module verbatim, and the three things that are genuinely machine-decided
-// there are decided differently here and named where they are: no pixel avatar (the engine
-// generates one from a Node hash), no desktop/pointer/shell capability (this host has no screen of
-// its own and no shell yet), and an id the caller supplies rather than one nanoid mints.
 
 import {
   DEFAULT_CAPABILITIES,
@@ -36,7 +26,6 @@ export interface ScaffoldInput {
   now?: () => Date;
 }
 
-/** The directories a fresh agent folder has, in creation order (docs/agent-layout.md). */
 export const SCAFFOLD_DIRS = [
   "workspace",
   "workspace/memory",
@@ -64,12 +53,6 @@ export const SCAFFOLD_FILES = [
   "BOOTSTRAP.md",
 ] as const;
 
-/**
- * The browser's capability defaults. Deliberately NOT the engine's: `desktop` and `pointer` are
- * machine-decided there (a container's framebuffer, a Mac's companion cursor) and neither exists
- * here, and `shell`/`coding` stay off until the WASM shell decision of §12.4 lands — a capability
- * that is on and inert teaches an operator to ignore the list.
- */
 export const BROWSER_CAPABILITIES: Capabilities = {
   ...DEFAULT_CAPABILITIES,
   shell: false,
@@ -78,7 +61,6 @@ export const BROWSER_CAPABILITIES: Capabilities = {
   pointer: false,
 };
 
-/** Write the folder of docs/agent-layout.md into `fs`'s root. Returns the profile it persisted. */
 export async function scaffoldAgent(fs: AgentFs, input: ScaffoldInput): Promise<AgentProfile> {
   const emoji = input.emoji ?? "🤖";
   const now = (input.now ?? (() => new Date()))();
@@ -124,6 +106,22 @@ export async function ensureWorkspaceTmp(fs: AgentFs): Promise<void> {
 }
 
 // --- starter templates (agent-editable) — mirrored from apps/00d/src/scaffold.ts -----------------
+
+/**
+ * THE PLACEHOLDER THE THREE IDENTITY FILES ARE BORN WITH, and the one test that says a file is still
+ * the template. `identityMd`, `soulMd` and `userMd` each carry one italic parenthetical naming the
+ * onboarding, and `finish_onboarding` (agent-runtime) refuses to end setup while a file that exists
+ * still holds it. On 2026-09-17 a 2B local brain interviewed the person, SAID it had written the
+ * files, called `finish_onboarding`, and left all three untouched; the flag flipped and the answers
+ * were lost. The word "onboarding" inside `_( ... )_` is therefore load-bearing in the three
+ * templates below: a rewrite that drops it turns the guard off.
+ */
+export const SETUP_PLACEHOLDER = /_\([^)]*onboarding[^)]*\)_/i;
+
+/** True while a file still reads as the scaffold wrote it: the placeholder has not been replaced. */
+export function stillSetupPlaceholder(text: string): boolean {
+  return SETUP_PLACEHOLDER.test(text);
+}
 
 function identityMd(name: string, emoji: string): string {
   return `# Identity

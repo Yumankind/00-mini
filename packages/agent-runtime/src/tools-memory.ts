@@ -1,15 +1,6 @@
 /**
  * `remember` — one tool, two files, so the index never drifts from the notes.
  *
- * The layout is the engine's (docs/agent-layout.md): `MEMORY.md` is the INDEX and `memory/YYYY-MM-DD.md`
- * are the dated notes it links out to. An agent doing that by hand with `write` gets it right the
- * first ten times and then writes a note without an index line — after which the note is invisible,
- * because the context injects the index and nothing else (see ContextManager). One tool that appends
- * the note AND ensures the index line is the only way that stays true.
- *
- * It is `confirm` rather than `safe` for the same reason `write` is: it changes the agent's own
- * identity surface, which travels in every bundle mode (`identity` class), so a memory written on a
- * whim in a browser follows the person to every host they own.
  */
 import type { Tool } from "./api.js";
 import { relativeToSandbox, resolveInSandbox } from "./sandbox.js";

@@ -14,7 +14,7 @@ export default defineConfig({
       provider: "v8",
       include: ["src/**/*.ts"],
       reporter: ["text-summary"],
-      // Floors from the first commit (docs/HANDOFF-infinite-agent.md §10), set just under the
+      // Floors from the first commit, set just under the
       // measured numbers: a new module under src/ with no test lands in the denominator at 0% and
       // fails the gate, which is the whole job they do.
       // Raised 2026-09-10 with git-ops.ts (the prose git layer and the dependency-free unified

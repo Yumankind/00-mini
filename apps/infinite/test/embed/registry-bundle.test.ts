@@ -1,5 +1,5 @@
 /**
- * The public bundle: the format, the precedence it wins, and what `read_public` does with it (§5.5).
+ * The public bundle: the format, the precedence it wins, and what `read_public` does with it.
  *
  * The format under test is the PUBLISHER's — `apps/infinite/src/registry/public-bundle.ts` builds
  * `{ version, ref, publishedAt, files: [{ path, text }] }` and PUTs it as `application/json`. These
@@ -90,7 +90,7 @@ describe("reading the publisher's document", () => {
   });
 });
 
-describe("§5.1 precedence, with a bundle present", () => {
+describe("precedence, with a bundle present", () => {
   const siteFile = { version: 1, depth: 2, intro: { name: "From the site file", line: "" } };
   const snippet = { version: 1, depth: 1, intro: { name: "From the snippet", line: "" } };
   const fromBundle = { version: 1, depth: 1, intro: { name: "From the bundle", line: "" } };

@@ -1,17 +1,13 @@
 /**
  * THE NAMED BRAINS — factories, not classes, because the difference between them is a base URL.
  *
- * Levels 2 and 3 of §6.1: the Overblast workspace's credits (`sk-obd` device token, base
- * `<worker>/ai/v1`) and the person's own keys. Each is one call to `OpenAICompatibleProvider` with
- * the right base and the right credential — except Anthropic, whose wire needs its own provider.
- *
  * NO CATALOG IS HARDCODED HERE. The house rule is that the platform ships mechanisms and the
  * vocabulary is configuration, so a catalog is a parameter: Overblast's models come from the mint
- * call's own `models` / `defaultModel` fields (cloud-agents contract §3b), OpenRouter's from its
+ * call's own `models` / `defaultModel` fields, OpenRouter's from its
  * live list, and a custom host's from whatever the person points it at. A default list baked in
  * here would be a list that is wrong the week after it is written.
  *
- * WHICH CLASS THESE ARE, given that (class-aware routing, §6, 2026-09-10). Every `ModelInfo` row a
+ * WHICH CLASS THESE ARE, given that. Every `ModelInfo` row a
  * caller passes carries its own `class`; a caller who passes NO rows leaves `models()` empty, and
  * `providerClasses()` in router.ts reads that as `strong`. That is the right reading precisely here:
  * the factories in this file are the cloud brains, and a cloud brain is the strong one.
@@ -32,13 +28,20 @@ export interface OverblastProviderOptions {
   defaultModel?: string;
   fetch?: FetchLike;
   id?: string;
+  /**
+   * The AI MODEL REGION this agent is pinned to: `eu` or `us` sends `X-Region: <region>` on every request, and absent (global) sends
+   * NO header at all. The proxy answers a pinned call from that region or refuses it by name
+   * (`model_not_in_region`, `region_unavailable`, …, read in `errors.ts`); it is never retried unpinned,
+   * and nothing here falls back to global.
+   */
+  region?: "eu" | "us";
 }
 
 /**
  * The Overblast credits brain.
  *
  * The bearer is a DEVICE token, never the container secret and never a platform key: one browser is
- * one revocable credential, exactly as one laptop is (contract §3b). A 402 from this base carries
+ * one revocable credential, exactly as one laptop is. A 402 from this base carries
  * `insufficient_credits` and the relative `topUp` paths, which `errors.ts` turns into the typed
  * refusal the router falls through on and the UI draws a button from.
  */
@@ -52,15 +55,18 @@ export function overblastProvider(options: OverblastProviderOptions): OpenAIComp
     // same rule is kept here rather than inventing a second one.
     defaultModel: options.defaultModel ?? options.catalog[0]?.id ?? "",
     fetch: options.fetch,
+    ...(options.region === "eu" || options.region === "us" ? { headers: { [MODEL_REGION_HEADER]: options.region } } : {}),
   });
 }
+
+/** The header the proxy reads, spelled once for this package (@00/shared `MODEL_REGION_HEADER`). */
+export const MODEL_REGION_HEADER = "X-Region";
 
 export type ByokVendor = "openai" | "anthropic" | "openrouter" | "custom";
 
 export interface ByokProviderOptions {
   vendor: ByokVendor;
   apiKey: string;
-  /** Required for `custom`; overrides the vendor default for the rest (a proxy, a staging host). */
   baseUrl?: string;
   catalog?: ModelInfo[];
   defaultModel?: string;
@@ -85,8 +91,6 @@ export const BYOK_BASE_URLS: Record<Exclude<ByokVendor, "custom">, string> = {
  * but no `cost`, and a session that cannot price itself cannot show a person what they are spending.
  * Its dollars become `Usage.costCents` in `openai-compatible.ts`, once, in one place.
  *
- * The key never leaves this browser and never reaches an embedded agent — §4.5's vault holds it and
- * §13 says the boundary out loud. This factory is handed a key; it stores nothing.
  */
 export function byokProvider(options: ByokProviderOptions): ModelProvider {
   const catalog = options.catalog ?? [];

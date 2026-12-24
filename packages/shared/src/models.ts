@@ -1,19 +1,6 @@
 /**
  * WHERE A MODEL MAY BE OFFERED — one vocabulary for the Mac engine and for the browser runtime.
  *
- * Bruno's ask, 2026-09-11: "gate the models to the compatible harness". A model row is a row in
- * several different pickers — the browser agent's local-brain list on a laptop and on a phone, the
- * Mac app's model table, a headless install's — and until now each of those guessed from a number
- * (VRAM, download size) whether the row belonged to it. A guess about a 3.4 GB ONNX bundle on a
- * phone is a guess that ends in a tab being killed, so the ROW says which harnesses it may appear
- * in and the picker filters on that and nothing else.
- *
- *   · `browser-desktop` — a tab on a computer: WebGPU, gigabytes of Cache Storage, a wide screen.
- *   · `browser-phone`   — a tab on a phone: a few hundred megabytes of GPU and no room for a wall
- *                         of rows. §12.6 of docs/HANDOFF-infinite-agent.md is this host.
- *   · `mac`             — the 00 Mac app and the engine it runs (Ollama, LM Studio, cloud keys).
- *   · `headless`        — the same engine with no app around it (00d on a server).
- *
  * TWO THINGS IT IS NOT. It is not readiness: a row offered on `browser-desktop` may still need two
  * gigabytes downloading, and `readiness()` on the provider stays the only truth about that. And it
  * is not a capability list: `vision`, `contextTokens` and `supportsTools` still say what a model can
@@ -32,6 +19,78 @@ export const HOSTS: readonly Host[] = ["browser-desktop", "browser-phone", "mac"
 /** Is this one of the four? For parsing a `hosts` array out of JSON somebody else wrote. */
 export function isHost(value: unknown): value is Host {
   return typeof value === "string" && (HOSTS as readonly string[]).includes(value);
+}
+
+/**
+ * WHERE A MODEL'S REQUESTS ARE PROCESSED — the AI model REGION (owner, 2026-09-23: "make sure we can
+ * choose the region for the AI models … only show the models available in the region").
+ *
+ * An agent that spends Overblast AI credits reaches its model through the platform's proxy, and the
+ * proxy can pin ONE request to providers hosted in one region: the engine sends the header
+ * `X-Region: eu|us`. Global — the default — sends no header at all, which is exactly today's behaviour.
+ *
+ * Only a credits brain can honour it. A BYOK key talks to its provider directly, and a local model
+ * never leaves the machine, so neither has a region to choose; pickers say so rather than offering a
+ * control that would do nothing.
+ *
+ */
+export type ModelRegion = "eu" | "us";
+
+/** The regions a request may be pinned to, in the order a document lists them. */
+export const MODEL_REGIONS: readonly ModelRegion[] = ["eu", "us"];
+
+/** What an agent stores: a region, or `global` (no pinning). Absent on a profile means `global`. */
+export type ModelRegionSetting = "global" | ModelRegion;
+
+/** Every value the setting takes, in the order a picker shows them. */
+export const MODEL_REGION_SETTINGS: readonly ModelRegionSetting[] = ["global", "eu", "us"];
+
+/** The header the proxy reads. Global sends none. */
+export const MODEL_REGION_HEADER = "X-Region";
+
+export function isModelRegion(value: unknown): value is ModelRegion {
+  return typeof value === "string" && (MODEL_REGIONS as readonly string[]).includes(value);
+}
+
+export function isModelRegionSetting(value: unknown): value is ModelRegionSetting {
+  return value === "global" || isModelRegion(value);
+}
+
+/**
+ * The region a request should be PINNED to, or undefined for global. Anything that is not exactly a
+ * region — absent, `"global"`, a typo in a hand-edited profile — is global: sending an unknown value
+ * would earn a 400 on every turn, and the only honest default for "nobody chose" is no pinning.
+ */
+export function pinnedModelRegion(setting: unknown): ModelRegion | undefined {
+  return isModelRegion(setting) ? setting : undefined;
+}
+
+/**
+ * How a model with these `regions` fits a region setting — what a picker filters on:
+ *
+ *   · `ok`          — usable: the setting is global, or the region is on the model's list;
+ *   · `unavailable` — the platform says this region does not serve it (the list is known and lacks it);
+ *   · `unknown`     — the platform could not say (`regions` absent). Shown with a note, never hidden:
+ *                     "unknown" is not "not available", and the proxy is the final judge.
+ */
+export type ModelRegionFit = "ok" | "unavailable" | "unknown";
+
+export function modelRegionFit(regions: readonly string[] | undefined, setting: unknown): ModelRegionFit {
+  const pinned = pinnedModelRegion(setting);
+  if (!pinned) return "ok";
+  if (!regions) return "unknown";
+  return regions.includes(pinned) ? "ok" : "unavailable";
+}
+
+/**
+ * WITHDRAWN, BUT STILL RESOLVABLE — `hidden`, the flag beside `hosts` (additive, 2026-09-12).
+ *
+ * `true` and never `false`: the absence of the field is the ordinary case and a row that reads
+ * `hidden: false` would be a row somebody thought about twice. Kept in the catalogue so an id
+ * already chosen or already downloaded still resolves, never offered by any picker on any host.
+ */
+export function isHiddenModel(row: { hidden?: true }): boolean {
+  return row.hidden === true;
 }
 
 /** Providers whose model runs ON this machine. Mirrors LOCAL_PROVIDER_DEFS in the engine's
@@ -137,11 +196,6 @@ export interface ExploreModel {
   key: string;
   provider: string;
   providerLabel: string;
-  /**
-   * The SUPPLIER, with 00's `-frontier` plumbing suffix stripped (see frontier-models.ts). Group and
-   * filter by this, never by `provider`: `anthropic` and `anthropic-frontier` are one company, and only
-   * exist as two registry entries because pi replaces a provider's model list when models are supplied.
-   */
   supplier?: string;
   id: string;
   name: string;
@@ -172,6 +226,12 @@ export interface ExploreModel {
   unlockable?: boolean;
 
   // ── facts from the published model catalog (catalogs/llm-models.json) ──
+  /**
+   * CREDITS ROWS ONLY: the regions whose in-region endpoint serves this model (see `ModelRegion`).
+   * `[]` = global only. ABSENT = unknown (the platform could not say) — a region picker shows such a
+   * row with a note rather than hiding it. Never set on BYOK or local rows: they have no region.
+   */
+  regions?: ModelRegion[];
   /** ISO launch date. */
   released?: string;
   /** ISO date its training data ends — how current its world knowledge is. */

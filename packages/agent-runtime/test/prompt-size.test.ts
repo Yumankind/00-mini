@@ -86,7 +86,7 @@ describe("the prompt a fresh agent is handed", () => {
     const spent = estimateTokens(fitted + fallbackToolPrompt(tools.map((tool) => tool.schema)));
     expect(spent).toBeLessThanOrEqual(2048 * 0.75);
     // And the interview still happens: that is the whole of this turn.
-    expect(fitted).toContain("FIRST-RUN SETUP");
+    expect(fitted).toContain("First-run setup");
     expect(fitted).toContain("finish_onboarding");
   });
 });

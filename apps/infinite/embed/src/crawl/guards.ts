@@ -7,8 +7,6 @@
  * readable list of shapes that MEAN a state change, checked before a URL is ever enqueued, and the
  * owner can only ever ADD to it (`doNotTouch`), never subtract.
  *
- * The list, in prose, exactly as docs/HANDOFF-infinite-agent.md §5.2.1 states it:
- *
  *   - anything that ends a session or removes something:
  *       logout, signout, sign-out, delete, remove, cancel, unsubscribe
  *   - anything that buys:  add-to-cart, checkout/complete, checkout/confirm
@@ -18,8 +16,11 @@
  *   - plus the owner's `excludes` and `doNotTouch` paths.
  *
  * Everything here is a pure predicate over a URL string so the whole list is unit-testable with no
- * network and no DOM.
+ * network and no DOM — with one exception at the bottom, `prefixRuleLine`, which is the one sentence
+ * in this file a PERSON reads and is therefore translated.
  */
+
+import { t } from "../../../src/i18n/i18n.js";
 
 /** Path-or-query shapes that mean "this URL changes something". Never fetched. */
 export const STATE_CHANGE_PATTERNS: readonly RegExp[] = [
@@ -59,7 +60,6 @@ export interface ScopeOptions {
 export function sameOrigin(url: string, origin: string): boolean {
   try {
     const u = new URL(url, origin);
-    // Scheme AND host, per §5.2.1. `URL.origin` compares both, and the port with them.
     return u.origin === new URL(origin).origin;
   } catch {
     return false;
@@ -84,11 +84,41 @@ export function isGuarded(url: string, opts: Pick<ScopeOptions, "excludes" | "do
   return null;
 }
 
-/** `/help` covers `/help` and `/help/faq`, and does NOT cover `/helpful`. */
+/**
+ * `/help` covers `/help`, `/help/`, `/help.html` and `/help/faq` — and NEVER `/helpers`.
+ *
+ * WHY THE EXTENSION HALF EXISTS. This used to be a directory rule and nothing else, so on the
+ * commonest shape of website there is — one where every page is a file, `/help.html`, `/pricing.html`
+ * — an owner who wrote `includes: ["/help", "/pricing"]` matched NOTHING. Not one page, not even the
+ * page the visitor was standing on, and the panel said "I could not find that on this site" with no
+ * hint that the crawl had been refused its own site (found by the QA pass, 2026-09-11).
+ *
+ * So a prefix matches at a SEGMENT BOUNDARY (`/help`, `/help/anything`) **or** where the same name
+ * carries a file extension (`/help.html`, `/help.php`). `/helpers` matches neither: `ers` is not a
+ * boundary and not an extension. One rule, three carriers of the same intention, and the two chip
+ * fields in the wizard say it in words.
+ */
 export function prefixes(prefix: string, path: string): boolean {
   if (!prefix) return false;
   const p = prefix.endsWith("/") ? prefix.slice(0, -1) : prefix;
-  return path === p || path.startsWith(`${p}/`);
+  if (path === p || path.startsWith(`${p}/`)) return true;
+  // `/help` ⇒ `/help.html`: the same name, plus one extension, and nothing after it.
+  return EXTENSION_TAIL.test(path.slice(p.length)) && path.startsWith(p);
+}
+
+/** What may follow a prefix and still be the same page: exactly one file extension. */
+const EXTENSION_TAIL = /^\.[A-Za-z0-9]{1,8}$/;
+
+/**
+ * The words the wizard's three path fields use, so the rule is stated where it is answered.
+ *
+ * A FUNCTION and not a const: the owner reads it, so it is translated (src/i18n/i18n.ts), and a const
+ * would be fixed in English when this module loads — before the wizard's bundle has a table.
+ */
+export function prefixRuleLine(): string {
+  return t(
+    "A path matches the page itself, the same page with an extension and everything under it: /help covers /help, /help.html and /help/faq — never /helpers.",
+  );
 }
 
 /** Everything the crawler asks before a URL joins the frontier. Returns null when it may be fetched. */

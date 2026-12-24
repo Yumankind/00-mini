@@ -1,5 +1,5 @@
 /**
- * THE REF — this agent's public name on every website it runs on (§5.1).
+ * THE REF — this agent's public name on every website it runs on.
  *
  * `ia_<base32 unix-seconds>_<12 base32>`, minted HERE, in this browser, OFFLINE, with no server call
  * of any kind. That is the whole point: the ref is what a site owner pastes into their page, it is
@@ -10,7 +10,7 @@
  * ── THE GRAMMAR IS A CROSS-REPO CONTRACT ───────────────────────────────────────────────────────
  *
  * The worker refuses a ref that does not match its own `REF_RE` with `bad_ref` before it looks at
- * anything else (moltworker `worker/src/infinite/refs.ts`). So the alphabet (RFC 4648 lower case),
+ * anything else. So the alphabet (RFC 4648 lower case),
  * the seconds field (6–9 digits, which covers 1971 to the year 3000) and the random field (exactly
  * 12 characters, 60 bits) are copied from that file rather than re-invented: a ref this app mints
  * and the worker will not take is a ref a person pasted into their site for nothing.
@@ -77,11 +77,10 @@ export function refMintedAtSeconds(ref: string): number | null {
 }
 
 /**
- * The snippet a site owner pastes, for this ref (§5.1).
+ * The snippet a site owner pastes, for this ref.
  *
  * The product origin is THIS app's own origin, because the site Worker serves `/e/<ref>.js` from the
- * same place the PWA is served from (§9.1: "the loader and the PWA are static; they ship from their
- * own Worker site"). Hard-coding a host here would produce a snippet that works on production and
+ * same place the PWA is served from. Hard-coding a host here would produce a snippet that works on production and
  * silently points a developer's localhost build at production too.
  */
 export function embedSnippet(ref: string, origin: string, attrs: Record<string, string> = {}): string {
@@ -116,6 +115,21 @@ export async function readAppMemo(): Promise<RegistryAppMemo | null> {
   return kvGet<RegistryAppMemo>(REGISTRY_APP_KEY);
 }
 
+/**
+ * A PLAIN COPY GOES TO THE STORE, and it is made HERE rather than at the two call sites.
+ *
+ * FOUND LIVE, 2026-09-12, and it is the third time this exact trap has been sprung: `memo` in
+ * `state/registry.ts` is a `ref` over an object, so `memo.value` hands back Vue's reactive PROXY, and
+ * IndexedDB stores by structured clone — which refuses a proxy outright with `DataCloneError`. `kvSet`
+ * swallows its failures by design (a browser that will not remember still runs the session), so the
+ * write failed in silence and **the claim was forgotten on every reload**: `loadRegistry` reads the
+ * memo back unconditionally, got `null`, and an app that had been claimed a second earlier had no app
+ * id — no drain, no presence, no sites, no sessions, and no banner to say why.
+ *
+ * The same mistake was fixed twice before at the CALLER (`markConversationOpened`'s read marks, and
+ * `rememberHandled`'s), and a third caller got it wrong because the rule lived in two comments rather
+ * than in the function that writes. It lives here now: every writer of this key is safe by default.
+ */
 export async function writeAppMemo(memo: RegistryAppMemo): Promise<void> {
-  await kvSet(REGISTRY_APP_KEY, memo);
+  await kvSet(REGISTRY_APP_KEY, { ...memo });
 }

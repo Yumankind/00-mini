@@ -1,17 +1,6 @@
 /**
  * THE PARENT SIDE OF THE LIVE PREVIEW — this app talking to the preview origin.
  *
- * WHY `allow-same-origin` IS HERE AND IS NOT A MISTAKE. Everywhere else in this app that flag is
- * forbidden beside `allow-scripts`, and for a good reason: on OUR origin the pair is documented as
- * equivalent to removing the sandbox, and it would hand a page the agent wrote this app's OPFS,
- * IndexedDB vault and DOM. The frame opened here is not on our origin. It is on the PREVIEW origin
- * (`apps/infinite-preview-site`, a Worker with no bindings and no storage of its own), so
- * "same origin" means same as ITSELF: the frame keeps an identity, which is what lets it register a
- * service worker and be served by one, and that identity is not ours, so there is nothing of the
- * person's inside it to reach. That is the entire reason the second origin exists — see review item
- * 15 of docs/HANDOFF-infinite-agent.md and the measured write-up at the top of `virtual-ports.ts`:
- * on one origin a browser offers only "opaque and never served" or "served and holding the vault".
- *
  * WHAT CROSSES THE BORDER, AND WHAT DOES NOT. What crosses: the bytes of ONE folder the person chose
  * to preview, and the answers to virtual-port requests for that preview. What does not: the vault,
  * the agent's identity files, anything outside the folder, and any dot-folder inside it (`planFileSet`
@@ -46,6 +35,7 @@ import {
   type FileSetPlan,
   type PickedElement,
 } from "../lib/pick.js";
+import { collectRefs } from "../lib/preview-resolve.js";
 import { serveMimeFor } from "../lib/virtual-route.js";
 import { handleVirtualRequest, type VirtualResponse } from "./virtual-ports.js";
 
@@ -233,6 +223,12 @@ export interface FileSetResult {
   plan: FileSetPlan;
   files: PreviewFile[];
   entry: string;
+  /**
+   * References the page names that are not in the workspace, as they are written in the page. Always
+   * empty for a folder post (a folder carries whatever is in it); filled by `buildPageSet`, which
+   * goes looking for named files and can come back without one.
+   */
+  missing: string[];
 }
 
 /**
@@ -254,12 +250,85 @@ export async function buildFileSet(
     listed.push({ path: entry.path, size: entry.stat.size });
   }
   const plan = planFileSet(root, listed, serveMimeFor, opts);
-  if (plan.refusal) return { plan, files: [], entry: "" };
+  if (plan.refusal) return { plan, files: [], entry: "", missing: [] };
+  return { plan, files: await readPlanned(fs, plan), entry: entryPageFor(plan, opts.entry), missing: [] };
+}
+
+/**
+ * ONE PAGE AND WHAT IT ASKS FOR: the other way to fill a file set, and the one that answers
+ * "preview the page at the top of the workspace".
+ *
+ * WHAT IT POSTS. The entry page, plus the local files the page NAMES (`collectRefs`: stylesheet
+ * links, script `src`, image `src`, resolved with `resolveRelative`), and nothing else. ONE LEVEL,
+ * for the reason `power/preview.ts` already gives: a stylesheet's own `@import` and `url()` are not
+ * followed, because `preview-resolve` does not read CSS, and a page that pulled in a hundred sprites
+ * would block the pane on a hundred OPFS reads.
+ *
+ * WHAT IT LEAVES OUT, AND SAYS SO. A reference that is absolute, a data URI or a fragment is left as
+ * written (the served page will try it, and inside the sandbox it may). A reference to a file that is
+ * not there comes back in `missing` and the page is served without it, the same answer the snapshot
+ * road gives. A reference that resolves ABOVE the page's own folder cannot be served under
+ * `/s/<site>/` at all, so `planFileSet` skips it as "outside the folder" and the pane prints that.
+ *
+ * The caps still bind: this goes through the same `planFileSet`, so a page that names two hundred
+ * megabytes of video is refused here too and falls back to the snapshot.
+ */
+export async function buildPageSet(
+  fs: AgentFs,
+  entryPath: string,
+  opts: { maxBytes?: number; maxFiles?: number } = {},
+): Promise<FileSetResult> {
+  const root = folderOf(entryPath);
+  const name = fileOf(entryPath);
+  const html = await fs.readText(entryPath);
+  const entryStat = await fs.stat(entryPath);
+  const listed: { path: string; size: number }[] = [{ path: entryPath, size: entryStat?.size ?? html.length }];
+  const missing: string[] = [];
+  const seen = new Set<string>([entryPath]);
+
+  for (const ref of collectRefs(html, entryPath)) {
+    if (!ref.path || seen.has(ref.path)) continue;
+    seen.add(ref.path);
+    const stat = await fs.stat(ref.path);
+    if (!stat || stat.kind !== "file") {
+      missing.push(ref.ref);
+      continue;
+    }
+    listed.push({ path: ref.path, size: stat.size });
+  }
+
+  const plan = planFileSet(root, listed, serveMimeFor, opts);
+  if (plan.refusal) return { plan, files: [], entry: "", missing };
+  return { plan, files: await readPlanned(fs, plan), entry: entryPageFor(plan, name), missing };
+}
+
+async function readPlanned(fs: AgentFs, plan: FileSetPlan): Promise<PreviewFile[]> {
   const files: PreviewFile[] = [];
   for (const item of plan.entries) {
     files.push({ site: item.site, mime: item.mime, bytes: await fs.readFile(item.path), source: item.path });
   }
-  return { plan, files, entry: entryPageFor(plan, opts.entry) };
+  return files;
+}
+
+/** The folder a path sits in, or `""` for a file at the very root. */
+export function folderOf(file: string): string {
+  const slash = file.lastIndexOf("/");
+  return slash < 0 ? "" : file.slice(0, slash);
+}
+
+/** The last segment of a path. */
+export function fileOf(file: string): string {
+  const slash = file.lastIndexOf("/");
+  return slash < 0 ? file : file.slice(slash + 1);
+}
+
+/**
+ * The folders whose walk is never what the Preview button meant: the agent's own root, and the
+ * workspace root. A page sitting in either of those is posted by reference (`buildPageSet`).
+ */
+export const WORKSPACE_FOLDER = "workspace";
+export function isWholeWorkspace(root: string): boolean {
+  return root === "" || root === WORKSPACE_FOLDER;
 }
 
 /** One file, re-read after a `file_changed`. `bytes: null` when it went away. */

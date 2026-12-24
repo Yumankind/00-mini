@@ -1,7 +1,5 @@
 <script setup lang="ts">
 /**
- * The claim, as a full pane — §5.4.
- *
  * WHY IT TAKES THE WHOLE SCREEN. This is the one moment in Phase 3 where a person grants something
  * irreversible: the signature they are about to make says *this agent is the agent of that website*,
  * and the app can never be claimed again. The link that brought them here was opened by a page on

@@ -4,7 +4,7 @@ import { parseRobots, parseSitemap, robotsAllows } from "../../embed/src/crawl/r
 
 const scope = { origin: "https://shop.example", includes: [], excludes: [], doNotTouch: [] };
 
-describe("the state-change guard list (§5.2.1)", () => {
+describe("the state-change guard list", () => {
   // Every shape the plan names, one case each. A regression here is a crawl that logs somebody out.
   const guarded = [
     "/logout",
@@ -65,10 +65,34 @@ describe("scope", () => {
     expect(rejectReason("https://shop.example/help/x", { ...scope, includes: ["/help"] })).toBeNull();
   });
 
-  it("prefixes match whole segments only", () => {
-    expect(prefixes("/help", "/help")).toBe(true);
-    expect(prefixes("/help", "/help/faq")).toBe(true);
-    expect(prefixes("/help", "/helpful")).toBe(false);
+  /**
+   * THE BUG THIS PINS (QA pass, 2026-09-11): on a site of `.html` files — which is most of them —
+   * `includes: ["/help", "/pricing"]` matched nothing at all. Not one page, not even the page the
+   * visitor was standing on, and the panel answered "I could not find that on this site" for ever.
+   */
+  it("prefixes match a segment boundary OR the same name with an extension", () => {
+    for (const path of ["/help", "/help/", "/help.html", "/help/faq", "/help/faq/returns", "/help.php"]) {
+      expect(prefixes("/help", path), path).toBe(true);
+    }
+    for (const path of ["/helpers", "/helpful", "/help-centre", "/helping.html", "/other/help"]) {
+      expect(prefixes("/help", path), path).toBe(false);
+    }
+    // A prefix the owner wrote with its slash means the same thing.
+    expect(prefixes("/help/", "/help.html")).toBe(true);
+    // Everything, as before: an empty prefix is not a rule, and "/" is every path.
+    expect(prefixes("", "/help")).toBe(false);
+    expect(prefixes("/", "/help.html")).toBe(true);
+  });
+
+  it("carries the extension rule into every list the owner can write", () => {
+    expect(rejectReason("https://shop.example/help.html", { ...scope, includes: ["/help"] })).toBeNull();
+    expect(rejectReason("https://shop.example/pricing.html", { ...scope, includes: ["/help"] })).toContain(
+      "include list",
+    );
+    expect(rejectReason("https://shop.example/terms.html", { ...scope, excludes: ["/terms"] })).toContain("exclude");
+    expect(rejectReason("https://shop.example/basket.html", { ...scope, doNotTouch: ["/basket"] })).toContain(
+      "do-not-touch",
+    );
   });
 
   it("canonicalises away the fragment and a trailing slash", () => {

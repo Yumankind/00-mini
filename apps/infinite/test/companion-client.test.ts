@@ -1,5 +1,3 @@
-// THE FOUR CALLS, AND THE ONE THAT IS NOT SIGNED — §14.1–14.3.
-//
 // What is pinned here is the SHAPE of each request, because that is the whole of the contract with
 // the engine builder: the path, the method, which headers ride along, and — for the git transport —
 // that the signature covers the path the request is actually sent to and the body it actually
@@ -60,7 +58,9 @@ describe("pairing", () => {
       { base: BASE, engineFp: ENGINE, code: " amber-lantern-quiet ", name: "this browser", agentId: "ag_1" },
       env,
     );
-    expect(identity).toEqual({ fingerprint: "dev-fp", engineName: "Studio", scopes: ["git", "fetch"] });
+    // `agents` is the run door's half of the identity: the Mac-side workspaces a command may land
+    // in. A pair reply carries none, and an empty list is what "none offered" reads as.
+    expect(identity).toEqual({ fingerprint: "dev-fp", engineName: "Studio", scopes: ["git", "fetch"], agents: [] });
     expect(seen[0].url).toBe(`${BASE}${COMPANION_PAIR_PATH}`);
     expect(seen[0].method).toBe("POST");
     // No signature: the engine has nothing to verify one against yet. The terminal is the proof.

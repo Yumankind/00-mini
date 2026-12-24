@@ -100,6 +100,39 @@ export interface CliAccount {
    * turn then fails. Cleared the moment a turn on this account succeeds.
    */
   unusableReason?: string;
+  /** ISO time `unusableReason` was recorded (the `at` of the derived `login_rejected` problem). */
+  unusableAt?: string;
+  /**
+   * The vendor stopped accepting this account's LOGIN: the token expired, was revoked, or the CLI says
+   * it is not signed in any more. Recorded by the engine the moment a turn fails that way (the run then
+   * moves on to the pool's next account, exactly as a usage limit does), and by the codex keep-alive
+   * when a refresh fails. Persisted rather than inferred per turn so a remote client can say "sign in
+   * again" without reading a failed turn. Cleared when this account next succeeds, when a refresh
+   * succeeds, or when its token/home is replaced. `message` is the CLI's own short wording with any
+   * token-like text redacted; it never carries a secret.
+   */
+  authProblem?: { code: "expired" | "auth_failed"; message: string; at: string };
+}
+
+/**
+ * Why a registered account cannot be used right now, as one code a client can switch on.
+ * - `rate_limited`: it hit a usage limit (`until` = when the vendor said it resets, when it said).
+ * - `login_rejected`: the vendor refuses this login for this CLI outright (e.g. Google's ineligible tier).
+ * - `expired`: the login/token expired and could not be refreshed — sign in again.
+ * - `auth_failed`: the CLI rejected the credentials (invalid, revoked, or signed out) — sign in again.
+ * - `unusable`: the account's saved login is not usable at all (the live probe says it is signed out,
+ *   or its saved login directory is gone).
+ */
+export type CliAccountProblemCode = "rate_limited" | "login_rejected" | "expired" | "auth_failed" | "unusable";
+
+export interface CliAccountProblem {
+  code: CliAccountProblemCode;
+  /** One line for the operator. Never contains a token or other secret. */
+  message: string;
+  /** ISO time the problem was recorded (or observed, for a derived one). */
+  at: string;
+  /** ISO time a `rate_limited` account becomes usable again, when the vendor said so. */
+  until?: string;
 }
 
 /** Freshness of an account's underlying token, so the UI can warn before it lapses. */
@@ -130,4 +163,6 @@ export interface CliAccountView extends CliAccount {
   status: CliAccountStatus;
   /** Token freshness (codex reads its auth.json; claude decodes the setup-token). */
   token?: CliTokenInfo;
+  /** Present only when the account cannot run right now — see CliAccountProblem. */
+  problem?: CliAccountProblem;
 }

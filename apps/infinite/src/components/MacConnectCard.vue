@@ -1,7 +1,5 @@
 <script setup lang="ts">
 /**
- * The 00 Mac and the 00 phone — §8.4 and §8.5 — as one card in Connections.
- *
  * TWO DOORS, DELIBERATELY IN ONE PLACE. They are opposite directions of the same protocol and the
  * same relay credential, and a person who has set one up has already done nine tenths of the other.
  * Splitting them would mean asking for the relay key twice and explaining the glance code twice.
@@ -11,7 +9,10 @@
  */
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import TablerIcon from "./TablerIcon.vue";
+import VaultInline from "./VaultInline.vue";
+import { useT } from "../i18n/vue.js";
 import { agent, profile } from "../state/agent.js";
+import { refreshVault, vaultState } from "../state/vault.js";
 import {
   admitPhone,
   chooseMac,
@@ -37,7 +38,7 @@ import {
   macTokenSet,
   mountMacFromOwned,
   refreshPhones,
-  saveRelayToken,
+  relayKeyAfterVault,
   sendToMac,
   startAnswering,
   stopAnswering,
@@ -46,16 +47,14 @@ import { chooseBrain, refreshBrains, selectedBrain } from "../state/connections.
 import { ed25519Available } from "../mac/wire.js";
 import { RELAY_NOT_CONFIGURED_LINE, relayConfigured } from "../mac/config.js";
 
+const { t } = useT();
+
 const open = ref(false);
 const tokenField = ref("");
 const draft = ref("");
 const supported = ed25519Available();
-/**
- * §12.1 has not named the production origin, and a build may point at none at all. Read once, at
- * setup: it is a build-time constant, so a computed would recompute a value that cannot change. The
- * card then says the same thing the live-transfer card says when its rooms are unbuilt — "not
- * connected yet" — instead of offering two doors whose every call is a network error (gap audit A1).
- */
+/** The vault is shut, whether that is "never made one" or "locked since this tab opened". */
+const vaultShut = computed(() => !vaultState.value.unlocked);
 const relayReady = relayConfigured();
 
 /** The wiring call. Done here rather than in the boot so `runtime/bootstrap.ts` stays the file that
@@ -71,7 +70,6 @@ watch(
 );
 
 const chosen = computed(() => macChosen.value);
-/** §8.4's second door: the same admitted session, used as a BRAIN rather than as a chat box. */
 const brainOn = computed(() => selectedBrain.value === "remote" || selectedBrain.value === "remote-mac");
 
 /**
@@ -95,6 +93,24 @@ async function send(): Promise<void> {
   draft.value = "";
   await sendToMac(text);
 }
+
+/**
+ * The relay key, sealed — from the button, and from the vault form the moment it opens.
+ *
+ * ONE FUNCTION FOR BOTH, so making a vault here cannot leave the person on a screen that still asks
+ * for the key they already typed. What an empty box means is `src/mac/state.ts`'s decision, not this
+ * card's: a browser that has been here before only needed the vault opening.
+ */
+async function sealRelayKey(): Promise<void> {
+  if (await relayKeyAfterVault(tokenField.value)) tokenField.value = "";
+}
+
+/** Which of the two forms this card offers is read from the vault, not remembered from boot — the
+ *  wrong one is the dead end again, on a screen whose whole job is to close one. */
+function toggle(): void {
+  open.value = !open.value;
+  if (open.value) void refreshVault();
+}
 </script>
 
 <template>
@@ -115,7 +131,7 @@ async function send(): Promise<void> {
     </div>
 
     <div v-else class="panel px-3 py-3 space-y-3">
-      <button type="button" class="w-full flex items-center gap-2 text-left" @click="open = !open">
+      <button type="button" class="w-full flex items-center gap-2 text-left" @click="toggle()">
         <TablerIcon name="plug-connected" :size="15" class="shrink-0" />
         <span class="text-[12px] flex-1">Drive your Mac's agent, or let your phone reach this one</span>
         <TablerIcon :name="open ? 'chevron-down' : 'chevron-right'" :size="14" class="shrink-0" />
@@ -138,13 +154,37 @@ async function send(): Promise<void> {
             placeholder="Your 00 Cloud account key"
             class="ia-input w-full h-8 text-[11px]"
           />
-          <button type="button" class="ia-btn w-full h-8 text-[11px]" @click="saveRelayToken(tokenField)">
+          <!-- A shut vault is a thing to open HERE, not a thing to be told about:
+               this used to end at `saveRelayToken`'s one amber sentence, with nothing on the screen
+               that could make a vault or unlock one. The same inline form the gate and the Overblast
+               flow draw, and the key is sealed the moment the vault opens. -->
+          <div v-if="vaultShut" class="rounded-xl border border-[var(--color-line)] px-3 py-2.5">
+            <div class="flex items-center gap-2 mb-1.5">
+              <TablerIcon name="lock" :size="14" class="shrink-0 text-[var(--color-phosphor)]" />
+              <span class="text-[12px] font-semibold">
+                {{ vaultState.exists ? t("Unlock your vault") : t("Create your vault") }}
+              </span>
+            </div>
+            <p class="text-[11px] text-[var(--color-amber)] leading-relaxed mb-2">
+              {{
+                vaultState.exists
+                  ? t("Unlock your vault first: the relay key is only ever stored sealed.")
+                  : t("The relay key is only ever stored sealed, so this browser needs a vault to hold it.")
+              }}
+            </p>
+            <VaultInline @done="sealRelayKey()" />
+          </div>
+          <button
+            type="button"
+            class="ia-btn w-full h-8 text-[11px]"
+            :disabled="vaultShut || !tokenField.trim()"
+            @click="sealRelayKey()"
+          >
             Seal it in the vault
           </button>
         </div>
 
         <template v-else>
-          <!-- ── §8.4: this browser as a client ─────────────────────────────────────────────── -->
           <div class="space-y-2">
             <div class="text-[11px] font-semibold flex items-center gap-1.5">
               <TablerIcon name="device-laptop" :size="13" /> Drive the agent on your Mac
@@ -239,7 +279,6 @@ async function send(): Promise<void> {
             </div>
           </div>
 
-          <!-- ── §8.5: this browser as an engine ───────────────────────────────────────────── -->
           <div class="space-y-2 pt-2 border-t border-[var(--color-line)]">
             <div class="text-[11px] font-semibold flex items-center gap-1.5">
               <TablerIcon name="shield-check" :size="13" /> Let my phone reach {{ profile?.displayName ?? "this agent" }}

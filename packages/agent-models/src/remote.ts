@@ -12,7 +12,7 @@
  *
  * What it does instead is the ordinary thing a person may always do: ASK THEIR OWN MAC. The 00 app
  * on that Mac already offers those subscriptions as brains for the agent sitting there, under the
- * vendor's own client, on the machine it was signed in on. Mobile connect (§8.4) already lets a
+ * vendor's own client, on the machine it was signed in on. Mobile connect already lets a
  * device the operator ADMITTED AT THE MAC send that agent a prompt and read its answer. This
  * provider is those two facts joined: the browser sends a sentence, the Mac's agent thinks with
  * whatever brain it is configured with, and a sentence comes back. The subscription is used on the

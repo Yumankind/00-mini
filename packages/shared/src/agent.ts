@@ -2,7 +2,7 @@ import type { AgentEngine, CliEngineId } from "./cli-engines.js";
 import type { WorkspaceMemberCard, WorkspaceSeatRevoked } from "./overblast.js";
 import type { AutoReplySettings, GroupEngageSettings, OutgoingSettings } from "./comms.js";
 import type { VoiceConfig } from "./voice.js";
-import { isLocalProviderId } from "./models.js";
+import { isLocalProviderId, type ModelRegionSetting } from "./models.js";
 
 /** Capabilities that can be toggled per agent. Default: everything OFF (opt-in). */
 export interface Capabilities {
@@ -153,11 +153,6 @@ export const ALWAYS_ON: ActiveHours = { mode: "always", windows: [] };
  * Where an agent's browser (the "computer use" Chrome) keeps what a login leaves behind — cookies,
  * localStorage, IndexedDB.
  *
- * "shared" is the useful default: ONE Chrome profile on disk per agent, so an operator logs into a site
- * once in the browser panel and every future session of that agent is already signed in. The cost is
- * plain: that login is now the AGENT's, and anyone who can reach the agent (a paired device, a peer
- * operator it's shared with) can drive a browser that is already inside the account.
- *
  * "session" is the answer when that's not acceptable: a throwaway context per agent SESSION, nothing
  * written to disk, gone when the session ends. Every session starts logged out.
  */
@@ -182,6 +177,12 @@ export interface BrowserSettings {
    * fail to launch rather than degrade.
    */
   headed?: boolean;
+  /**
+   * WHICH browser: a Chromium-family browser installed on the machine ("chrome", "chrome-beta",
+   * "chrome-canary", "msedge", "brave", "chromium" — browser-apps.ts). Absent, or not installed here,
+   * launches the machine's default. Each has its own profile, so switching never mixes sign-ins.
+   */
+  app?: string;
 }
 
 /** Update display name / emoji / active hours. */
@@ -232,10 +233,6 @@ export interface UpdateAgentProfileRequest {
 
 /**
  * WHETHER AN AGENT'S OWN TASKS AND TEMPLATES TRAVEL, and it is a per-agent decision.
- *
- * An agent that has never been connected keeps its work in folders on this machine
- * (`docs/local-entities.md`). Connecting one used to leave those folders where they were, forever,
- * beside a workspace holding the same kind of record — two task lists, one operator, no relationship.
  *
  * Two modes, and the third state is not a mode:
  *
@@ -332,6 +329,23 @@ export interface MediaModelPrefs {
   machines?: string[];
 }
 
+/**
+ * One agent's part in the box's work jobs. Owner-only to change, like the rest
+ * of the profile.
+ */
+export interface AgentWorkJobsSetting {
+  /** `false` keeps this agent out of the runner: it never asks the worker for a job. Absent is on. */
+  take?: boolean;
+  /**
+   * "Use my subscription for this agent's customer work" (SAFE-WORK-FOLDERS 8a). Off by default: a job for a
+   * customer, a member or a group runs on an API-key model (the workspace's gateway) and never on the owner's
+   * personal sign-ins. On, those jobs may THINK on the agent's own subscription model (the sign-in stays in the
+   * engine); no subscription credential is ever put in such a job's environment. The provider's terms are the
+   * owner's to check.
+   */
+  subscriptionForCustomerWork?: boolean;
+}
+
 export interface AgentProfile {
   /** How long files handed to this agent live: composer attachments and arrivals from the outside
    *  world, separately, with an optional per-channel override. See agent-storage.ts. */
@@ -385,6 +399,15 @@ export interface AgentProfile {
    *  background brain — no fallback to the main model, since a guess is not worth frontier tokens), or
    *  natively on a claude-cli brain, which emits one with the turn. */
   nextSuggest?: boolean;
+  /**
+   * AI MODEL REGION (default `global`): where this agent's AI-credits requests are processed. `eu` or
+   * `us` pins every request the agent makes through the platform's proxy to providers in that region
+   * (header `X-Region`, see MODEL_REGION_HEADER) and limits its credits pickers to models served
+   * there; `global` — or absent — pins nothing. Per agent because the brain is chosen per agent; it
+   * applies to every credits model the agent uses (main, public, subagent, secondary). BYOK and local
+   * models have no region and ignore it.
+   */
+  modelRegion?: ModelRegionSetting;
   /** Extra models the operator keeps within reach. `model` stays the default; these are the
    *  alternates the session composer offers, so switching mid-session is a shortlist rather than a
    *  scroll through a thousand ids. Not used unless the operator picks one. */
@@ -468,6 +491,12 @@ export interface AgentProfile {
   /** This agent's own answer for a turn a crash cut short. ABSENT = inherit the machine-wide policy,
    *  which is what an operator who never opened the setting meant. See {@link ResumeInterruptedPolicy}. */
   resumeInterrupted?: ResumeInterruptedOverride;
+  /**
+   * WORK JOBS on a cloud box (apps/00d/src/work-jobs.ts). Read only where the worker has turned the box's
+   * job runner on (`ZEROZERO_WORK_JOBS=1`); everywhere else nothing reads it. ABSENT means: this agent takes
+   * the jobs the workspace queues for it, on API-key models for everyone but the owner.
+   */
+  workJobs?: AgentWorkJobsSetting;
   /** Extra tools granted to the restricted public/DM (light) agent. Off by default. */
   publicExtras: PublicExtras;
   /** True until the BOOTSTRAP.md interview is completed. */
@@ -517,6 +546,51 @@ export interface AgentProfile {
   /** MOBILE CONNECT: may this agent be driven from the phone? Deny by default; set only on
    *  this machine. The platform reads it and can never write it. */
   mobileConnect?: boolean;
+  /**
+   * WHERE THIS AGENT WAS FIRST CREATED — write-once. Stamped at creation (`scaffoldAgent`) and never
+   * changed by a migration: an agent uploaded from a Mac to the cloud is still `mac`-born, which is
+   * exactly what the Mac app and the Overblast app show beside where it runs now. Profiles older than
+   * the field are stamped lazily with the machine they are first seen on, marked `inferred`.
+   */
+  origin?: AgentOrigin;
+  /**
+   * Channels this agent keeps INSTALLED but does not answer, because its main agent moved somewhere
+   * they cannot follow (a Mac-only channel — iMessage, Signal, Telegram-as-user — while the main agent
+   * lives in the cloud). Recorded at move time after the operator acknowledged the pause, so the
+   * channel is paused and SAID to be paused rather than silently dropped. Cleared when the agent comes
+   * home. Every inbound path treats a paused channel as off.
+   */
+  pausedChannels?: PausedChannel[];
+}
+
+/** Where an engine runs, as the platform is told (`PATCH /agent-link` `placement`). `server` is a
+ *  headless 00d that is neither the owner's Mac app nor a Cloudflare container (an SSH server). */
+export type HostPlacement = "owner-mac" | "cloud" | "server";
+
+/** Where an agent was first created. `mac` = the 00 Mac app, `cloud` = directly in a cloud container,
+ *  `server` = a headless 00d elsewhere. */
+export type AgentOriginKind = "mac" | "cloud" | "server";
+
+/** See `AgentProfile.origin`. */
+export interface AgentOrigin {
+  kind: AgentOriginKind;
+  label: string;
+  /** ISO timestamp of the stamp. */
+  at: string;
+  /** True when the profile predates the field and the stamp was taken on first sight, not at creation. */
+  inferred?: boolean;
+}
+
+/** See `AgentProfile.pausedChannels`. */
+export interface PausedChannel {
+  channel: string;
+  /** ISO timestamp of the move that paused it. */
+  since: string;
+  /** The sentence the operator acknowledged. */
+  reason: string;
+  /** An Overblast channel that could carry the same people, when there is one — a SUGGESTION only:
+   *  the workspace's account is not the operator's personal one, so nothing is converted for them. */
+  equivalent?: string;
 }
 
 /** See `AgentProfile.hostedPublic`. */
@@ -617,6 +691,13 @@ export interface AgentSummary {
   /** The PUBLIC-slot placement: set when this agent's public light agent is flipped to the
    *  worker-native cloud (config, not a lease — independent of where the MAIN agent lives). */
   hostedPublic?: HostedPublic;
+  /** Where the engine that holds this agent runs (the main agent's placement), as that engine
+   *  detects it — a federated peer's own answer for its own agents. */
+  placement?: HostPlacement;
+  /** Mirrors AgentProfile.origin: where the agent was first created (write-once). */
+  origin?: AgentOrigin;
+  /** Mirrors AgentProfile.pausedChannels. */
+  pausedChannels?: PausedChannel[];
   /** MOBILE CONNECT: may this agent be driven from the phone at all? Deny by default, flipped
    *  only here on this machine — the platform can read it and never set it, or the operator's
    *  second lock would belong to the relay. */
@@ -639,6 +720,8 @@ export interface AgentSummary {
   engine: AgentEngine;
   /** claude-cli session model override ("sonnet" | "opus" | "haiku" | full id); absent = CLI default. */
   cliModel?: string;
+  /** AI model region for the agent's credits requests (see AgentProfile.modelRegion); absent = global. */
+  modelRegion?: ModelRegionSetting;
   /** Per-agent generation-model priority (Settings → agent → media). */
   mediaPrefs?: MediaModelPrefs;
   /** Per-engine CLI account association (see AgentProfile.cliAccounts). */
@@ -694,4 +777,7 @@ export interface AgentSummary {
   needsAttention?: boolean;
   /** True when the owner has marked any of this agent's sessions/conversations "unread" to revisit. */
   hasUnread?: boolean;
+  /** Unread messages in the person's team chats, unmuted threads only, as the engine last
+   *  read them on the member's own key. Absent when unknown or when this agent serves no team chats. */
+  teamUnread?: number;
 }

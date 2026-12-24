@@ -1,13 +1,5 @@
 /**
- * The two doors of §8.4/§8.5 as one small store, so the card is a view and nothing else.
- *
- * WHY A STORE AND NOT COMPONENT STATE. Both halves outlive a pane: the engine half polls every
- * fifteen seconds for as long as the tab is open, whichever screen the person is looking at, and the
- * client half holds a conversation that must survive switching to Files and back. Component state
- * would restart the poll on every mount and lose the exchange, which is exactly the failure §8.5
- * promises does not happen.
- *
- * WHERE THE RELAY TOKEN LIVES. In the vault, sealed, like every other credential in this app (§4.5):
+ * WHERE THE RELAY TOKEN LIVES. In the vault, sealed, like every other credential in this app:
  * "a key reaches the vault or it does not get stored at all". It is read fresh on every relay call —
  * `relay.ts` takes a function, not a string — so unlocking mid-session starts working without a
  * reload, and locking stops it without a stale copy sitting in a closure.
@@ -165,6 +157,12 @@ export async function loadRelayToken(): Promise<boolean> {
   return !!token.value;
 }
 
+/**
+ * The sentence a shut vault gets. It is a BACKSTOP now and no longer the end of the road: the card
+ * draws the vault's own create and unlock form beside the relay box (`MacConnectCard.vue`), so a
+ * person who reaches this state has the controls to leave it on the same screen. Kept because the
+ * store must still refuse rather than hold a key in a variable if some other caller arrives shut.
+ */
 export async function saveRelayToken(value: string): Promise<void> {
   const d = deps.value;
   if (!d) return;
@@ -174,6 +172,18 @@ export async function saveRelayToken(value: string): Promise<void> {
   }
   await d.vault.set(RELAY_TOKEN_SECRET, value.trim());
   token.value = value.trim() || null;
+}
+
+/**
+ * THE VAULT JUST OPENED UNDER THE RELAY FORM — carry on into what the person was
+ * reaching for, rather than making them press the same button a second time.
+ *
+ */
+export async function relayKeyAfterVault(typed: string): Promise<boolean> {
+  const value = typed.trim();
+  if (!value) return await loadRelayToken();
+  await saveRelayToken(value);
+  return !!token.value;
 }
 
 // ── The browser as a client ──────────────────────────────────────────────────────────────────────

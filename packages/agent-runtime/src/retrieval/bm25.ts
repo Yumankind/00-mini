@@ -1,14 +1,6 @@
 /**
  * BM25, and nothing else — the retrieval that works with NO MODEL AT ALL.
  *
- * §4.1 says the owned agent's search works before any brain is downloaded, and until now only the
- * EMBED had an index (gap B14): the agent you own could not find a note in its own memory without a
- * model to grep on its behalf. This is that index, and it is deliberately the same algorithm, ported
- * from `apps/infinite/embed/src/index/bm25.ts` rather than shared with it — the embed indexes CRAWLED
- * PAGES (url, heading, passage) and this indexes FILES (path, line, span), so the chunk type is
- * different and the twenty lines of scoring are not worth a package to hold them. When one changes
- * the other is a `git grep` away.
- *
  * WHY BM25 rather than embeddings, restated for this side: it needs no download, it is instant on a
  * phone, and it ranks a person's own notes — short documents, exact words, names and dates — better
  * than a cosine over a small embedding model would. An agent asked "what did I decide about the

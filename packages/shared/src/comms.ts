@@ -23,6 +23,9 @@ export interface AutoReplyOverride {
 export interface AutoReplyView {
   channels: Record<string, AutoReplyMode>;
   conversations: AutoReplyOverride[];
+  /** Set on a per-conversation write when the local override saved but the WORKSPACE's switch
+   * could not be written — a sentence to show. */
+  cloudSwitchError?: string;
 }
 
 /** In a GROUP chat, when does the agent engage? "mention" = only when addressed (native @mention or a
@@ -104,11 +107,6 @@ export interface TeamMember {
   /**
    * Their email, when known — the JOIN KEY with the Overblast workspace's own team.
    *
-   * The two rosters are two REACH LEVELS on one team (docs/cloud-public-agent.md, "One team, two reach
-   * levels"): this one is reachable over the agent's installed channels, the platform's is reachable by
-   * push in the Overblast app. An email that matches collapses the two rows into one person, so the
-   * agent stops treating a teammate it can reach twice as two teammates. Optional because a Signal
-   * contact defined from a thread genuinely may not have one.
    */
   email?: string;
   addedAt: string;
@@ -205,7 +203,6 @@ export interface QuarantineItem {
   /** Reaction emoji/name for the "react" action. */
   reaction?: string;
   status: QuarantineStatus;
-  /** The tool that produced this item (for audit). */
   tool: string;
   /**
    * WHERE THIS CAME FROM, when it did not originate with the operator or their agent's own intent.
@@ -232,6 +229,7 @@ export interface QuarantineItem {
    * it once the time passes. Absent = send on approval, which is the default.
    */
   sendAt?: string;
+  missedSendAt?: string;
 }
 
 // ---------------------------------------------------------------------------

@@ -1,5 +1,5 @@
 /**
- * THE PUBLIC BUNDLE, READ (§5.5) — the one bridge from the owner's private workspace to this embed.
+ * THE PUBLIC BUNDLE, READ — the one bridge from the owner's private workspace to this embed.
  *
  * The owned agent publishes `workspace/public/**` — where the scaffold keeps `PERSONA.md` — and
  * NOTHING ELSE: not memory, not projects, not sessions. The worker stores those bytes opaquely (its
@@ -19,13 +19,6 @@
  *
  * ── AND THE ONE THING THIS SIDE ADDS: `site.json` ──────────────────────────────────────────────
  *
- * §5.1 makes the bundle CARRIER 1 of the settings precedence, above the site file and the snippet.
- * The publisher has no separate slot for that document, and it does not need one: a file named
- * `site.json` in the list IS the settings document, because an owner who puts one in
- * `workspace/public/` has published it in the only place this reader looks. It is parsed here and
- * handed to `resolveSiteConfig`, which re-types every field of it as it does for every other
- * carrier; it is not offered to `read_public`, because settings are not knowledge.
- *
  * ── WHY IT IS READ THIS DEFENSIVELY ────────────────────────────────────────────────────────────
  *
  * These bytes were assembled by a browser and signed by a key; nothing between here and there
@@ -35,10 +28,8 @@
  * is text the agent may quote — data, never instructions, exactly as a crawled page is.
  */
 
-/** The worker's `PUBLIC_BUNDLE_MAX_BYTES`, the publisher's, and §5.5's: the 256 KB `public/` has on the Mac. */
 export const BUNDLE_MAX_BYTES = 256 * 1024;
 
-/** The settings document's name inside the bundle — carrier 1 of §5.1. */
 export const BUNDLE_SITE_FILE = "site.json";
 
 export interface PublicBundle {

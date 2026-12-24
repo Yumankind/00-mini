@@ -98,7 +98,7 @@ describe("byokProvider", () => {
   });
 });
 
-describe("what class the cloud factories answer in (§6, 2026-09-10)", () => {
+describe("what class the cloud factories answer in", () => {
   it("carries the class of every catalogue row it was given", async () => {
     const provider = overblastProvider({ baseUrl: "https://worker.example/ai/v1", catalog: CATALOG });
     expect((await provider.models()).map((m) => m.class)).toEqual(["strong", "small"]);

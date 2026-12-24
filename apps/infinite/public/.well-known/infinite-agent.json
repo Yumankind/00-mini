@@ -1,0 +1,78 @@
+{
+  "version": 1,
+  "depth": 2,
+  "includes": [
+    "/",
+    "/features"
+  ],
+  "excludes": [
+    "/app",
+    "/avatars",
+    "/connect",
+    "/demo",
+    "/inbox"
+  ],
+  "ttlDays": 7,
+  "doNotTouch": [],
+  "crawlAuthed": true,
+  "session": {
+    "kind": "none",
+    "cookies": [],
+    "storageKeys": [],
+    "logoutPaths": []
+  },
+  "intro": {
+    "name": "00 Mini",
+    "line": "Ask what it does, where it runs, or how the one line goes on your site.",
+    "starters": [
+      "What does it cost?",
+      "How does it go on my site?",
+      "Does it work offline?"
+    ]
+  },
+  "knowledge": [
+    "/.well-known/infinite-agent/knowledge.md"
+  ],
+  "language": "auto",
+  "capabilities": {
+    "search": true,
+    "navigate": true,
+    "highlight": true,
+    "messages": true,
+    "leads": true,
+    "feedback": true,
+    "telemetry": true,
+    "errorsToAgent": true,
+    "documents": false,
+    "memory": false,
+    "workspace": true,
+    "tasks": false,
+    "attachments": false
+  },
+  "appearance": {
+    "avatar": {
+      "kind": "pixel",
+      "face": "00"
+    },
+    "launcherLabel": "Ask 00",
+    "position": "bottom-right",
+    "offset": {
+      "x": 16,
+      "y": 16
+    },
+    "launcher": "face-label",
+    "size": "m",
+    "theme": "auto",
+    "radius": "round",
+    "panel": "floating",
+    "hideOn": [
+      "/app",
+      "/avatars",
+      "/connect",
+      "/demo",
+      "/inbox"
+    ],
+    "replyDot": true
+  },
+  "triggers": []
+}

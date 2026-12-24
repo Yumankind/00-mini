@@ -21,7 +21,8 @@
  * (`answerFs` in js-runner.ts, which is `NodeFsBackend.call` over the real `AgentFs`), so every path
  * is resolved against the workspace TWICE, here and there, and `../../vault.json` collapses at the
  * workspace root both times. Outbound traffic goes through `network.fetch` below, which obeys the
- * SAME allow list the agent's own `http_get` tool obeys (`hostAllowed`, packages/agent-runtime).
+ * SAME lists the agent's own `http_get` and `http_post` obey (`hostAllowed` and `postAllowed`,
+ * packages/agent-runtime): a read asks the reading list, anything else asks the sending one.
  *
  * THE TWO ROADS INTO A SYNCHRONOUS `require`. Under cross-origin isolation the page hands this Worker
  * a `SharedArrayBuffer` served by the filesystem service Worker (src/power/fs-service.ts), and
@@ -40,9 +41,21 @@
  * own and there is exactly one per run), sockets, DNS, and — the one divergence from Node worth
  * saying out loud — a `server.listen()` on a port this tab already has: the sentence is printed and
  * the process ends 1, where Node would emit an `error` event a script could catch.
+ *
+ * THE FIRST LINE OF IT IS THE SHIM, AND THAT IS NOT DECORATION (QA 2026-09-11, G1). A Worker is its
+ * own realm: nothing main.ts installed on the page's `globalThis` exists in here. `readable-stream`'s
+ * `util` polyfill — pulled in by `@00/agent-node`'s Node surface, two imports below — reads
+ * `process.env.NODE_DEBUG` at the top of its own module body, so under `vite dev`, where that
+ * polyfill is prebundled as a separate module and evaluated on its own, `node -e "console.log(1+1)"`
+ * answered `ReferenceError: process is not defined` and exited 1 before a character of user code
+ * ran. The production build happened to hoist its way past it, which is why it worked there and not
+ * here. ES modules evaluate their imports before their own body, depth-first in SOURCE ORDER, so the
+ * shim has to be the FIRST import in this file and not a line in a function — `test/node-runtime.test.ts`
+ * pins that it is.
  */
+import "../shims.js";
 import type { AgentFs, FsEntry, FsStat } from "@00/agent-fs";
-import { hostAllowed, type NetworkPolicy } from "@00/agent-runtime";
+import { hostAllowed, postAllowed, type NetworkPolicy } from "@00/agent-runtime";
 import {
   NodeFsBackend,
   SyncFsClient,
@@ -253,11 +266,18 @@ export function evalOverlay(base: LoaderFs, path: string, source: string): Loade
 // ── The outbound door ─────────────────────────────────────────────────────────────────────────────
 
 /**
- * `fetch`, and with it `http.get`, gated by the person's own allow list.
+ * `fetch`, and with it `http.get`, gated by the person's own allow lists.
  *
- * The rule is not re-implemented: `hostAllowed` is the function the agent's `http_get` tool obeys
- * (packages/agent-runtime/src/tools-net.ts), so a host the agent may not reach is a host a script the
- * agent wrote may not reach either. An empty list denies everything, by host name, in one sentence.
+ * The rules are not re-implemented: `hostAllowed` and `postAllowed` are the functions the agent's own
+ * `http_get` and `http_post` obey (packages/agent-runtime/src/tools-net.ts), so a host the agent may
+ * not reach is a host a script the agent wrote may not reach either. An empty list denies everything,
+ * by host name, in one sentence.
+ *
+ * THE METHOD DECIDES WHICH LIST (2026-09-18). A read asks `allow`; anything that is not a GET or a
+ * HEAD asks `allowPost`, because the split the two tools enforce would mean nothing if the way round
+ * it were `bash` and four lines of JavaScript. There is no dialog on this road — this worker runs
+ * unattended, inside a command the person already approved — so an unlisted host is refused rather
+ * than asked about, and the sentence says which list to put it on.
  */
 export function guardedNetwork(policy: NetworkPolicy | null | undefined): NetworkBridge {
   return {
@@ -271,14 +291,22 @@ export function guardedNetwork(policy: NetworkPolicy | null | undefined): Networ
       if (url.protocol !== "http:" && url.protocol !== "https:") {
         throw new Error(`fetch('${url.href}'): only http and https leave this tab — file:, data: and blob: would read this machine`);
       }
-      if (!hostAllowed(url.hostname, policy ?? undefined)) {
+      const method = (init?.method ?? "GET").toUpperCase();
+      const reading = method === "GET" || method === "HEAD";
+      const allowed = reading
+        ? hostAllowed(url.hostname, policy ?? undefined)
+        : postAllowed(url.hostname, policy ?? undefined);
+      if (!allowed) {
         throw new Error(
-          `fetch('${url.href}'): ${url.hostname} is not on this agent's network allow list, so nothing was sent — ` +
-            `add the host in Settings (it is the same list the agent's own http_get obeys), and remember that the other origin's CORS still decides`,
+          `fetch('${url.href}'): ${url.hostname} is not on this agent's network ` +
+            `${reading ? "allow list" : "send list"}, so nothing was sent — add the host under ` +
+            `Settings → Network (${reading ? "the hosts your agent may read" : "the hosts your agent may send to"}, ` +
+            `the same list the agent's own ${reading ? "http_get" : "http_post"} obeys), and remember that the ` +
+            `other origin's CORS still decides`,
         );
       }
       return await fetch(url.href, {
-        method: init?.method ?? "GET",
+        method,
         headers: init?.headers,
         body: init?.body ? (init.body as BodyInit) : undefined,
         credentials: "omit",
@@ -499,8 +527,19 @@ export function createBrowserNodeWorker(): ProcessWorker {
   worker.onmessage = (event: MessageEvent) => {
     for (const handler of [...handlers]) handler(event.data);
   };
+  // EVERYTHING THE EVENT CARRIED, AND NO SENTENCE MADE HERE. A module Worker whose script was not
+  // JavaScript — a deploy renamed the chunk and the server answered the miss with the SPA shell —
+  // fires an ErrorEvent with an EMPTY message, and flattening that into "the script's Worker failed"
+  // threw away the file and the line as well. `workerErrorLine` in src/power/js-runner.ts decides
+  // what the terminal reads, and it can ask the network when the event itself says nothing.
   worker.onerror = (event: ErrorEvent) => {
-    for (const handler of [...handlers]) handler({ t: "error", message: event.message || "the script's Worker failed" });
+    const detail = {
+      t: "error",
+      message: typeof event.message === "string" ? event.message : "",
+      filename: typeof event.filename === "string" ? event.filename : "",
+      lineno: typeof event.lineno === "number" ? event.lineno : 0,
+    };
+    for (const handler of [...handlers]) handler(detail);
   };
   return {
     post: (message) => worker.postMessage(message),

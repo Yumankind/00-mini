@@ -9,15 +9,6 @@
  *
  * THE TWO THINGS THE RENDERER CANNOT DO ALONE, done here:
  *
- * 1. PICTURES OUT OF THE WORKSPACE. `![shot](workspace/shot.png)` is a path in a filesystem no URL
- *    can address, so the renderer emits the `<img>` with `data-md-src` and NO `src` — nothing is
- *    requested from the network — and this component reads the bytes through the agent's own
- *    `AgentFs` and fills in a blob URL. The URLs are revoked when the component goes away, because
- *    a thread that has rendered forty pictures would otherwise hold forty blobs for the session.
- * 2. THE COPY BUTTON in a fenced block. One delegated listener on the root rather than a listener
- *    per block: the HTML is replaced wholesale on every streamed delta, and per-node listeners would
- *    be attached and dropped dozens of times a second.
- *
  * WHILE A MESSAGE IS STREAMING the re-render is throttled to one animation frame. Vue would happily
  * re-parse the whole answer on every token; at sixty tokens a second on a phone that is the
  * difference between an answer that appears and an answer that stutters.

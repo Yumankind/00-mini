@@ -1,18 +1,8 @@
 /**
- * THIS BROWSER'S IDENTITY TO THE COMPANION — the engine's own signing scheme, with the one algorithm
- * §14.2 adds.
- *
  * The engine (`apps/00d/src/device-auth.ts`) authenticates a remote client by SIGNATURE, not by
  * token: headers `x-00-dev` (a fingerprint), `x-00-ts` (ms) and `x-00-sig` over
  *
  *     METHOD \n pathWithQuery \n ts \n sha256hex(body)
- *
- * ±120 s, with a replay cache on the signature itself. Its existing devices are Ed25519 via @noble
- * (a phone on plain LAN http has no `crypto.subtle` at all); a BROWSER device here is ECDSA P-256
- * via WebCrypto, because the whole point of this key is that it is NON-EXTRACTABLE — a `CryptoKey`
- * the page can hand to `sign` and can never read, copy or leak — and WebCrypto's Ed25519 is not
- * everywhere yet. That is the `alg: "p256"` of §14.2, and the engine verifies it with the same
- * canonical string.
  *
  * ── THE FOUR DETAILS THAT MUST AGREE BYTE FOR BYTE WITH THE ENGINE ───────────────────────────────
  *
@@ -173,7 +163,7 @@ export async function companionKey(engineFp: string, env: CompanionKeyEnv = {}):
 
 /**
  * THE ENGINE'S NAME FOR THIS KEY WINS. `deviceId` starts as the browser's own fingerprint of the raw
- * public-key bytes (§14.2), but the engine files the device under a fingerprint of ITS making — today
+ * public-key bytes, but the engine files the device under a fingerprint of ITS making — today
  * a hash of the compact JWK text, not of the point — and `x-00-dev` has to be the name the engine
  * filed, or every signed call after a successful pairing answers "not paired" (found live,
  * 2026-09-11). So the pairing reply's fingerprint is adopted into the record, once, and the local

@@ -1,5 +1,5 @@
 /**
- * The filesystem the runtime sees — FROZEN CONTRACT for Phase 0 (docs/HANDOFF-infinite-agent.md §2, §3).
+ * The filesystem the runtime sees — FROZEN CONTRACT for Phase 0.
  *
  * Paths are POSIX, relative to the agent's root (`agents/<id>/`), never absolute, never containing
  * `..`. Every adapter (OPFS, in-memory, a Node directory for tests) implements exactly this, and

@@ -1,5 +1,5 @@
 /**
- * THE FOUR CALLS THIS BROWSER MAKES TO THE COMPANION (§14.1–14.3), all but one of them signed.
+ * THE CALLS THIS BROWSER MAKES TO THE COMPANION, all but one of them signed.
  *
  * `pair` is the exception and has to be: the engine cannot verify a key it has not been given, so the
  * ceremony is the six-word code the person read off their own terminal — proof of local presence,
@@ -20,8 +20,8 @@ export const COMPANION_PAIR_PATH = "/api/companion/pair";
 export const COMPANION_ME_PATH = "/api/companion/me";
 export const COMPANION_FETCH_PATH = "/api/companion/fetch";
 export const COMPANION_GIT_PATH = "/api/companion/git";
+export const COMPANION_RUN_PATH = "/api/companion/run";
 
-/** §14.3's git body cap, applied where the bytes are buffered: here. */
 export const GIT_BODY_MAX_BYTES = 200 * 1024 * 1024;
 
 export interface CompanionEnv extends CompanionKeyEnv {
@@ -44,7 +44,15 @@ export interface CompanionIdentity {
   /** THIS BROWSER's fingerprint as the engine filed it. */
   fingerprint: string;
   engineName: string;
+  /**
+   * What this grant is worth, as the engine computes it: the pairing's own `git` and `fetch`, plus
+   * `terminal` when the person has granted this browser the shell AND that engine's run door is open.
+   * One list, read on the same poll, which is what makes `mac_run` appear and disappear with the
+   * grant without a second call.
+   */
   scopes: string[];
+  /** The Mac-side agents a command may run in. Empty without the `terminal` grant. */
+  agents: { id: string; name: string }[];
 }
 
 function fetchOf(env: CompanionEnv): typeof globalThis.fetch {
@@ -64,10 +72,17 @@ function fetchOf(env: CompanionEnv): typeof globalThis.fetch {
  */
 function identityOf(body: unknown, fallbackFingerprint: string): CompanionIdentity {
   const row = (body ?? {}) as Record<string, unknown>;
+  const agents = Array.isArray(row.agents) ? row.agents : [];
   return {
     fingerprint: String(row.fingerprint ?? fallbackFingerprint),
     engineName: row.engineName ? String(row.engineName) : "",
     scopes: Array.isArray(row.scopes) ? row.scopes.map(String) : [],
+    // Tolerant, like every other read of an engine reply here: an older engine has no `agents` at
+    // all, and a row without an id is not an agent this browser can name.
+    agents: agents
+      .map((a) => (a ?? {}) as { id?: unknown; name?: unknown })
+      .filter((a) => typeof a.id === "string" && a.id)
+      .map((a) => ({ id: String(a.id), name: a.name ? String(a.name) : String(a.id) })),
   };
 }
 
@@ -95,10 +110,6 @@ export interface PairRequest {
   agentId: string;
 }
 
-/**
- * §14.1's pairing. Sends the PUBLIC half only — the private key is non-extractable and could not be
- * sent even by a caller that wanted to.
- */
 export async function pair(req: PairRequest, env: CompanionEnv = {}): Promise<CompanionIdentity> {
   const device = await companionKey(req.engineFp, env);
   const response = await fetchOf(env)(`${req.base}${COMPANION_PAIR_PATH}`, {
@@ -133,7 +144,7 @@ export async function me(base: string, engineFp: string, env: CompanionEnv = {})
 }
 
 /**
- * Hand the grant back (§14.1's `DELETE /api/companion/pair`, signed, self).
+ * Hand the grant back.
  *
  * A revoke that FAILS still counts on this side: the browser is disconnecting, the person asked, and
  * a grant the engine still holds for a key this browser has forgotten is a grant nothing can use.
@@ -172,6 +183,80 @@ export async function fetchUrl(
 ): Promise<{ url: string; headers: Record<string, string> }> {
   const path = companionFetchPath(url);
   return { url: `${base}${path}`, headers: await signedHeaders(engineFp, "GET", path, null, env) };
+}
+
+// ── The `terminal` grant: one command on that computer ───────────────────────────────────────────
+
+/** What the run door answers with (apps/00d/src/routes/browser-companion.ts). */
+export interface CompanionRun {
+  exitCode: number;
+  stdout: string;
+  stderr: string;
+  durationMs: number;
+  timedOut: boolean;
+  /** Where it actually started, relative to that agent's workspace. */
+  cwd: string;
+  /** Which agent's workspace that was, as the Mac names it. */
+  agent: string;
+  agentId: string;
+  truncated: { stdout: boolean; stderr: boolean };
+}
+
+export interface CompanionRunInput {
+  command: string;
+  /** Relative to the agent's workspace on the Mac. Absent = the workspace root. */
+  cwd?: string;
+  timeoutMs?: number;
+  /** Which agent's workspace, when that computer runs more than one. */
+  agentId?: string;
+}
+
+/**
+ * ONE COMMAND ON THE PAIRED COMPUTER, signed like everything else here.
+ *
+ * WHAT THIS FILE DOES NOT DO, and it is the important half: it does not ask the person. The
+ * approval belongs to `mac_run` (`@00/agent-runtime`'s tools-mac.ts) and to the shell's `mac`
+ * builtin, which are the two places a command is composed and the only two that can show one. A
+ * helper here that asked would be a third place, and a road that reached the engine without asking
+ * would be the one somebody used by accident.
+ *
+ * The body is JSON and is hashed into the signature (`signedHeaders`), so the exact bytes sent are
+ * the bytes signed: the command cannot be swapped between the signature and the wire.
+ */
+export async function runOnCompanion(
+  base: string,
+  engineFp: string,
+  input: CompanionRunInput,
+  env: CompanionEnv = {},
+): Promise<CompanionRun> {
+  const payload = JSON.stringify({
+    command: input.command,
+    ...(input.cwd ? { cwd: input.cwd } : {}),
+    ...(input.timeoutMs ? { timeoutMs: input.timeoutMs } : {}),
+    ...(input.agentId ? { agentId: input.agentId } : {}),
+  });
+  const headers = await signedHeaders(engineFp, "POST", COMPANION_RUN_PATH, payload, env);
+  const response = await fetchOf(env)(`${base}${COMPANION_RUN_PATH}`, {
+    method: "POST",
+    credentials: "omit",
+    headers: { ...headers, "content-type": "application/json" },
+    body: payload,
+  });
+  if (!response.ok) throw await refusal(response, "That computer refused to run it.");
+  const row = ((await response.json().catch(() => null)) ?? {}) as Record<string, unknown>;
+  const cut = (row.truncated ?? {}) as { stdout?: unknown; stderr?: unknown };
+  return {
+    // A reply that carried no exit code is not a run that succeeded: 1 is the honest reading.
+    exitCode: typeof row.exitCode === "number" ? row.exitCode : 1,
+    stdout: typeof row.stdout === "string" ? row.stdout : "",
+    stderr: typeof row.stderr === "string" ? row.stderr : "",
+    durationMs: typeof row.durationMs === "number" ? row.durationMs : 0,
+    timedOut: row.timedOut === true,
+    cwd: typeof row.cwd === "string" ? row.cwd : ".",
+    agent: typeof row.agent === "string" ? row.agent : "",
+    agentId: typeof row.agentId === "string" ? row.agentId : "",
+    truncated: { stdout: cut.stdout === true, stderr: cut.stderr === true },
+  };
 }
 
 // ── The `git` scope: isomorphic-git's transport, signed ──────────────────────────────────────────

@@ -2,10 +2,13 @@
 
 import { describe, expect, it } from "vitest";
 import {
+  APP_SHELL_MARKERS,
   HTTP_GET_MAX_BYTES,
   createAgentRuntime,
   hostAllowed,
   httpGetTool,
+  looksLikeAppShell,
+  noProxyHere,
   type AgentEvent,
   type AgentRuntimeOptionsExt,
   type ToolContext,
@@ -166,6 +169,59 @@ describe("the read-only proxy fallback", () => {
     expect(result.output).toContain("through the proxy");
   });
 
+  /**
+   * G3 of the QA pass: `/~fetch` is a route on the site Worker, and on an origin without it the SPA
+   * fallback answers the same path with the app's own `index.html` and HTTP 200. The proxy road then
+   * "succeeds" and the model is handed the shell of the tab it is running in as the page it asked for.
+   */
+  it("refuses by name when the proxy answered with the app's own shell", async () => {
+    const shell =
+      '<!doctype html>\n<html lang="en">\n<head><title>00 Mini</title>' +
+      '<script type="module" src="/@vite/client"></script></head>\n' +
+      '<body>\n<div id="app"></div>\n<script type="module" src="/src/main.ts"></script>\n</body>\n</html>\n';
+    const calls: string[] = [];
+    const fetchFn = (async (input: RequestInfo | URL) => {
+      calls.push(String(input));
+      if (calls.length === 1) throw new TypeError("Failed to fetch");
+      return new Response(shell, { status: 200, headers: { "content-type": "text/html" } });
+    }) as typeof globalThis.fetch;
+
+    const result = await httpGetTool({ policy: { allow: ["*"], proxy }, fetch: fetchFn }).run(
+      { url: "https://0-0.chat/" },
+      ctxFor(),
+    );
+    expect(result.isError).toBe(true);
+    expect(result.output).toBe(noProxyHere("0-0.chat"));
+    expect(result.output).toContain("this origin has no read-only proxy");
+    // And nothing of the shell reached the transcript.
+    expect(result.output).not.toContain("00 Mini");
+    expect(result.output).not.toContain("@vite/client");
+  });
+
+  it("knows an app shell from a page that merely is HTML", () => {
+    expect(looksLikeAppShell('<!doctype html><html><body><div id="app"></div></body></html>')).toBe(true);
+    expect(looksLikeAppShell("<!DOCTYPE HTML>\n<html><body><div id='app'></div></body></html>")).toBe(true);
+    // A real page: the doctype is there and the mount point is not.
+    expect(looksLikeAppShell("<!doctype html><html><body><h1>A real page</h1></body></html>")).toBe(false);
+    // A fragment that happens to mention the mount point is not a shell either.
+    expect(looksLikeAppShell('read the <div id="app"> line')).toBe(false);
+    expect(APP_SHELL_MARKERS).toContain('<div id="app">');
+  });
+
+  it("leaves a DIRECT answer alone even when it looks like a shell", async () => {
+    // The check is only ever asked of a body that came back through the proxy: a page the browser
+    // was allowed to read is the page, whatever it contains.
+    const shell = '<!doctype html><html><body><div id="app"></div></body></html>';
+    const fetchFn = (async () =>
+      new Response(shell, { status: 200, headers: { "content-type": "text/html" } })) as typeof globalThis.fetch;
+    const result = await httpGetTool({ policy: { allow: ["*"], proxy }, fetch: fetchFn }).run(
+      { url: "https://example.com/" },
+      ctxFor(),
+    );
+    expect(result.isError).toBeUndefined();
+    expect(result.output).not.toContain("has no read-only proxy");
+  });
+
   it("without a proxy, the error text is exactly what it always was", async () => {
     const throwing = (async () => {
       throw new TypeError("Failed to fetch");
@@ -198,8 +254,6 @@ describe("the read-only proxy fallback", () => {
   });
 
   it("takes an ASYNC proxy that answers `{ url, headers }`, and sends those headers", async () => {
-    // §14's companion: the proxy is on the person's own computer and every call to it is signed,
-    // which is a per-request WebCrypto promise. Contract revision 2026-09-11 (f).
     const seen: { url: string; headers: Record<string, string> }[] = [];
     const fetchFn = (async (input: RequestInfo | URL, init?: RequestInit) => {
       seen.push({ url: String(input), headers: (init?.headers as Record<string, string>) ?? {} });

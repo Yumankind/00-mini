@@ -1,22 +1,19 @@
 /**
  * ONE STYLESHEET, TWO IMPLEMENTATIONS — the invariants that make that true.
  *
- * The Vue widget and the embed panel both write these class names, and nothing in node can look at
- * either of them rendering. What CAN be checked is the contract between them: every class DESIGN.md
- * lists is styled, the module has no imports (the embed's byte budget), both themes are declared,
- * and no selector escapes `.mini` — a widget stylesheet that reached the host page would be a
- * modification of somebody else's website, which §13 forbids.
  */
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { MINI_CSS } from "../src/mini/mini-css.js";
+import { FEEDBACK_CSS, LOOKS_CSS, MINI_CSS, WIZARD_CSS } from "../src/mini/mini-css.js";
 import { PANEL_CSS } from "../embed/src/panel/styles.js";
 
 /** The names DESIGN.md freezes, plus the ones the embed's own furniture needs. */
 const CLASSES = [
   "mini", "mini-launcher", "mini-panel", "mini-header", "mini-face", "mini-title", "mini-sub",
   "mini-actions", "mini-body", "mini-row", "mini-md", "mini-composer", "mini-input", "mini-send",
-  "mini-footer", "mini-offer", "mini-ask", "mini-hit", "mini-setup",
+  "mini-footer", "mini-credit", "mini-offer", "mini-ask", "mini-hit", "mini-setup",
+  "mini-presence", "mini-lead",
+  "mini-pick-point", "mini-pick", "mini-bubble",
 ];
 
 describe("the widget's stylesheet", () => {
@@ -30,8 +27,16 @@ describe("the widget's stylesheet", () => {
     }
   });
 
-  it("is the SAME string the embed injects into its shadow root", () => {
-    expect(PANEL_CSS).toBe(MINI_CSS);
+  it("is the SAME string the embed injects into its shadow root, the Looks row and the wizard coming with it", () => {
+    // `e.js` carries the widget; the owner's wizard (`m/setup.js`) injects the Looks row and its own sheet
+    // when it opens, so together they are the app's sheet to the byte (2026-09-25 and 2026-09-28, the budget).
+    // …and the pick round's overlay and bubble, which `feedback/pick.ts` injects when a round starts (2026-10-15).
+    expect(PANEL_CSS + LOOKS_CSS + WIZARD_CSS + FEEDBACK_CSS).toBe(MINI_CSS);
+    expect(PANEL_CSS).not.toContain(".mini-looks-row");
+    expect(PANEL_CSS).not.toContain(".mini-wizard");
+    const setup = readFileSync(new URL("../embed/src/panel/setup.ts", import.meta.url), "utf8");
+    expect(setup).toMatch(/style\.textContent = LOOKS_CSS \+ WIZARD_CSS;/);
+    expect(setup).toContain('querySelector("style[data-mini-looks]")');
   });
 
   it("imports nothing, because the embed carries it", () => {
@@ -90,11 +95,35 @@ describe("MINI_CSS — the isolation, the outlines and the crawl bar (2026-09-11
     expect(MINI_CSS).toContain('.mini[data-theme="light"]');
   });
 
+  it("draws a tool call as the chip the app draws, in the widget's own tokens", () => {
+    // The widget and the embed render agent text through the SAME markdown-lite, which turns a local
+    // model's `{"tool_call": …}` into `.md-toolcall` — so the chip has to be styled here too, or the
+    // raw JSON simply becomes unstyled text in a bubble instead of raw JSON in a bubble.
+    for (const cls of ["md-toolcall", "md-toolcall-name", "md-toolcall-args", "md-toolcall-count", "md-toolcall-typing"]) {
+      expect(MINI_CSS, cls).toContain(`.mini-md .${cls}`);
+    }
+    // Its colours are tokens, so both themes are already answered by the two blocks above.
+    expect(MINI_CSS).toMatch(/\.mini-md \.md-toolcall \{[^}]*var\(--mini-panel\)/);
+    expect(MINI_CSS).toMatch(/\.mini-md \.md-toolcall-args \{[^}]*var\(--mini-dim\)/);
+  });
+
   it("has no browser outlines, a field floor for iOS, and the crawl bar", () => {
     expect(MINI_CSS).toContain(".mini :focus { outline: none; }");
     expect(MINI_CSS).not.toContain("outline: 2px solid");
     expect(MINI_CSS).toContain("@supports (-webkit-touch-callout: none)");
     for (const cls of ["mini-crawl", "mini-crawl-line", "mini-crawl-bar", "mini-crawl-fill"]) expect(MINI_CSS).toContain(`.${cls}`);
-    expect(MINI_CSS).toContain(".mini-launcher[data-busy]");
+    // The launcher no longer pulses for the background crawl (2026-10-15): it is nothing the visitor asked for.
+    expect(MINI_CSS).not.toContain(".mini-launcher[data-busy]");
+  });
+
+  it("draws one loading state for the first open, and keeps the pick round's sheet out of the core (2026-10-15)", () => {
+    expect(PANEL_CSS).toContain(".mini-panel[data-loading] .mini-skel");
+    expect(PANEL_CSS).toContain(".mini-panel[data-loading] .mini-presence { display: flex !important; }");
+    expect(PANEL_CSS).toMatch(/@media \(prefers-reduced-motion: no-preference\) \{\s*\.mini-skel i/);
+    expect(PANEL_CSS).not.toContain(".mini-pick {");
+    expect(PANEL_CSS).not.toContain(".mini-setup");
+    expect(FEEDBACK_CSS).toContain(".mini-pick {");
+    expect(FEEDBACK_CSS).toContain(".mini-bubble button {");
+    expect(WIZARD_CSS).toContain(".mini-rule-preview");
   });
 });

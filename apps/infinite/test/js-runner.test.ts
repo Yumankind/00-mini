@@ -8,16 +8,22 @@
  * What node cannot check is that a browser accepts the module Worker and the SharedArrayBuffer, which
  * is the live check in the commit message and in the header of js-runner.ts.
  */
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryFs } from "@00/agent-fs";
 import {
   EXIT_ABORTED,
   EXIT_TIMEOUT,
   agentPath,
   answerFs,
+  STALE_BUILD_LINE,
+  WORKER_FAILED_LINE,
+  WORKER_REFUSED_LINE,
+  type ChunkFetch,
+  buildChunkUrls,
   runScript,
   snapshotFolder,
   virtualPath,
+  workerErrorLine,
 } from "../src/power/js-runner.js";
 import { createInlineNodeWorker } from "../src/power/node-runtime-worker.js";
 import { handleVirtualRequest, listPorts, resetPorts, unregister } from "../src/power/virtual-ports.js";
@@ -71,9 +77,9 @@ describe("a script runs", () => {
   it("gets a Node-shaped process, and says out loud that it is a browser", async () => {
     const r = await run("console.log(JSON.stringify([process.argv.slice(2), process.platform, process.cwd(), process.env.NAME]))", {
       argv: ["a", "b"],
-      env: { NAME: "bruno" },
+      env: { NAME: "sam" },
     });
-    expect(JSON.parse(r.out)).toEqual([["a", "b"], "browser", "/projects/site", "bruno"]);
+    expect(JSON.parse(r.out)).toEqual([["a", "b"], "browser", "/projects/site", "sam"]);
   });
 
   it("writes to stdout and stderr separately", async () => {
@@ -131,6 +137,45 @@ describe("a script runs", () => {
   it("waits for the work a script starts after its last line", async () => {
     const r = await run("setTimeout(() => console.log('later'), 5); console.log('now')");
     expect(r.out).toBe("now\nlater\n");
+  });
+});
+
+describe("output a script writes, sync and async, reaches the caller (2026-09-24)", () => {
+  it("console.log and process.stdout.write, in order, and stderr apart", async () => {
+    const r = await run("console.log('one'); process.stdout.write('two\\n'); console.error('three'); process.stderr.write('four\\n')");
+    expect(r.out).toBe("one\ntwo\n");
+    expect(r.err).toBe("three\nfour\n");
+    expect(r.code).toBe(0);
+  });
+
+  it("a line written after an await, a promise, a timer and an fs write", async () => {
+    const r = await run(
+      "(async () => { await Promise.resolve(); console.log('micro'); await new Promise((f) => setTimeout(f, 5)); console.log('timer');" +
+        " await require('fs').promises.writeFile('out.txt', 'x'); console.log('fs'); })()",
+    );
+    expect(r.out).toBe("micro\ntimer\nfs\n");
+    expect(r.code).toBe(0);
+  });
+
+  it("a line about what a fetch answered, through the allow-listed door", async () => {
+    vi.stubGlobal("fetch", async () => {
+      await new Promise((f) => setTimeout(f, 20));
+      return new Response("body!");
+    });
+    try {
+      const r = await run("fetch('https://example.test/x').then((res) => res.text()).then((t) => console.log('got', t))", {
+        network: { allow: ["example.test"] },
+      });
+      expect(r.out).toBe("got body!\n");
+      expect(r.code).toBe(0);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("a line written just before process.exit", async () => {
+    const r = await run("process.stdout.write('last words\\n'); process.exit(0)");
+    expect(r.out).toBe("last words\n");
   });
 });
 
@@ -457,3 +502,135 @@ describe("a server", () => {
     expect(listPorts()).toEqual([]);
   });
 });
+
+/**
+ * A WORKER THAT DIED WITHOUT A WORD (2026-09-18).
+ *
+ * The agent living in the tab reported that `node` never works: `node: the script's Worker failed`,
+ * every call, for the life of the page. The cause was a deploy — the hashed chunk the tab asks for
+ * is renamed by every build, the site Worker answered the miss with the SPA shell, and a module
+ * Worker handed an HTML document fires an ErrorEvent with nothing in it. These hold the two halves
+ * of the answer: the site Worker now 404s (test/site-build-assets.test.ts) and this file turns the
+ * empty event into the sentence that names the reload.
+ */
+describe("an empty Worker error", () => {
+  const OLD_CHUNK = "https://mini.0-0.chat/assets/node-runtime-worker-0ld1234.js";
+
+  /** The one-line `fetch` the probe needs: a status and a content-type. */
+  const answers =
+    (status: number, type: string): ChunkFetch =>
+    async () => ({ ok: status >= 200 && status < 300, status, headers: { get: () => type } });
+
+  it("reports a message it was given, with the file and line it used to throw away", async () => {
+    const line = await workerErrorLine({ message: "ReferenceError: x is not defined", filename: "/assets/w.js", lineno: 12 });
+    expect(line).toBe("node: ReferenceError: x is not defined (/assets/w.js:12)");
+  });
+
+  it("names the stale build when the chunk is gone, and raises the reload offer", async () => {
+    let offered = 0;
+    const line = await workerErrorLine(
+      { message: "", filename: OLD_CHUNK },
+      { fetch: answers(404, "text/plain"), onStaleBuild: () => (offered += 1) },
+    );
+    expect(line).toBe(STALE_BUILD_LINE);
+    expect(offered).toBe(1);
+  });
+
+  it("names it for the 200 that is the SPA shell, which is how this actually failed", async () => {
+    const line = await workerErrorLine({ message: "" }, { fetch: answers(200, "text/html; charset=utf-8"), chunkUrls: [OLD_CHUNK] });
+    expect(line).toBe(STALE_BUILD_LINE);
+  });
+
+  it("does not blame the build when the chunk is still served", async () => {
+    let offered = 0;
+    const line = await workerErrorLine(
+      { message: "", filename: OLD_CHUNK, lineno: 3 },
+      { fetch: answers(200, "text/javascript"), onStaleBuild: () => (offered += 1) },
+    );
+    expect(line).toBe(`${WORKER_FAILED_LINE} (${OLD_CHUNK}:3)`);
+    expect(offered).toBe(0);
+  });
+
+  it("does not blame it when there was no answer at all — offline says nothing about a deploy", async () => {
+    const line = await workerErrorLine(
+      { message: "" },
+      {
+        fetch: () => Promise.reject(new Error("Failed to fetch")),
+        chunkUrls: [OLD_CHUNK],
+      },
+    );
+    expect(line).toBe(WORKER_FAILED_LINE);
+  });
+
+  it("says the spawn was refused when an isolated page's Worker failed with no words and no file", async () => {
+    // mini.0-0.chat, 2026-09-24: the runtime's chunk had no embedder policy, every spawn was
+    // `ERR_BLOCKED_BY_RESPONSE`, and the build itself was still being served.
+    const line = await workerErrorLine({ message: "" }, { fetch: answers(200, "text/javascript"), chunkUrls: [OLD_CHUNK], isolated: true });
+    expect(line).toBe(WORKER_REFUSED_LINE);
+    // A named file is a script that started and died: that is the script's own failure.
+    const named = await workerErrorLine({ message: "", filename: OLD_CHUNK }, { fetch: answers(200, "text/javascript"), chunkUrls: [], isolated: true });
+    expect(named).toBe(`${WORKER_FAILED_LINE} (${OLD_CHUNK})`);
+  });
+
+  it("reads this page's own module scripts when the event named no file", () => {
+    const doc = {
+      querySelectorAll: () => [
+        { getAttribute: (name: string) => (name === "src" ? "/assets/index-abc.js" : null) },
+        { getAttribute: (name: string) => (name === "href" ? "/assets/vendor-def.js" : null) },
+      ],
+    };
+    expect(buildChunkUrls(doc)).toEqual(["/assets/index-abc.js", "/assets/vendor-def.js"]);
+    // No document at all (this suite runs in node) is an empty list, never a throw.
+    expect(buildChunkUrls()).toEqual([]);
+  });
+
+  it("reaches the terminal as one sentence about reloading, not as `node` being broken", async () => {
+    let offered = 0;
+    const r = await run("console.log('never runs')", {
+      createWorker: () => brokenWorker({ t: "error", message: "", filename: OLD_CHUNK, lineno: 0 }),
+      fetch: async () => ({ ok: false, status: 404, headers: { get: () => "text/plain" } }),
+      onStaleBuild: () => (offered += 1),
+    });
+    expect(r.err).toBe(`${STALE_BUILD_LINE}\n`);
+    expect(r.code).toBe(1);
+    expect(offered).toBe(1);
+  });
+});
+
+describe("a Worker that never started, answered in words (2026-09-24)", () => {
+  it("prints the sentence even when the probe is slower than the child's close", async () => {
+    // The real probe is a network round trip; agent-node closes the child one macrotask after the
+    // error. The run used to settle in between and read `exit 1` with nothing else.
+    const r = await run("console.log('never runs')", {
+      createWorker: () => brokenWorker({ t: "error", message: "", filename: "", lineno: 0 }),
+      fetch: async () => {
+        await new Promise((resolve) => setTimeout(resolve, 25));
+        return { ok: true, status: 200, headers: { get: () => "text/javascript" } };
+      },
+    });
+    expect(r.code).toBe(1);
+    expect(r.err).toBe(`${WORKER_FAILED_LINE}\n`);
+  });
+
+  it("reaches the agent's `bash` as a sentence, not as a bare exit code", async () => {
+    const r = await run("console.log(1)", {
+      createWorker: () => brokenWorker({ t: "error", message: "SyntaxError: Unexpected token", filename: "", lineno: 0 }),
+    });
+    expect(r.err).toBe("node: SyntaxError: Unexpected token\n");
+    expect(r.out).toBe("");
+  });
+});
+
+/** A Worker that answers every post with one error message and nothing else. */
+function brokenWorker(detail: Record<string, unknown>): ReturnType<NonNullable<Parameters<typeof runScript>[1]["createWorker"]>> {
+  const handlers: ((message: unknown) => void)[] = [];
+  return {
+    post: () => {
+      setTimeout(() => {
+        for (const handler of [...handlers]) handler(detail);
+      }, 0);
+    },
+    onMessage: (handler: (message: unknown) => void) => void handlers.push(handler),
+    terminate: () => undefined,
+  };
+}

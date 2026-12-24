@@ -1,7 +1,7 @@
 /**
  * What the model sees this turn — and, much more importantly, what it does NOT.
  *
- * The rule this module exists to enforce (docs/HANDOFF-infinite-agent.md §2): the agent never
+ * The rule this module exists to enforce: the agent never
  * receives the filesystem. It receives its identity files, its memory INDEX, the operating rules,
  * and a bounded picture of where it is standing. `memory/` notes are RETRIEVED by search when a
  * question needs them; bulk-injecting them is how a 300-note agent stops fitting in a phone's local
@@ -84,6 +84,11 @@ const TRIM_MARK = "\n…trimmed…";
 export interface ContextBudget {
   /** Tokens the SYSTEM PROMPT may use — the runtime hands over 45% of the model row's context. */
   tokens: number;
+  /**
+   * The brain reading this prompt can be asked to write a ```00-ask form (2026-09-24): a cloud brain,
+   * decided by the loop (runtime.ts, `askFormFor`). Only the first-run interview reads it.
+   */
+  askForm?: boolean;
   /** Called ONCE per build, only when something was dropped. The loop turns it into an event. */
   onTrim?(info: { dropped: string[]; budgetTokens: number; usedTokens: number }): void;
 }
@@ -113,6 +118,8 @@ interface FullDraft {
   docSlugs: string[];
   onboarding: boolean;
   onboardingBrief: boolean;
+  /** The interview as a ```00-ask form (a cloud brain) rather than a conversation. */
+  onboardingForm: boolean;
   shellExamples: boolean;
   /** Whether THIS host's shell paragraph renders examples at all (only two of the four do). */
   hasShellExamples: boolean;
@@ -180,6 +187,13 @@ function trimStage(draft: FullDraft, stage: TrimStage): boolean {
 export class ContextManager {
   private readonly sandbox: string;
   private readonly now: () => Date;
+  /**
+   * The names this run is offering RIGHT NOW, which is not always the list it started with: a tool
+   * that retires itself after one successful call (api.ts, `retiresOnSuccess`) leaves the table
+   * mid-run, and a prompt that kept naming it in "Tools this session" would keep asking for it. Held
+   * here rather than read off `opts` so the caller's array is never mutated underneath it.
+   */
+  private toolNames: string[] | undefined;
 
   constructor(
     private readonly fs: AgentFs,
@@ -187,6 +201,12 @@ export class ContextManager {
   ) {
     this.sandbox = normalizeSandbox(opts.sandbox);
     this.now = opts.now ?? (() => new Date());
+    this.toolNames = opts.toolNames ? [...opts.toolNames] : undefined;
+  }
+
+  /** The loop, after a tool retired itself. The NEXT `system()` build is the one that shows it. */
+  setToolNames(names: string[]): void {
+    this.toolNames = [...names];
   }
 
   /**
@@ -206,6 +226,7 @@ export class ContextManager {
       return blocks.filter(Boolean).join("\n\n");
     }
     const draft = await this.fullDraft();
+    draft.onboardingForm = budget?.askForm ?? false;
     if (!budget) return this.assemble(draft);
 
     const dropped: string[] = [];
@@ -241,13 +262,16 @@ export class ContextManager {
       if (body) identity.push({ name, body });
     }
     const shell = this.opts.shell ?? "none";
-    const bashRegistered = this.opts.toolNames?.includes("bash") ?? false;
+    const bashRegistered = this.toolNames?.includes("bash") ?? false;
     return {
       docSlugs,
       onboarding,
       onboardingBrief: false,
+      onboardingForm: false,
       shellExamples: true,
-      hasShellExamples: shell === "wasm" || (shell === "none" && !bashRegistered),
+      // Three of the five shell paragraphs have something to give up: the WASM one's coreutils note,
+      // the no-shell one's `npm`/`git`/`python` list, and the browser's "This runtime" detail half.
+      hasShellExamples: shell === "wasm" || shell === "browser" || (shell === "none" && !bashRegistered),
       identity,
       memory: await this.readCapped(`${this.sandbox}/${MEMORY_INDEX_FILE}`, MEMORY_INDEX_MAX_CHARS),
       current: await this.currentContext(),
@@ -263,9 +287,10 @@ export class ContextManager {
         hasDocs: draft.docSlugs.length > 0,
         docSlugs: draft.docSlugs,
         secretNames: this.opts.secretNames,
-        toolNames: this.opts.toolNames,
+        toolNames: this.toolNames,
         onboarding: draft.onboarding,
         onboardingBrief: draft.onboardingBrief,
+        onboardingForm: draft.onboardingForm,
         shellExamples: draft.shellExamples,
       }),
       ...draft.identity.map((file) => `# ${file.name}\n\n${file.body}`),
@@ -286,7 +311,7 @@ export class ContextManager {
         ...this.opts.light,
         nowIso: this.now().toISOString(),
         persona: persona || undefined,
-        toolNames: this.opts.toolNames,
+        toolNames: this.toolNames,
       }),
     ];
   }
@@ -298,7 +323,7 @@ export class ContextManager {
       "- Host: a browser tab on this person's device. Everything here is local unless a tool says otherwise.",
       `- Your sandbox: \`${this.sandbox}/\``,
     ];
-    if (this.opts.toolNames?.length) lines.push(`- Tools this session: ${this.opts.toolNames.join(", ")}`);
+    if (this.toolNames?.length) lines.push(`- Tools this session: ${this.toolNames.join(", ")}`);
     const skills = await this.skillLine();
     if (skills) lines.push(skills);
     return lines.join("\n");

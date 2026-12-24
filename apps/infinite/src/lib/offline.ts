@@ -1,6 +1,4 @@
 /**
- * Online/offline, and what it takes away — docs/HANDOFF-infinite-agent.md §4.4.
- *
  * WHY A REDUCER. `navigator.onLine` and its two events are the input, but the UI needs more than a
  * boolean: it needs to know when the state changed (so a banner can say "since"), it must not treat a
  * repeated `online` event as a change, and the remote brain cards each need ONE line of why they are
@@ -28,7 +26,6 @@ export function netReducer(state: NetState, event: NetEvent): NetState {
   return { online, changedAt: event.at };
 }
 
-/** The header line of §4.4, verbatim. */
 export function headerLine(state: NetState): string {
   return state.online ? "Online" : "Offline · local agent available";
 }

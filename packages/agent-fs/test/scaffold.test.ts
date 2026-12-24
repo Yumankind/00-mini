@@ -1,9 +1,7 @@
-// The scaffold is a CONTRACT with the Mac engine, so what is asserted here is the tree of
-// docs/agent-layout.md and the starter text, not the fact that some files were written.
 
 import { describe, expect, it } from "vitest";
 import { MemoryFs } from "../src/memory-fs.js";
-import { BROWSER_CAPABILITIES, SCAFFOLD_DIRS, SCAFFOLD_FILES, ensureWorkspaceTmp, scaffoldAgent } from "../src/scaffold.js";
+import { BROWSER_CAPABILITIES, SCAFFOLD_DIRS, SCAFFOLD_FILES, ensureWorkspaceTmp, scaffoldAgent, stillSetupPlaceholder } from "../src/scaffold.js";
 
 const AT = new Date("2026-09-10T12:00:00.000Z");
 
@@ -112,5 +110,19 @@ describe("scaffoldAgent", () => {
     await fs.writeFile("workspace/tmp/README.md", "mine");
     await ensureWorkspaceTmp(fs);
     expect(await fs.readText("workspace/tmp/README.md")).toBe("mine");
+  });
+});
+
+describe("the setup placeholder", () => {
+  it("is in each of the three identity files as scaffolded, and gone once a file is written", async () => {
+    // finish_onboarding (agent-runtime) refuses while one of these still reads as the template; a
+    // template that lost the word would turn that guard off, so the three are pinned here.
+    const { fs } = await fresh();
+    for (const name of ["IDENTITY.md", "SOUL.md", "USER.md"]) {
+      expect(stillSetupPlaceholder(await fs.readText(`workspace/${name}`)), name).toBe(true);
+    }
+    expect(stillSetupPlaceholder("# User\n\n- Name: Sam\n- Wants: coding help\n")).toBe(false);
+    // The rest of the scaffold is not mistaken for a placeholder.
+    expect(stillSetupPlaceholder(await fs.readText("workspace/AGENTS.md"))).toBe(false);
   });
 });

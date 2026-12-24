@@ -1,7 +1,6 @@
 /**
  * PICTURES, IN ONE PLACE — the bytes ⇄ base64 conversions the four providers share, and the
- * sentence a brain that cannot see is told instead of the picture (gap B10 of
- * docs/HANDOFF-infinite-agent.md: "no image reaches any brain").
+ * sentence a brain that cannot see is told instead of the picture.
  *
  * WHY THIS IS A MODULE AND NOT FOUR PRIVATE HELPERS. `ImagePart` (types.ts, added 2026-09-10) is
  * deliberately loose — `data` is raw bytes, or base64, or a whole `data:` URL — because the thing

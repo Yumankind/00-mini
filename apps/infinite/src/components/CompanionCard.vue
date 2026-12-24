@@ -1,7 +1,5 @@
 <script setup lang="ts">
 /**
- * "THIS COMPUTER" — §14's card, above the Mac card in Connections.
- *
  * FOUR STATES, FOUR DIFFERENT THINGS TO DO, and the card shows exactly one of them:
  *   · a phone renders NOTHING (`companionHidden`): there is no `00d` to find, and a card that says
  *     "not running" on a device that cannot run it is noise pretending to be information.
@@ -17,9 +15,11 @@
  */
 import { computed, onMounted, ref } from "vue";
 import TablerIcon from "./TablerIcon.vue";
+import CompanionLine from "./CompanionLine.vue";
 import { profile } from "../state/agent.js";
 import {
   companionBusy,
+  companionCanRun,
   companionDeviceFp,
   companionHidden,
   companionName,
@@ -28,12 +28,14 @@ import {
   companionStatus,
   connect,
   disconnect,
-  probeCompanionNow,
+  retryCompanion,
 } from "../state/companion.js";
 import { SAFARI_LOCALHOST_REASON } from "../companion/probe.js";
 
-/** The one line §14.1 asks a person to paste. Installs nothing that is already there. */
 const INSTALL_LINE = "curl -fsSL https://0-0.chat/install.sh | bash && 00d companion";
+
+/** The `terminal` grant, as the card's own sentence reads it (state/companion.ts). */
+const canRun = companionCanRun;
 
 const code = ref("");
 const copied = ref(false);
@@ -41,9 +43,10 @@ const copied = ref(false);
 // The WATCH belongs to the app (App.vue), because the Git pane and the terminal read the same
 // status and a card that owned the timer would leave them stale the moment it was closed. What the
 // card owns is one fresh ask on open: someone who just ran `00d companion` in a terminal should not
-// wait out the poll to see it.
+// wait out the poll to see it — and opening this card is exactly the "I have just started it" claim
+// that puts the probe ladder back on its first rung (companion/schedule.ts).
 onMounted(() => {
-  void probeCompanionNow();
+  retryCompanion();
 });
 
 const status = computed(() => companionStatus.value);
@@ -94,7 +97,13 @@ async function submit(): Promise<void> {
       </div>
       <p class="text-[11px] text-[var(--color-ink-dim)] leading-relaxed">
         Git can reach github and friends through this computer, and the agent can read a URL from
-        this network. Nothing else: it cannot run a command or open a folder here.
+        this network.
+        <template v-if="canRun">
+          With the <span class="font-mono">terminal</span> chip, it can also run a command here, in
+          that agent's workspace: you are asked in this browser before each one. Turn it off on the
+          Mac: <span class="font-mono">00d companion terminal {{ companionDeviceFp.slice(0, 8) }} off</span>.
+        </template>
+        <template v-else>Nothing else: it cannot run a command or open a folder here.</template>
       </p>
       <button type="button" class="ia-btn w-full h-8 text-[11px]" :disabled="companionBusy" @click="disconnect()">
         Disconnect
@@ -128,14 +137,15 @@ async function submit(): Promise<void> {
       </p>
     </div>
 
-    <!-- Probing, or never asked. -->
-    <div v-else-if="status === 'probing' || status === 'idle'" class="panel px-3 py-3 flex items-center gap-2">
-      <TablerIcon name="plug-connected" :size="15" class="shrink-0 text-[var(--color-ink-faint)]" />
-      <span class="text-[11px] text-[var(--color-ink-dim)] ia-pulse">Looking for 00 on this computer…</span>
+    <!-- Probing, or never asked. One line, the same one the brain picker shows. -->
+    <div v-else-if="status === 'probing' || status === 'idle'" class="panel px-3 py-3">
+      <CompanionLine />
     </div>
 
-    <!-- Unreachable: the one-liner, or Safari's own note. -->
+    <!-- Unreachable: the one-liner, or Safari's own note. While the ladder is still climbing the
+         line above says so; once it has given up it says that instead, and carries Retry. -->
     <div v-else class="panel px-3 py-3 space-y-2">
+      <CompanionLine />
       <div class="flex items-start gap-2">
         <TablerIcon name="plug-connected" :size="15" class="mt-0.5 shrink-0 text-[var(--color-ink-faint)]" />
         <p class="text-[11px] text-[var(--color-ink-dim)] leading-relaxed">

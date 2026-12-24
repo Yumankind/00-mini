@@ -33,7 +33,7 @@ import {
 } from "../src/lib/vault-policy.js";
 
 describe("the boot sequence", () => {
-  it("is §4.1's four milestones, in order", () => {
+  it("is the plan's four milestones, in order", () => {
     expect(BOOT_STEP_ORDER).toEqual(["shell", "workspace", "runtime", "local-ai"]);
     expect(initialBootSteps().every((s) => s.state === "pending")).toBe(true);
   });
@@ -73,7 +73,7 @@ describe("the boot sequence", () => {
 });
 
 describe("the brain peers", () => {
-  it("is §6.1's table, levels and all, with §8.4's Mac last", () => {
+  it("is the plan's table, levels and all, with the plan's Mac last", () => {
     expect(BRAIN_PEERS.map((p) => p.id)).toEqual(["local", "sponsored", "overblast", "byok", "remote"]);
     expect(BRAIN_PEERS.map((p) => p.level)).toEqual([0, 1, 2, 3, 4]);
     // `remote` needs the relay, so offline takes it away exactly as it takes the other three.
@@ -193,7 +193,7 @@ describe("the files tree", () => {
 describe("the vault policy", () => {
   const unlocked = { ...emptyVaultState(), exists: true, unlocked: true, kind: "password" as const, lastActivity: 1000 };
 
-  it("states §4.5's thirty minutes once", () => {
+  it("states the plan's thirty minutes once", () => {
     expect(IDLE_LOCK_MS).toBe(30 * 60 * 1000);
   });
 

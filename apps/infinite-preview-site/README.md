@@ -3,8 +3,7 @@
 A Cloudflare Worker whose only job is **to be a different origin**. It serves three static files and
 holds no data: no KV, no D1, no R2, no queue, no secret, no log of what anyone previewed.
 
-It is the live half of the Infinite Agent's preview pane
-(`apps/infinite/src/power/preview-host.ts`, `docs/HANDOFF-infinite-agent.md` review item 15).
+It is the live half of the Infinite Agent's preview pane.
 
 ## Outside the workspace, like its siblings
 
@@ -103,6 +102,13 @@ curl -s  http://127.0.0.1:8795/ | head -3                       # the bootstrap 
 curl -so /dev/null -w '%{http_code}\n' http://127.0.0.1:8795/s/abc/index.html   # 503, by design
 ```
 
+See it in a real Chrome (starts this host itself, needs no `wrangler`; exits 1 when the served page is
+not what the person sees):
+
+```sh
+cd apps/infinite && node scripts/check-preview.mjs
+```
+
 And the app against it:
 
 ```sh
@@ -115,8 +121,19 @@ cd apps/infinite && VITE_PREVIEW_ORIGIN=http://localhost:8795 pnpm build:app && 
 cd apps/infinite-preview-site && wrangler deploy
 ```
 
-Then set `VITE_PREVIEW_ORIGIN` in the app's build environment to the resulting origin (the code's
+Production serves this Worker on `https://preview.0-0.chat` (a custom domain in `wrangler.jsonc`, the same
+zone as mini.0-0.chat), and `apps/infinite-site/scripts/build-site.sh` exports that origin as the default,
+because `*.workers.dev` is blocked by common privacy blockers and the pane then showed "refused to
+connect" and fell back to the snapshot (2026-09-18).
+
+After every deploy, look at the live one the same way:
+
+```sh
+cd apps/infinite && node scripts/check-preview.mjs https://preview.0-0.chat
+```
+
+A change to this folder alone needs only this deploy, not a new build of the app.
+
+On a NEW origin, set `VITE_PREVIEW_ORIGIN` in the app's build environment to the resulting origin (the code's
 default is `https://infinite-preview.powerhouse.workers.dev`), and rebuild the app — Vite inlines the
 variable at build time.
-
-Deploys are Bruno's call, per round, like every other production deploy in this repo.

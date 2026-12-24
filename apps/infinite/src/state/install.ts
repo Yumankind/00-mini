@@ -2,11 +2,6 @@
  * The install nag — ONCE — and the theme, which shares this module because both are the same kind of
  * thing: a preference that lives in this browser and travels with nothing.
  *
- * WHY ONCE IS A RULE. §3.3 says the owned agent "nags, once, to install the PWA". The reason is not
- * politeness: on Safari, installing to the home screen is the difference between storage that is
- * evicted after seven idle days and storage that is not, and a nag that appears on every visit is a
- * nag people learn to dismiss without reading. So it is shown once, its answer is remembered, and
- * Backup is offered from day one regardless — the honest fallback that needs no permission at all.
  */
 import { computed, ref } from "vue";
 import { evictionRisk, isInstalled } from "../lib/durability.js";

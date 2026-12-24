@@ -204,11 +204,82 @@ describe("the owner's routes", () => {
     expect(JSON.parse(calls[2].body as string)).toEqual({ endpoint: "https://push.example/x" });
   });
 
-  it("link sends both halves, nulling what was left blank", async () => {
+  /**
+   * THE PURSE, AND NO WORKSPACE IN THE BODY. The route used to take an
+   * `overblastCid` the owner typed, and the deployed worker now answers `409 link_needs_workspace` to
+   * any value that differs from the column it already holds. Leaving the field out entirely is what it
+   * reads as "no opinion" — sending `null` would be a client asking, every time, to keep going.
+   */
+  it("link sends the purse and never a workspace id", async () => {
     const { client, calls } = harness(() => json({ appId: "iaa_abc", stAppId: "app_7f3k", overblastCid: null }));
     const result = await client.link({ stAppId: "app_7f3k" });
     expect(result.ok && result.value.stAppId).toBe("app_7f3k");
-    expect(JSON.parse(calls[0].body as string)).toEqual({ stAppId: "app_7f3k", overblastCid: null });
+    expect(JSON.parse(calls[0].body as string)).toEqual({ stAppId: "app_7f3k" });
+  });
+});
+
+/**
+ * §OB1's three doors, as the deployed worker mounts them under `/infinite/apps/:id/overblast`. All
+ * three are link-key signed, because accepting a workspace is the second of two consents and it is
+ * made in the one browser that holds the key.
+ */
+describe("the Overblast link", () => {
+  it("reads the offer, signed, from the app's own path", async () => {
+    const { client, calls } = harness(() =>
+      json({ status: "offered", workspaceName: "Blue Bottle", linkId: "iol_abcdefghijkmnpqr2345", expiresAt: "2026-09-17T12:30:00.000Z" }),
+    );
+    const result = await client.getOverblast();
+    expect(calls[0].method).toBe("GET");
+    expect(calls[0].url).toBe(`${BASE}/apps/iaa_abc/overblast`);
+    expect(signedFour(calls[0]).every(Boolean)).toBe(true);
+    expect(result.ok && result.value).toEqual({
+      status: "offered",
+      workspaceName: "Blue Bottle",
+      linkId: "iol_abcdefghijkmnpqr2345",
+      expiresAt: "2026-09-17T12:30:00.000Z",
+    });
+  });
+
+  it("reads a status it does not know as no link, never as a linked workspace", async () => {
+    const { client } = harness(() => json({ status: "pending-something", workspaceName: "Blue Bottle" }));
+    const result = await client.getOverblast();
+    expect(result.ok && result.value).toEqual({ status: "none", workspaceName: "Blue Bottle", linkId: null, expiresAt: null });
+  });
+
+  it("accepts by the offer's id, inside the signed body", async () => {
+    const { client, calls } = harness(() => json({ status: "active", workspaceName: "Blue Bottle", acceptedAt: "2026-09-17T12:01:00.000Z" }));
+    const result = await client.acceptOverblast("iol_abcdefghijkmnpqr2345");
+    expect(calls[0].method).toBe("POST");
+    expect(calls[0].url).toBe(`${BASE}/apps/iaa_abc/overblast/accept`);
+    // The id is what the signature covers: a body left out would say yes to whichever offer was
+    // pending when the request landed.
+    expect(JSON.parse(calls[0].body as string)).toEqual({ linkId: "iol_abcdefghijkmnpqr2345" });
+    expect(result.ok && result.value.acceptedAt).toBe("2026-09-17T12:01:00.000Z");
+  });
+
+  it("says each of the worker's refusals by its own name", async () => {
+    for (const [status, code] of [
+      [404, "link_not_found"],
+      [409, "link_for_another_app"],
+      [410, "link_expired"],
+      [409, "link_revoked"],
+    ] as const) {
+      const { client } = harness(() => json({ error: "no", code }, status));
+      const result = await client.acceptOverblast("iol_abcdefghijkmnpqr2345");
+      expect(isRefusal(result) && result.code).toBe(code);
+      expect(isRefusal(result) && result.status).toBe(status);
+    }
+  });
+
+  it("unlinks with no body at all, and reads the worker's 204", async () => {
+    const { client, calls } = harness(() => new Response(null, { status: 204 }));
+    const result = await client.unlinkOverblast();
+    expect(result.ok).toBe(true);
+    expect(calls[0].method).toBe("DELETE");
+    expect(calls[0].url).toBe(`${BASE}/apps/iaa_abc/overblast`);
+    // Nothing is named because an agent has at most one link, and the empty body is what is signed.
+    expect(calls[0].body).toBeUndefined();
+    expect(signedFour(calls[0]).every(Boolean)).toBe(true);
   });
 });
 

@@ -1,6 +1,4 @@
 /**
- * THE PREFERRED LOCAL BRAIN — LiteRT through MediaPipe's LLM Inference API, level 0 of §6.1.
- *
  * WHY A SECOND LOCAL PROVIDER. The ruling of 2026-09-10: LiteRT is faster and more stable than
  * web-llm's Gemma builds, and web-llm errors outright on some Windows machines. Both sit behind the
  * one `ModelProvider` door and the router falls through, so a browser LiteRT cannot serve still gets
@@ -97,8 +95,15 @@ export const LITERT_DEFAULT_WASM_PATH = "/mediapipe/genai/wasm";
  * It lives here rather than in `transformers.ts` because the app's picker joins ONE list of rows to
  * the mirror's catalogue (`mergeMirrorCatalog`), and the field is how a row that comes back from that
  * join says which provider to build for it.
+ *
+ * AND `webllm` JOINED THE WORD ON 2026-09-13, which is the day the third runtime stopped being a
+ * fallback the router reached on its own and became rows a person can PICK. The picker joins one
+ * list; a row that says `webllm` is loaded by `src/webllm.ts` and its "asset" is neither a file nor a
+ * directory but a model id web-llm resolves through a `ModelRecord`. `parseMirrorCatalog` still
+ * refuses the word off the wire — `litert/catalog.json` describes `.task` bundles and ONNX
+ * directories and has no business naming this one.
  */
-export type LocalRuntime = "litert" | "transformers";
+export type LocalRuntime = "litert" | "transformers" | "webllm";
 
 /** A catalogue row: `ModelInfo` plus what it costs in video memory and which file to fetch. */
 export interface LiteRtModelInfo extends ModelInfo {
@@ -114,18 +119,16 @@ export interface LiteRtModelInfo extends ModelInfo {
    *  per their card; the Gemma 3n web builds are the vision rows. */
   vision?: boolean;
   /** The publisher's licence, as the Hub declares it. Gemma rows carry use restrictions the app must
-   *  show before the download (docs/HANDOFF-infinite-agent.md §12.7); Apache rows do not. */
+   *  show before the download; Apache rows do not. */
   license: ModelLicense;
 }
 
 /**
  * WHERE A ROW MAY BE OFFERED — `ModelInfo.hosts`, filled on every row of this package's catalogues.
  *
- * It is the ONE gate a picker asks, and it replaced a VRAM comparison: a phone used to be handed
- * "the smallest row under 2000 MB", which is a number standing in for a judgement about a device.
- * The judgement is now written down per row (`hosts`), `vramMb` stays what it always was — an
- * estimate of the working set, useful for ordering — and §12.6's promise is kept by the list rather
- * than by an inequality. The rule for a row that names none is `DEFAULT_HOSTS` in types.ts: desktop.
+ * AND WHETHER IT MAY BE OFFERED AT ALL — `ModelInfo.hidden` (2026-09-12). Two questions, read in
+ * that order: `hidden` first, `hosts` second. A withdrawn row keeps its `hosts` array, because the
+ * array is still a true statement about the row, and `offeredOn` never gets as far as reading it.
  */
 
 export interface ModelLicense {
@@ -136,18 +139,13 @@ export interface ModelLicense {
   /** Present when the licence incorporates use restrictions the person must be pointed at. */
   useRestrictionsUrl?: string;
   /**
-   * Where the HOST keeps its verbatim copy of the terms, when it keeps one (§12.7 puts
-   * `GEMMA_TERMS.md` beside the weights). Never a constant here: the copy belongs to whoever
+   * Where the HOST keeps its verbatim copy of the terms, when it keeps one. Never a constant here: the copy belongs to whoever
    * redistributes the weights, which is exactly the thing this package refuses to hardcode.
    */
   termsCopyUrl?: string;
   /**
    * A LINE THE LICENCE REQUIRES TO BE DISPLAYED (additive, 2026-09-11).
    *
-   * The Llama 3.2 Community License §1.b.i: a distribution that uses the materials must display
-   * "Built with Llama" prominently. That is not a URL and not a name — it is a sentence somebody
-   * has to SHOW — so it travels with the row and the picker prints it beside the licence. Apache and
-   * MIT rows have none, and a row with none prints nothing rather than a generic line.
    */
   attribution?: string;
 }
@@ -164,10 +162,6 @@ export const MIT: ModelLicense = { id: "mit", name: "MIT License", url: "https:/
 /**
  * Llama 3.2's, as `meta-llama/Llama-3.2-3B-Instruct` and the ONNX export both declare it.
  *
- * THE ONE ROW IN THIS PACKAGE WITH AN OBLIGATION BEYOND A LINK. It is not an open-source licence:
- * it carries an Acceptable Use Policy (§5, incorporated by reference) and, in §1.b.i, a positive
- * requirement to display "Built with Llama". So it fills three fields where Apache fills one, and
- * the picker shows all three before the download — the same pattern the Gemma rows established.
  */
 export const LLAMA_3_2: ModelLicense = {
   id: "llama3.2",
@@ -180,7 +174,7 @@ export const LLAMA_3_2: ModelLicense = {
 /**
  * The rows whose `assetFile` NOTHING vouches for. Two things can: the installed
  * `@mediapipe/tasks-genai` README, which names the Gemma 4 and 3n web assets by full file name, and
- * the mirror we publish to (docs/HANDOFF-infinite-agent.md §12.7), whose catalog is snapshotted at
+ * the mirror we publish to, whose catalog is snapshotted at
  * `test/fixtures/litert-mirror-catalog.json` — every file in it was sha256-checked against the Hub's
  * record on the way up. The twin guard in test/litert.test.ts accepts either; a row in neither must
  * be listed here, and is offered to nobody until it is in one of them. Empty since 2026-09-10.
@@ -190,31 +184,15 @@ export const LITERT_UNVERIFIED_ASSETS: readonly string[] = [];
 /**
  * The curated LiteRT models.
  *
- * ⚠️ `vramMb` IS AN ESTIMATE. Unlike web-llm, MediaPipe publishes no manifest of memory
- * requirements — there is no `vram_required_MB` to pin a twin guard against — so these are the
- * int4 weight size plus KV-cache headroom, rounded, and they exist so `litertCatalogFor()` can keep
- * §12.6's promise that a phone is offered one model and not a wall. Measure them on a device before
- * anyone treats them as fact.
- *
  * `contextTokens` IS THE KV-CACHE BUDGET ASKED FOR AT LOAD (`maxTokens`), not a ceiling the model
  * imposes: LLM Inference counts input and output together against one number, and `LiteRtProvider`
  * passes this row's value straight into `createFromOptions` (see the constructor and `load()`).
  *
- * So a number here is a trade, not a fact about the weights. Raised to 8192 on 2026-09-11 for the
- * Gemma 4 and Gemma 3n rows, after a 5.2k-token system prompt made the default local brain fail on
- * every turn against the old 4096: those models support far more than 4096, and 8192 is what can be
- * asked of a laptop GPU without the cache itself exhausting it. The 270m and 1B rows — the phone
- * rows of §12.6, where the KV cache competes with the browser for a few hundred megabytes — went to
- * 4096 later the same day: at 2048 the full agent's FIRST turn did not fit (the named refusal said
- * "needs about 2479 tokens; the window holds 2048" on a phone), and a brain that refuses every turn
- * is not smaller than one whose cache costs 40–110 MB more. The 45 % prompt share of the runtime
- * (`SYSTEM_PROMPT_SHARE`) then leaves ~1800 tokens of prompt and ~2200 of conversation.
  */
 export const LITERT_CATALOG: LiteRtModelInfo[] = [
-  // VERIFIED on the mirror (sha256 a642cc7b…), not in the README. The phone row: a quarter of a
-  // gigabyte, the one an embed's "Load local AI" can honestly offer.
   {
     id: "gemma3-270m-it-q4_0-web",
+    hidden: true,
     hosts: ["browser-desktop", "browser-phone"],
     label: "Gemma 3 270m (q4)",
     class: "small",
@@ -226,9 +204,11 @@ export const LITERT_CATALOG: LiteRtModelInfo[] = [
     family: "gemma",
     license: GEMMA_TERMS,
   },
-  // VERIFIED on the mirror (sha256 74f37adc…), not in the README.
+  // VERIFIED on the mirror (sha256 74f37adc…), not in the README. Hidden with the 270m above, and
+  // for the same sentence: "hide gemma 3 brain options, they are not good enough" (2026-09-12).
   {
     id: "gemma3-1b-it-int4-web",
+    hidden: true,
     hosts: ["browser-desktop", "browser-phone"],
     label: "Gemma 3 1B (int4)",
     class: "small",
@@ -300,9 +280,6 @@ export const LITERT_CATALOG: LiteRtModelInfo[] = [
     family: "gemma",
     license: APACHE_2,
   },
-  // VERIFIED on the mirror (sha256 d37f9392…). Six gigabytes: the "power users with the VRAM" row of
-  // §12.7. It is listed so the OFFLINE fallback catalogue holds the same seven rows the mirror serves
-  // — a picker that shrinks when the network drops looks broken rather than offline.
   {
     id: "gemma-4-12B-it-web",
     hosts: ["browser-desktop"],
@@ -326,12 +303,14 @@ export const LITERT_DEFAULT_MODEL_ID = "gemma-4-E2B-it-web";
 /**
  * The rows a given harness may be offered, and the ones under a memory cap.
  *
- * `host` since 2026-09-11 — the gate §12.6 is actually about; `maxVramMb` stays, because "what fits
- * in 2 GB" is a different question from "what may a phone be shown", and both callers exist.
+ * A `hidden` row is dropped whatever the caller asked for (2026-09-12), including the no-argument
+ * call: this function is how a picker asks what it may OFFER, and "never offered on any host" has to
+ * hold for the caller that named no host as much as for the one that did. `LITERT_CATALOG` itself is
+ * the list that still holds them, and it is what a saved id resolves against.
  */
 export function litertCatalogFor(options: { maxVramMb?: number; host?: Host } = {}): LiteRtModelInfo[] {
   const cap = options.maxVramMb ?? Number.POSITIVE_INFINITY;
-  return LITERT_CATALOG.filter((m) => m.vramMb <= cap && (!options.host || offeredOn(m, options.host)));
+  return LITERT_CATALOG.filter((m) => !m.hidden && m.vramMb <= cap && (!options.host || offeredOn(m, options.host)));
 }
 
 /** `<base>/<file>`, with exactly one slash between them whatever the caller passed. */
@@ -343,7 +322,7 @@ export function litertAssetUrl(baseUrl: string, assetFile: string): string {
 //
 // WHY A SECOND CATALOGUE AT ALL. `LITERT_CATALOG` above is what this PACKAGE vouches for: file names
 // read out of the installed README or the mirror's snapshot, and `vramMb` estimates a human wrote.
-// `litert/catalog.json` on the host (§12.7) is what the MIRROR actually serves: exact bytes, a
+// `litert/catalog.json` on the host is what the MIRROR actually serves: exact bytes, a
 // sha256, the licence the publisher declared and whether the row does vision. Neither is a superset
 // of the other, so a picker joins them on the file name — the mirror decides WHAT IS THERE (a row
 // that has been published, a row that has been withdrawn), the package supplies WHAT IT COSTS to run
@@ -470,12 +449,6 @@ export function parseMirrorCatalog(raw: unknown): LiteRtMirrorCatalog | null {
   };
 }
 
-/**
- * VRAM for a row nobody measured: the file's own size plus half again for the KV cache and the
- * runtime's working set. The measured rows sit between 1.2× and 2.4× their asset, so this is the
- * middle of a wide range and is marked `estimated` wherever it is used — §12.6's phone cap is kept
- * with the package's own rows, never with one of these.
- */
 function estimateVramMb(bytes?: number): number {
   return bytes ? Math.round((bytes / 1_000_000) * 1.5) : 0;
 }
@@ -644,6 +617,66 @@ export interface LiteRtTaskOptions {
 }
 
 export type LiteRtTaskFactory = (options: LiteRtTaskOptions) => Promise<LiteRtTaskLike>;
+
+/* ── MEDIAPIPE'S OWN CONSOLE ──────────────────────────────────────────────────────────────────────
+ *
+ * THIS PROVIDER LOGS NOTHING. Not a byte count, not a phase, not an error — everything it has to say
+ * it says through `onProgress`, `readiness()` and a `ProviderError` with a sentence in it, because a
+ * library that also writes to the console is a library that tells the person two different stories in
+ * two different places. `test/litert.test.ts` pins that there is no `console.` in this file.
+ *
+ * WHAT IS NOT OURS AND STILL LANDS IN THE PERSON'S CONSOLE: MediaPipe's wasm prints through
+ * Emscripten's `Module.print`, which is `console.log` with no hook we are given — one ~1 500-character
+ * `LlmConfig:` dump and a WGSL subgroup banner on EVERY model load (QA 2026-09-11, R6). So the two
+ * banners are dropped for the length of one compile and the console is handed straight back. It is
+ * deliberately a SUBSTRING MATCH on the first argument and `log`/`info` only: a MediaPipe error still
+ * goes through untouched, and so does every line anyone else writes in the same window.
+ *
+ * SUBSTRING AND NOT PREFIX, because the line arrives wearing glog's header — the real one, read off
+ * the console on 2026-09-11, is
+ * `I0911 16:56:31.128000 2121184 llm_gpu_calculator.cc:391] LlmConfig:  model_type: 27 …` and runs
+ * for another 1 500 characters. A prefix match matched nothing at all.
+ */
+
+/** The lines MediaPipe's wasm prints on load that say nothing a person or a log needs. */
+export const MEDIAPIPE_LOG_BANNERS = ["LlmConfig:", "Experimental Chromium WGSL subgroup support"];
+
+export function isMediaPipeBanner(args: unknown[]): boolean {
+  const first = args[0];
+  return typeof first === "string" && MEDIAPIPE_LOG_BANNERS.some((banner) => first.includes(banner));
+}
+
+/** Reference-counted, because two providers can compile at once and the second must not un-hook the first. */
+let quietDepth = 0;
+let quietSaved: { log: typeof console.log; info: typeof console.info } | null = null;
+
+export async function withoutMediaPipeBanners<T>(run: () => Promise<T>): Promise<T> {
+  const target = globalThis.console as Console | undefined;
+  if (!target || typeof target.log !== "function") return run();
+  if (quietDepth === 0) {
+    quietSaved = { log: target.log, info: target.info };
+    const keep = quietSaved;
+    target.log = ((...args: unknown[]) => {
+      if (!isMediaPipeBanner(args)) keep.log.apply(target, args as never);
+    }) as typeof target.log;
+    if (typeof keep.info === "function") {
+      target.info = ((...args: unknown[]) => {
+        if (!isMediaPipeBanner(args)) keep.info.apply(target, args as never);
+      }) as typeof target.info;
+    }
+  }
+  quietDepth += 1;
+  try {
+    return await run();
+  } finally {
+    quietDepth -= 1;
+    if (quietDepth === 0 && quietSaved) {
+      target.log = quietSaved.log;
+      if (typeof quietSaved.info === "function") target.info = quietSaved.info;
+      quietSaved = null;
+    }
+  }
+}
 
 /**
  * The real one: `@mediapipe/tasks-genai`, imported HERE and nowhere else in this package.
@@ -923,15 +956,6 @@ export class LiteRtProvider implements ModelProvider {
   /**
    * The asset, cache first — RESUMABLE and STREAMED.
    *
-   * RESUMABLE (2026-09-11, Bruno: "is a download interrupted when I leave the tab?" — it was, and it
-   * started over): the download is read as a stream so a person watching a half-gigabyte download
-   * sees it move, and every complete `partBytes` slice (64 MiB by default) is written to Cache
-   * Storage as it lands. A stop, a closed tab, a phone that froze the page: the next `load()` counts
-   * the parts, asks the host for the rest with a `Range` header, and continues. A host that ignores
-   * the range (200 instead of 206) gets a fresh start and the parts are dropped — bytes from two
-   * answers are never stitched. When the last byte is in, the whole asset is written under its own
-   * key AS A STREAM over the parts (`cache.put` takes a streamed Response) and the parts are deleted.
-   *
    * STREAMED (the same day, Gemma 3n E2B at 3 GB: "Array buffer allocation failed"): nothing here
    * ever holds the whole model in one buffer. Parts leave memory the moment they are on disk, the
    * final cache entry is assembled by streaming, and what the runtime receives is a READER over the
@@ -1155,15 +1179,19 @@ export class LiteRtProvider implements ModelProvider {
       // the phase set, so a host draws "loading" rather than a download stuck at 100 %.
       this.progress = { loadedBytes: size, totalBytes: size, percent: 100, phase: "load" };
       this.opts.onProgress?.({ progress: 1, loadedBytes: size, totalBytes: size, text: `Loading ${this.modelId} into the GPU…` });
-      return this.createTask({
-        modelAssetBuffer: reader,
-        wasmBaseUrl: this.wasmBaseUrl,
-        maxTokens: this.applied.maxTokens,
-        topK: this.opts.topK,
-        temperature: this.applied.temperature,
-        randomSeed: this.opts.randomSeed,
-        ...(this.seesImages ? { maxNumImages: this.opts.maxNumImages ?? LITERT_MAX_IMAGES } : {}),
-      });
+      // The compile is the one window in which MediaPipe's wasm writes its two banners to the
+      // console; see `withoutMediaPipeBanners`. Nothing else about the logging changes.
+      return withoutMediaPipeBanners(() =>
+        this.createTask({
+          modelAssetBuffer: reader,
+          wasmBaseUrl: this.wasmBaseUrl,
+          maxTokens: this.applied.maxTokens,
+          topK: this.opts.topK,
+          temperature: this.applied.temperature,
+          randomSeed: this.opts.randomSeed,
+          ...(this.seesImages ? { maxNumImages: this.opts.maxNumImages ?? LITERT_MAX_IMAGES } : {}),
+        }),
+      );
     })().then(
       (task) => {
         this.loading = null;

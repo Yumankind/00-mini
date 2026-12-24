@@ -205,7 +205,7 @@ describe("the receipt", () => {
 });
 
 describe("the five steps", () => {
-  it("are §7's sequence, in order", () => {
+  it("are the plan's sequence, in order", () => {
     expect(MOVE_STEPS).toEqual(["explain", "code", "download", "open", "confirm"]);
   });
 

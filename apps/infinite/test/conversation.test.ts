@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { AgentEvent } from "@00/agent-runtime";
 import {
   emptyConversation,
+  finalAgentText,
   pushError,
   pushUser,
   reduceEvent,
@@ -13,7 +14,7 @@ import {
 } from "../src/lib/conversation.js";
 
 function run(events: AgentEvent[], from: ConversationState = emptyConversation()): ConversationState {
-  return events.reduce(reduceEvent, from);
+  return events.reduce((state, event) => reduceEvent(state, event), from);
 }
 
 describe("the conversation reducer", () => {
@@ -249,5 +250,86 @@ describe("B20: which brain answered", () => {
     const state = run([{ type: "agent_message", text: "restored from a session", final: true }]);
     expect(state.rows[0]).toMatchObject({ kind: "agent" });
     expect((state.rows[0] as { by?: unknown }).by).toBeUndefined();
+  });
+});
+
+/**
+ * B3 of the QA pass: a turn whose whole answer was a tool call left the streamed JSON in the bubble
+ * beside a correct activity card for the call that had already run. The runtime now closes that turn
+ * with `{ text: "", final: true }` — "replace your accumulation with this" — and replacing it with
+ * nothing means there is nothing left to draw.
+ */
+describe("the turn whose whole answer was a tool call", () => {
+  it("drops the bubble the deltas built when the final message is empty", () => {
+    const json = '{"tool_call": {"name": "ls", "arguments": {}}}';
+    const streamed = run([
+      { type: "agent_delta", text: json.slice(0, 20) },
+      { type: "agent_delta", text: json.slice(20) },
+    ]);
+    expect(streamed.rows[0]).toMatchObject({ kind: "agent", text: json, streaming: true });
+
+    const closed = reduceEvent(streamed, { type: "agent_message", text: "", final: true });
+    // Not an empty bubble above the card — no bubble.
+    expect(closed.rows).toEqual([]);
+  });
+
+  it("leaves the rest of the turn exactly where it was", () => {
+    const state = run([
+      { type: "tool_started", callId: "c1", name: "ls", args: {} },
+      { type: "tool_completed", callId: "c1", name: "ls", ms: 4, output: "AGENTS.md" },
+      { type: "agent_delta", text: '{"tool_call":' },
+      { type: "agent_message", text: "", final: true },
+    ]);
+    expect(state.rows).toHaveLength(1);
+    expect(state.rows[0]).toMatchObject({ kind: "tool", name: "ls", calls: 1, ms: 4 });
+  });
+
+  it("adds nothing at all when an empty final arrives with no bubble open", () => {
+    const state = run([{ type: "agent_message", text: "", final: true }]);
+    expect(state.rows).toEqual([]);
+    // …and one that lands after a bubble has already been closed leaves that bubble alone.
+    const after = run(
+      [{ type: "agent_message", text: "", final: true }],
+      run([{ type: "agent_message", text: "the answer", final: true }]),
+    );
+    expect(after.rows).toHaveLength(1);
+    expect(after.rows[0]).toMatchObject({ kind: "agent", text: "the answer" });
+  });
+});
+
+describe("the answer a thread ended on", () => {
+  it("is the last closed agent bubble", () => {
+    const state = run([
+      { type: "agent_message", text: "first answer", final: true },
+      { type: "agent_message", text: "Their order ships Tuesday.", final: true },
+    ]);
+    expect(finalAgentText(state.rows)).toBe("Their order ships Tuesday.");
+  });
+
+  it("is null while the bubble is still open", () => {
+    expect(finalAgentText(run([{ type: "agent_delta", text: "Their order shi" }]).rows)).toBeNull();
+    // …and is the whole answer the moment the run settles.
+    expect(finalAgentText(settle(run([{ type: "agent_delta", text: "Their order ships." }])).rows)).toBe("Their order ships.");
+  });
+
+  it("is null for a turn that said nothing: tool calls, an error, or nothing at all", () => {
+    expect(finalAgentText([])).toBeNull();
+    expect(finalAgentText(run([{ type: "error", message: "no brain is ready" }]).rows)).toBeNull();
+    expect(
+      finalAgentText(
+        run([
+          { type: "tool_started", callId: "c1", name: "ls", args: {} },
+          { type: "tool_completed", callId: "c1", name: "ls", ms: 2, output: "AGENTS.md" },
+        ]).rows,
+      ),
+    ).toBeNull();
+  });
+
+  it("looks past the rows that came after the answer", () => {
+    const state = run([
+      { type: "agent_message", text: "Their order ships Tuesday.", final: true },
+      { type: "model_completed", providerId: "sponsored", footer: "Answered with a sponsored brain." },
+    ]);
+    expect(finalAgentText(state.rows)).toBe("Their order ships Tuesday.");
   });
 });

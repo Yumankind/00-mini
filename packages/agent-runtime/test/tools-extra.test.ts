@@ -88,13 +88,13 @@ describe("remember", () => {
     const fs = new MemoryFs();
     const { ctx, events } = ctxFor(fs);
     const date = noteDate(at);
-    const result = await rememberTool({ now }).run({ note: "Bruno prefers pnpm", title: "Tooling" }, ctx);
+    const result = await rememberTool({ now }).run({ note: "Sam prefers pnpm", title: "Tooling" }, ctx);
 
     expect(result.output).toContain(`memory/${date}.md`);
     const note = fs.readSync(`workspace/memory/${date}.md`)!;
     expect(note).toContain(`# ${date}`);
     expect(note).toContain("— Tooling");
-    expect(note).toContain("Bruno prefers pnpm");
+    expect(note).toContain("Sam prefers pnpm");
 
     const index = fs.readSync("workspace/MEMORY.md")!;
     expect(index).toContain("## Dated notes");

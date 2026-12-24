@@ -579,6 +579,114 @@ describe("agent_message and agent_delta", () => {
     expect(provider.requests).toHaveLength(0); // the harness's own provider was not used
   });
 
+  /**
+   * THE TURN WHOSE WHOLE ANSWER WAS A TOOL CALL (QA 2026-09-11, B3).
+   *
+   * A local brain with no native function calling streams `{"tool_call": …}` character by character
+   * and hands back the text with that object parsed OUT of it — nothing. What the person saw was the
+   * raw JSON left sitting in the bubble beside a correct `Read 1 file · 4ms` card, because the loop
+   * preferred the accumulated deltas over the provider's parsed content and then emitted no closing
+   * message at all (`if (text)`).
+   */
+  it("lets the provider's parsed content win over the JSON its deltas carried", async () => {
+    const json = '{"tool_call": {"name": "ls", "arguments": {}}}';
+    const chunked = new ChunkedProvider("local", [[json.slice(0, 20), json.slice(20)], ["it is empty"]])
+      .callsOnTurn(0, [call("ls")])
+      .parsesCallsOutOfText();
+    const { runtime, events } = harness({ providers: [chunked] });
+    const result = await runtime.run({ prompt: "list the files" });
+
+    const first = events.findIndex((e) => e.type === "agent_message");
+    // The deltas of that FIRST turn went out as they were typed — that is what streaming is.
+    expect(
+      (events.slice(0, first).filter((e) => e.type === "agent_delta") as { text: string }[]).map((d) => d.text).join(""),
+    ).toBe(json);
+    // …and the turn is closed with an EMPTY final message, which tells a consumer to replace that
+    // accumulation with nothing. Without it the JSON stays on screen for ever.
+    expect(events[first]).toEqual({ type: "agent_message", text: "", final: true });
+    // The call still ran, and the transcript the next turn reads carries no JSON either.
+    expect(events.some((e) => e.type === "tool_started" && e.name === "ls")).toBe(true);
+    expect(chunked.requests[1].messages.some((m) => m.role === "assistant" && m.content.includes("tool_call"))).toBe(false);
+    expect(result.text).toBe("it is empty");
+  });
+
+  /**
+   * THE BRAIN THAT SAID NOTHING (2026-09-17).
+   *
+   * Measured on mini.0-0.chat with Gemma 4 E2B on LiteRT: the first onboarding turn came back as
+   * `</start_of_turn>` and nothing else, the cut took it to "", and the runtime filed an empty
+   * assistant turn and showed an empty bubble. Every turn after it failed the same way, because the
+   * history now held blank model turns for the model to imitate.
+   */
+  describe("a turn with no text and no tool calls", () => {
+    it("says so as an error instead of showing an empty answer", async () => {
+      const { runtime, events } = harness({ script: [{ text: "" }] });
+      const result = await runtime.run({ prompt: "Hello" });
+
+      expect(result.stopped).toBe("error");
+      expect(result.text).toBe("");
+      expect(events.at(-1)).toEqual({
+        type: "error",
+        message: "The local brain answered nothing. Try again, rephrase, or pick a stronger brain.",
+      });
+      // Never as an answer: no final message, empty or otherwise.
+      expect(events.filter((e) => e.type === "agent_message")).toEqual([]);
+    });
+
+    it("keeps the empty turn out of the session, and the person's message in it", async () => {
+      const fs = new MemoryFs({ "workspace/AGENTS.md": "be brief" });
+      const { runtime } = harness({ fs, script: [{ text: "" }] });
+      const result = await runtime.run({ prompt: "Hello" });
+
+      const file = fs.paths().find((p) => p.startsWith("sessions/"))!;
+      const kinds = parseSessionEntries(fs.readSync(file)!).map((e) =>
+        e.type === "session" ? "session" : (e as { message: { role: string } }).message.role,
+      );
+      // The user turn is there so a retry is one press away; the blank assistant turn is not.
+      expect(kinds).toEqual(["session", "user"]);
+      expect((await runtime.loadSession(result.sessionId)).map((m) => m.role)).toEqual(["user"]);
+    });
+
+    it("leaves no empty assistant turn for the NEXT run to imitate", async () => {
+      const fs = new MemoryFs({ "workspace/AGENTS.md": "be brief" });
+      const h = harness({ fs, script: [{ text: "" }] });
+      const first = await h.runtime.run({ prompt: "Hello" });
+
+      h.provider.say([{ text: "Hello! What should I call you?" }]);
+      const second = await h.runtime.run({ prompt: "Hello", sessionId: first.sessionId });
+
+      expect(second.stopped).toBe("final");
+      expect(h.provider.requests[1].messages.map((m) => `${m.role}:${m.content}`)).toEqual([
+        expect.stringContaining("system:"),
+        "user:Hello",
+        "user:Hello",
+      ]);
+      expect(h.provider.requests[1].messages.some((m) => m.role === "assistant")).toBe(false);
+    });
+
+    it("is not the tool-call case: an empty text beside a call is still the call", async () => {
+      // The prompt-tool fallback's own shape (B3 above): the whole text WAS the call, the provider
+      // parsed it out, and that turn is an answer in progress rather than a silence.
+      const { runtime, events } = harness({ script: [{ text: "", toolCalls: [call("ls")] }, { text: "one folder" }] });
+      const result = await runtime.run({ prompt: "what is in here?" });
+
+      expect(result.stopped).toBe("final");
+      expect(result.text).toBe("one folder");
+      expect(events.some((e) => e.type === "error")).toBe(false);
+    });
+  });
+
+  it("emits no empty final for a turn that streamed nothing at all", async () => {
+    // A cloud brain answering with a native tool call streams no text, so there is no accumulation
+    // to replace and no event to add.
+    const { runtime, events } = harness({
+      script: [{ toolCalls: [call("ls")] }, { text: "empty" }],
+    });
+    await runtime.run({ prompt: "list the files" });
+    const messages = events.filter((e) => e.type === "agent_message") as { text: string }[];
+    expect(messages.map((m) => m.text)).toEqual(["empty"]);
+  });
+
   it("falls back to chat() for a provider that has no stream at all", async () => {
     const noStream = new FakeProvider("legacy", [{ text: "buffered" }]);
     // A provider written against an older copy of the interface, or a façade that never had one.

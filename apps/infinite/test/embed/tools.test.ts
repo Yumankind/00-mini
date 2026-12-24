@@ -1,9 +1,17 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Tool, ToolContext } from "@00/agent-runtime";
-import { SITE_TOOL_NAMES, buildSiteTools } from "../../embed/src/tools/index.js";
+import {
+  DOCUMENT_TOOL_NAMES,
+  MEMORY_TOOL_NAMES,
+  SITE_TOOL_NAMES,
+  allowRuntimeTool,
+  buildSiteTools,
+  capabilityPromptLines,
+  threadFolderOpen,
+} from "../../embed/src/tools/index.js";
 import { SiteIndex } from "../../embed/src/index/site-index.js";
 import { MemoryStore } from "../../embed/src/index/store.js";
-import { DEFAULT_SITE_CONFIG } from "../../embed/src/site-config.js";
+import { DEFAULT_CAPABILITIES, DEFAULT_SITE_CONFIG, type SiteCapabilities } from "../../embed/src/site-config.js";
 import { createKnowledgeReader } from "../../embed/src/knowledge.js";
 import type { CurrentPage, PageBridge } from "../../embed/src/page/bridge.js";
 import { entry, fakeFetch } from "./helpers.js";
@@ -32,7 +40,7 @@ function fakeBridge(): PageBridge & { log: string[] } {
       log.push("current");
       return current;
     },
-    open: (url) => {
+    open: async (url) => {
       log.push(`open ${url}`);
       return url.startsWith(ORIGIN) ? { ok: true, message: `opening ${url}` } : { ok: false, message: "not this site" };
     },
@@ -48,11 +56,17 @@ function fakeBridge(): PageBridge & { log: string[] } {
       log.push(`describe ${t}`);
       return t === "e1" ? 'button "Sign in"; on screen now' : null;
     },
+    // The pointer's ring (`capabilities.feedback`): an element rather than a selector, so the double
+    // records the tag it was handed and nothing tries to resolve one in node.
+    ring: (el) => log.push(`ring ${el ? el.tagName.toLowerCase() : "none"}`),
     clearHighlights: () => log.push("clear"),
   };
 }
 
-function build(overrides: Partial<Parameters<typeof buildSiteTools>[0]> = {}): {
+function build(
+  overrides: Partial<Parameters<typeof buildSiteTools>[0]> = {},
+  capabilities?: Partial<SiteCapabilities>,
+): {
   tools: Tool[];
   bridge: ReturnType<typeof fakeBridge>;
   crawled: string[];
@@ -89,7 +103,7 @@ function build(overrides: Partial<Parameters<typeof buildSiteTools>[0]> = {}): {
       return { added: [entry({ url: `${ORIGIN}/pricing`, title: "Pricing" })], skipped: 0 };
     },
     ...overrides,
-  });
+  }, capabilities ? { ...DEFAULT_CAPABILITIES, ...capabilities } : undefined);
   return { tools, bridge, crawled };
 }
 
@@ -98,7 +112,7 @@ const run = (tools: Tool[], name: string, args: Record<string, unknown> = {}) =>
 
 afterEach(() => vi.unstubAllGlobals());
 
-describe("the tool table (§5.2.2)", () => {
+describe("the tool table", () => {
   it("is exactly the eleven tools of the table, safe except send_to_owner", () => {
     const { tools } = build();
     expect(tools.map((t) => t.schema.name)).toEqual([...SITE_TOOL_NAMES]);
@@ -107,7 +121,7 @@ describe("the tool table (§5.2.2)", () => {
     }
   });
 
-  it("contains NO capability that writes to the host page or leaves the origin (§13)", async () => {
+  it("contains NO capability that writes to the host page or leaves the origin", async () => {
     const { tools, bridge } = build();
 
     // 1. The bridge the page tools are built on has no such method to call. Not disabled: absent.
@@ -141,6 +155,99 @@ describe("the tool table (§5.2.2)", () => {
       expect(call.startsWith("GET ")).toBe(true);
       expect(call.includes(ORIGIN)).toBe(true);
     }
+  });
+});
+
+describe("what the owner allowed", () => {
+  const namesWith = (capabilities: Partial<SiteCapabilities>): string[] =>
+    build({}, capabilities).tools.map((t) => t.schema.name);
+
+  it("registers the whole table under the defaults", () => {
+    expect(namesWith({})).toEqual([...SITE_TOOL_NAMES]);
+  });
+
+  it("search gates the four index tools and nothing else", () => {
+    expect(namesWith({ search: false })).toEqual([
+      "page_current", "page_open", "page_scroll_to", "page_highlight", "page_describe", "read_public", "send_to_owner",
+    ]);
+  });
+
+  it("navigate gates the page tools that move and read, but not the one that draws", () => {
+    const names = namesWith({ navigate: false });
+    expect(names).toContain("page_highlight");
+    for (const gone of ["page_current", "page_open", "page_scroll_to", "page_describe"]) {
+      expect(names, gone).not.toContain(gone);
+    }
+  });
+
+  it("highlight gates only page_highlight", () => {
+    const names = namesWith({ highlight: false });
+    expect(names).not.toContain("page_highlight");
+    expect(names).toContain("page_scroll_to");
+  });
+
+  it("messages gates the one door off the device", () => {
+    expect(namesWith({ messages: false })).not.toContain("send_to_owner");
+    // And with it off there is no tool to reach the outbox with, however it was wired.
+    const wired = build({ sendToOwner: async () => ({ ok: true, message: "queued" }) }, { messages: false });
+    expect(wired.tools.map((t) => t.schema.name)).not.toContain("send_to_owner");
+  });
+
+  it("never gates read_public: declaring a knowledge file IS the permission", () => {
+    const names = namesWith({ search: false, navigate: false, highlight: false, messages: false });
+    expect(names).toEqual(["read_public"]);
+  });
+
+  it("turns nothing off for documents or memory, which are the runtime's tools", () => {
+    expect(namesWith({ documents: true, memory: true })).toEqual([...SITE_TOOL_NAMES]);
+  });
+});
+
+describe("the runtime's own tools, under the same answer", () => {
+  it("opens the thread folder on documents alone", () => {
+    expect(threadFolderOpen(DEFAULT_CAPABILITIES)).toBe(false);
+    expect(threadFolderOpen({ ...DEFAULT_CAPABILITIES, documents: true })).toBe(true);
+    // Memory on its own opens nothing: the folder is what a file is written in.
+    expect(threadFolderOpen({ ...DEFAULT_CAPABILITIES, memory: true })).toBe(false);
+  });
+
+  it("refuses every tool that creates or edits a file while documents is off", () => {
+    for (const name of DOCUMENT_TOOL_NAMES) {
+      expect(allowRuntimeTool(name, DEFAULT_CAPABILITIES), name).toBe(false);
+    }
+    for (const name of ["read", "ls", "grep", "find"]) {
+      expect(allowRuntimeTool(name, DEFAULT_CAPABILITIES), name).toBe(true);
+    }
+  });
+
+  it("lets the write half through with documents on, and remember only with memory too", () => {
+    const docs = { ...DEFAULT_CAPABILITIES, documents: true };
+    expect(allowRuntimeTool("write", docs)).toBe(true);
+    expect(allowRuntimeTool("edit", docs)).toBe(true);
+    for (const name of MEMORY_TOOL_NAMES) {
+      expect(allowRuntimeTool(name, docs), name).toBe(false);
+      expect(allowRuntimeTool(name, { ...docs, memory: true }), name).toBe(true);
+    }
+  });
+
+  it("says nothing to the prompt when nothing is off", () => {
+    expect(
+      capabilityPromptLines({
+        search: true, navigate: true, highlight: true, messages: true, leads: true, feedback: true,
+        telemetry: true, errorsToAgent: true, documents: true, memory: true, workspace: true, tasks: true, attachments: true,
+      }),
+    ).toEqual([]);
+  });
+
+  it("names what is off, so a brain says so rather than inventing a file it wrote", () => {
+    const lines = capabilityPromptLines(DEFAULT_CAPABILITIES).join(" ");
+    expect(lines).toContain("creating or editing any file");
+    expect(lines).not.toContain("searching this site");
+    expect(capabilityPromptLines({ ...DEFAULT_CAPABILITIES, search: false }).join(" ")).toContain("searching this site");
+    // With documents on and memory off the honest line is the narrower one.
+    const memoryOff = capabilityPromptLines({ ...DEFAULT_CAPABILITIES, documents: true }).join(" ");
+    expect(memoryOff).toContain("remembering anything");
+    expect(memoryOff).not.toContain("creating or editing any file");
   });
 });
 

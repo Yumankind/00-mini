@@ -1,5 +1,5 @@
 /**
- * Simple shell or power shell, and what "power" looks like at this width (§1).
+ * Simple shell or power shell, and what "power" looks like at this width.
  *
  * ONE RULE, STATED ONCE. The plan gives the power shell an IDE layout — files left, editor or
  * preview centre, chat right, terminal below — and the same app is a phone browser's. Four panes do
@@ -14,7 +14,6 @@
  */
 import { computed, ref } from "vue";
 
-/** The width at which four panes stop being cramped. Matches Tailwind's `lg`, which the markup uses. */
 export const POWER_BREAKPOINT = 1024;
 
 const POWER_STORAGE_KEY = "00.infinite.powerShell";

@@ -20,7 +20,7 @@ import { collectRefs, ensureDocument, inlinePreview, mimeFor, resolveRelative } 
 import { buildPreview } from "../src/power/preview.js";
 import { changedUnderneath, gutter, indent, lineCount } from "../src/power/editor.js";
 import { POWER_BREAKPOINT, layoutMode, resetLayout, setPower, setViewportWidth, mode, powerShell, showCentre, showPane, powerPane, centrePane, toggleTerminal, terminalVisible } from "../src/state/layout.js";
-import { applyStatus, commitProblem, emptyGitState, projectRepos, selectRepo, splitStatus, statusLetter } from "../src/state/git.js";
+import { NO_REPO_LINE, WORKSPACE_ROOT, applyStatus, commitProblem, emptyGitState, projectRepos, repoChoices, repoLabel, selectRepo, splitStatus, statusLetter, workspaceIsRepo } from "../src/state/git.js";
 import { appendRow, recall, rememberCommand } from "../src/state/terminal.js";
 import { GIT_UNAVAILABLE, UNSTAGE_UNAVAILABLE, createPowerGit, gitUsable } from "../src/power/git-bridge.js";
 
@@ -301,6 +301,35 @@ describe("the git panel's reducer", () => {
   it("offers exactly the project folders, because a project is one folder", () => {
     expect(projectRepos(tree)).toEqual(["workspace/projects/notes", "workspace/projects/site"]);
     expect(projectRepos([])).toEqual([]);
+  });
+
+  // QA 2026-09-11, G6: `/` in the terminal IS `workspace`, so `git init` at the prompt makes a real
+  // repository at `workspace/.git` — which this pane used to refuse to see while telling the person
+  // no project existed. Two surfaces, one filesystem, one answer to "where is the repository".
+  it("sees the repository the terminal's `git init` at / actually makes", () => {
+    const withRoot = buildTree([
+      { path: "workspace/.git/HEAD", stat: { size: 23 } },
+      { path: "workspace/AGENTS.md", stat: { size: 1 } },
+      { path: "workspace/projects/site/index.html", stat: { size: 1 } },
+    ]);
+    expect(workspaceIsRepo(withRoot)).toBe(true);
+    // Root first: it is the one a person is standing in when they type `git init`.
+    expect(repoChoices(withRoot)).toEqual([WORKSPACE_ROOT, "workspace/projects/site"]);
+    expect(repoLabel(WORKSPACE_ROOT)).toBe("workspace (the root)");
+    expect(repoLabel("workspace/projects/site")).toBe("site");
+  });
+
+  it("does not invent a root repository out of a workspace that has no .git", () => {
+    expect(workspaceIsRepo(tree)).toBe(false);
+    expect(repoChoices(tree)).toEqual(projectRepos(tree));
+    expect(workspaceIsRepo([])).toBe(false);
+    expect(repoChoices([])).toEqual([]);
+  });
+
+  it("names BOTH places it looked when it found none, so nobody is left holding an unseen repo", () => {
+    expect(NO_REPO_LINE).toContain("workspace/");
+    expect(NO_REPO_LINE).toContain("workspace/projects/");
+    expect(NO_REPO_LINE).toMatch(/git init/);
   });
 
   it("splits the rows the two lists draw, and drops the unchanged", () => {

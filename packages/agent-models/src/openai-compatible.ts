@@ -1,20 +1,14 @@
 /**
  * THE OPENAI-COMPATIBLE PEER — one implementation, four deployments.
  *
- * Three of the four brains of §6.1 speak this wire and differ only in base URL and credential:
- * sponsoredtokens (`/api/v1`, no bearer at all — a device signature on the fetch, §6.2), the
- * Overblast credits proxy (`<worker>/ai/v1`, `Bearer sk-obd-…`), and BYOK OpenAI / OpenRouter /
- * any custom compatible host. Writing them as one provider with a `fetch` hook rather than three
- * subclasses is what makes the sponsored transport a *transport*: it wraps `fetch` and this file
- * never learns that requests are being signed.
- *
  * WHAT THIS FILE IS CAREFUL ABOUT, since each was a real bug somewhere before it was a rule here:
  *
  *   · TOOL-CALL DELTAS ARE ASSEMBLED, NOT FORWARDED. A streamed tool call arrives as an id in one
  *     chunk, a name in the next and its arguments a character at a time; the neutral `ToolCall`
  *     promises PARSED arguments, so a call is emitted once, whole, after the stream ends.
  *   · COST IS MONEY AND CENTS ARE THE UNIT. OpenRouter (and the Overblast proxy in front of it)
- *     report `usage.cost` in DOLLARS. ×100 once, here, so no client ever shows a bill 100× wrong.
+ *     report `usage.cost` in DOLLARS — each the price THIS caller pays, never to be adjusted here.
+ *     ×100 once, here, so no client ever shows a bill 100× wrong.
  *   · THE FOOTER IS LIFTED OUT OF THE ANSWER. The sponsored pipeline appends its credit line to the
  *     assistant's own text (`attribution.ts`), and every harness resends its history each turn — so
  *     a footer left in `message.content` would be re-sent forever and paid for in prompt tokens.
@@ -37,7 +31,19 @@ import {
 } from "./errors.js";
 import { hasImages, imageDataUrl, NON_USER_IMAGE_REASON, rowVision, withoutImages } from "./image-parts.js";
 import { readSse, SSE_DONE } from "./sse.js";
-import type { ChatChunk, ChatMessage, ChatRequest, ChatResponse, ModelInfo, ModelProvider, Readiness, ToolCall, Usage } from "./types.js";
+import type {
+  ChatChunk,
+  ChatMessage,
+  ChatRequest,
+  ChatResponse,
+  ModelInfo,
+  ModelProvider,
+  Readiness,
+  Sponsor,
+  SponsoredBalance,
+  ToolCall,
+  Usage,
+} from "./types.js";
 
 /** The only `fetch` shape this package uses. The global one is assignable to it. */
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
@@ -77,6 +83,24 @@ export interface OpenAICompatibleOptions {
   extractFooter?: (json: unknown, ctx: FooterContext) => string | undefined;
   /** Marker form of the same thing: split the tail of the text at the last occurrence of this. */
   footerLead?: string;
+  /**
+   * READ THE FOOTER INTO A SPONSOR, when the footer names one.
+   *
+   * It runs on the footer that was actually lifted and never on the answer, so a provider with no
+   * footer can never grow a sponsor; and it may answer nothing, which is what a footer that is a
+   * note rather than a credit line is (`OWN_TOOLS_FOOTER` in the runtime is exactly that).
+   */
+  sponsorOf?: (footer: string) => Sponsor | undefined;
+  /**
+   * READ WHAT IS LEFT OFF THE ANSWER'S HEADERS (2026-09-18).
+   *
+   * The sponsored pool reports the person's remaining allowance and their own paid balance on the
+   * response of the spend (`sponsored.ts::readSponsoredBalance` is the only implementation), so the
+   * hook takes HEADERS and not the body: the fact is the same on a buffered answer and on a streamed
+   * one, and a stream has no body to read it out of. It is called exactly once per answer, with the
+   * headers of the response that carried it, and may answer nothing.
+   */
+  balanceOf?: (headers: Headers | undefined) => SponsoredBalance | undefined;
   /** Ask for `usage` on the final streamed chunk. Off for hosts that reject the unknown field. */
   streamUsage?: boolean;
   /** False when the credential is not an api key (the sponsored transport signs instead). */
@@ -201,7 +225,8 @@ function asRecord(value: unknown): Record<string, unknown> | null {
 /**
  * Usage, with `cost` converted from DOLLARS to cents.
  *
- * OpenRouter reports `usage.cost` in USD and the Overblast proxy passes it through; the neutral
+ * OpenRouter reports `usage.cost` in USD, and so does the Overblast proxy — there it is already the
+ * price the workspace is billed, so nothing here (or downstream) may scale it again. The neutral
  * `Usage.costCents` is cents. The rounding is to six decimals rather than to a whole cent because a
  * small turn genuinely costs a fraction of one, and a floor to zero would make a session look free.
  */
@@ -337,6 +362,22 @@ export class OpenAICompatibleProvider implements ModelProvider {
     return splitFooter(content, this.opts.footerLead);
   }
 
+  /**
+   * WHAT IS LEFT, AND WHO PAID, from one answer's headers, with the footer as the fallback name.
+   *
+   * The headers are preferred for the sponsor because they are STRUCTURED: the footer is prose that
+   * has to be parsed back out of a sentence, and a turn that carried no footer at all (a tool call
+   * passes through byte-identical) still has them. The footer is kept as the fallback rather than
+   * dropped, because a pool that publishes no sponsor header still writes the credit line, and the
+   * name under the answer must not disappear the day the two disagree about which is canonical.
+   */
+  private paymentOf(headers: Headers | undefined, fromFooter: Sponsor | undefined): SponsoredBalance | undefined {
+    const balance = this.opts.balanceOf?.(headers);
+    if (!balance) return undefined;
+    if (balance.sponsor || !fromFooter) return balance;
+    return { ...balance, sponsor: fromFooter };
+  }
+
   async chat(req: ChatRequest): Promise<ChatResponse> {
     const res = await this.send(req, false);
     let json: unknown;
@@ -364,6 +405,11 @@ export class OpenAICompatibleProvider implements ModelProvider {
       finishReason: mapFinishReason(choice?.finish_reason, toolCalls.length > 0),
     };
     if (split.footer) response.footer = split.footer;
+    const fromFooter = split.footer ? this.opts.sponsorOf?.(split.footer) : undefined;
+    const balance = this.paymentOf(res.headers, fromFooter);
+    const sponsor = balance?.sponsor ?? fromFooter;
+    if (sponsor) response.sponsor = sponsor;
+    if (balance) response.sponsoredBalance = balance;
     return response;
   }
 
@@ -388,8 +434,7 @@ export class OpenAICompatibleProvider implements ModelProvider {
           continue;
         }
         const root = asRecord(json);
-        // The refusal object rides inside a normal chunk on a streaming call (cloud-agents
-        // contract, §3a): there is no extra SSE event to trip on, so it is read here.
+        // The refusal object rides inside a normal chunk on a streaming call: there is no extra SSE event to trip on, so it is read here.
         const errored = asRecord(root?.error);
         if (errored) {
           throw providerErrorFromResponse({
@@ -442,6 +487,13 @@ export class OpenAICompatibleProvider implements ModelProvider {
     if (toolCalls.length) message.toolCalls = toolCalls;
     const response: ChatResponse = { message, usage, finishReason: mapFinishReason(finish, toolCalls.length > 0) };
     if (split.footer) response.footer = split.footer;
+    const fromFooter = split.footer ? this.opts.sponsorOf?.(split.footer) : undefined;
+    // The headers of the response that carried the stream, read once the stream is over: a streamed
+    // turn spends exactly as much as a buffered one, and its balance arrived with the first byte.
+    const balance = this.paymentOf(res.headers, fromFooter);
+    const sponsor = balance?.sponsor ?? fromFooter;
+    if (sponsor) response.sponsor = sponsor;
+    if (balance) response.sponsoredBalance = balance;
     yield { type: "done", response };
   }
 }

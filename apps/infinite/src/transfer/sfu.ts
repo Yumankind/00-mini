@@ -1,6 +1,4 @@
 /**
- * One DataChannel through Cloudflare Realtime's SFU — docs/HANDOFF-infinite-agent.md §7.1.
- *
  * WHY AN SFU AND NOT A DIRECT PEER CONNECTION. "Neither device needs a direct path to the other (a
  * phone on cellular and a desktop behind NAT both dial the nearest edge), and the worker never
  * carries the bytes itself." Both peers make an ordinary outbound connection to Cloudflare's edge;
@@ -26,8 +24,7 @@
  *                                       ordered: true, canReply: true }] }
  *        → { dataChannels: [{ id }] }
  *   PUT  {base}/sessions/{sessionId}/datachannels/close  { dataChannels: [{ id }] }
- * `{base}` already carries `/apps/{appId}`; the session itself was minted by the worker (§9.4: "the
- * worker mints per-room sessions and never joins one"), which is why `POST /sessions/new` is not
+ * `{base}` already carries `/apps/{appId}`; the session itself was minted by the worker, which is why `POST /sessions/new` is not
  * called from here and no app secret is ever in this bundle.
  *
  * TWO DETAILS THAT ARE NOT OPTIONAL, both from that page:
@@ -36,7 +33,7 @@
  *    `{ negotiated: true, id }` using the id the API returned, and the reliability settings are
  *    mirrored on both ends, because a negotiated channel learns nothing from the far side.
  * And one that is ours: the subscriber pulls with `canReply: true`, because this protocol's `ready`,
- * `ack` and `abort` travel back to the publisher on the same channel (§7.1's "B acks; A locks").
+ * `ack` and `abort` travel back to the publisher on the same channel.
  */
 
 import type { TransferChannel } from "@00/agent-fs";

@@ -1,21 +1,3 @@
-/**
- * Move to my Mac — docs/HANDOFF-infinite-agent.md §7 ("one live residence") and §3.2.
- *
- * WHY A WORD CODE AND NOT A PASSPHRASE. The Backup file of §7.2 asks for a passphrase because the
- * person keeps that file and remembers its secret. A MOVE is different: the secret is born on one
- * device and TYPED on another, minutes later, by the same person reading it off a screen. A random
- * string is unreadable across that gap — it gets mistyped, screenshotted, or pasted into a chat. Six
- * words out of a fixed list of 256 is 48 bits, which is more than the 40 the transfer needs, and it
- * is a thing a person can say out loud. The list is embedded rather than fetched, because the whole
- * flow must work with the network off.
- *
- * WHY THE CODE IS NEVER IN A URL. The Mac's second scheme, `zerozero://agent/receive?code=…`, is
- * §7.1's live transfer and belongs to Phase 4; the flow this module serves is the file one, and its
- * deep link carries only the FILE NAME so the Mac can hint a picker at the right download. A URL is
- * written to history, to the app-switch log and to whatever handler the OS shows in its "open this?"
- * prompt, and the bundle key has no business in any of them. `importDeepLink` therefore takes a name
- * and nothing else, and a test pins that it cannot be talked into carrying more.
- */
 import { cryptoRandom, type RandomBytes } from "./id.js";
 import { slugName } from "./backup.js";
 
@@ -113,13 +95,6 @@ export function importDeepLink(fileName: string): string {
 
 // ── The receipt: what is left in this browser after the agent has gone ────────────────────────────
 
-/**
- * §7's "the source keeps a locked receipt (name, avatar, when and where it went)". The local copy is
- * NOT deleted — a move whose far side silently failed would otherwise be an agent nobody has — it is
- * locked, so that the one-live-residence rule is kept by the shell rather than by the person's
- * memory. Two ways out, and they are different things: bringing it back (the Mac exported it again,
- * so this browser is the residence once more) and overriding (the person accepts two live copies).
- */
 export interface MoveReceipt {
   agentId: string;
   displayName: string;
@@ -166,7 +141,6 @@ export function isLocked(state: MoveReceipt | null): boolean {
   return state !== null && state.releasedAt === null;
 }
 
-/** True when this browser is knowingly a second live copy — §7's rule, broken on purpose. */
 export function isSecondCopy(state: MoveReceipt | null): boolean {
   return state !== null && state.releasedBy === "override";
 }

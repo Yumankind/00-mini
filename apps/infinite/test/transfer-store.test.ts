@@ -121,8 +121,6 @@ describe("moving live, as state", () => {
 
     expect(ok).toBe(true);
     expect(landed).toBe(true);
-    // The second argument is §4.5's tick (gap audit A2): the live road passes it too, and `false` is
-    // what an untouched panel means — see test/vault-travel.test.ts for the rest of that rule.
     expect(fakeAgent.exportBundleFile).toHaveBeenCalledWith(keys.secret, { carrySecrets: false });
     expect(moveReceipt.value).toMatchObject({
       agentId: "ag_1",
@@ -131,7 +129,6 @@ describe("moving live, as state", () => {
       releasedAt: null,
     });
     expect(moveReceipt.value?.fileName).toMatch(/^zero-\d{4}-\d{2}-\d{2}\.00agent$/);
-    // §7: the shell paints the receipt instead of the agent from here on.
     expect(movedAway.value).toBe(true);
     expect(livePhase.value).toBe("done");
     expect(liveProgress.value).toBe(100);

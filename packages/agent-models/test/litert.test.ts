@@ -23,7 +23,10 @@ import {
   LITERT_VERSION,
   LiteRtProvider,
   GEMMA_TERMS,
+  MEDIAPIPE_LOG_BANNERS,
+  isMediaPipeBanner,
   litertAssetUrl,
+  withoutMediaPipeBanners,
   litertCatalogFor,
   mergeMirrorCatalog,
   parseMirrorCatalog,
@@ -271,16 +274,20 @@ describe("the curated catalogue", () => {
     }
   });
 
-  it("gates every row to a harness, and only the two smallest reach a phone", () => {
-    // THE ONE GATE (Bruno, 2026-09-11: "gate the models to the compatible harness"). It is a list on
-    // the row, not an inequality over `vramMb`: the judgement about a device is written down once.
+  it("gates every row to a harness, and no LiteRT row reaches a phone today", () => {
     for (const model of LITERT_CATALOG) expect(model.hosts, model.id).toBeDefined();
-    expect(LITERT_CATALOG.filter((m) => offeredOn(m, "browser-phone")).map((m) => m.id)).toEqual([
-      "gemma3-270m-it-q4_0-web",
-      "gemma3-1b-it-int4-web",
+    // The two rows that used to be the phone's are HIDDEN (2026-09-12), and `hidden` is read before
+    // `hosts`, so `browser-phone` is now an empty answer on this catalogue: the phone's local brain
+    // is the Transformers.js Qwen3.5 0.8B row, which is in `TRANSFORMERS_CATALOG`.
+    expect(LITERT_CATALOG.filter((m) => offeredOn(m, "browser-phone"))).toEqual([]);
+    expect(litertCatalogFor({ host: "browser-phone" })).toEqual([]);
+    expect(LITERT_CATALOG.filter((m) => offeredOn(m, "browser-desktop")).map((m) => m.id)).toEqual([
+      "gemma-3n-E2B-it-int4-Web",
+      "gemma-3n-E4B-it-int4-Web",
+      "gemma-4-E2B-it-web",
+      "gemma-4-E4B-it-web",
+      "gemma-4-12B-it-web",
     ]);
-    expect(LITERT_CATALOG.every((m) => offeredOn(m, "browser-desktop"))).toBe(true);
-    expect(litertCatalogFor({ host: "browser-phone" }).map((m) => m.id)).toEqual(["gemma3-270m-it-q4_0-web", "gemma3-1b-it-int4-web"]);
     // These weights run in a tab; the Mac engine and a headless install serve their own models.
     expect(litertCatalogFor({ host: "mac" })).toEqual([]);
     expect(litertCatalogFor({ host: "headless" })).toEqual([]);
@@ -290,13 +297,47 @@ describe("the curated catalogue", () => {
     expect(hostsOf({ hosts: ["mac"] })).toEqual(["mac"]);
   });
 
-  it("filters to a phone's cap, so a phone is offered one model and not a wall", () => {
-    const phone = litertCatalogFor({ maxVramMb: 2000 });
-    expect(phone.map((m) => m.id)).toEqual(["gemma3-270m-it-q4_0-web", "gemma3-1b-it-int4-web"]);
-    // The default is NOT the phone row: it is the smallest asset the mirror serves today (§12.7),
-    // whose licence carries no use restrictions; the 1B joins the mirror with the gated publish.
+  /**
+   * The rows are still HERE — the mirror serves the files, and somebody has one downloaded — and the
+   * whole of the change is that nothing offers them. So the pins are in two halves: the flag is on
+   * exactly those two rows and on no others, and every function that answers "what may I offer"
+   * leaves them out however it is asked.
+   */
+  it("hides the two Gemma 3 rows without removing them, and changes no other row", () => {
+    expect(LITERT_CATALOG.filter((m) => m.hidden).map((m) => m.id)).toEqual(["gemma3-270m-it-q4_0-web", "gemma3-1b-it-int4-web"]);
+    // Still resolvable: a saved `localModel` id, or half a gigabyte already in Cache Storage.
+    for (const id of ["gemma3-270m-it-q4_0-web", "gemma3-1b-it-int4-web"]) {
+      expect(LITERT_CATALOG.find((m) => m.id === id), `${id} was removed rather than hidden`).toBeDefined();
+    }
+    // `hosts` is untouched on the hidden rows: the array is still a true statement about them, and
+    // `offeredOn` never reads it. Bringing a row back is one word.
+    expect(LITERT_CATALOG.find((m) => m.id === "gemma3-270m-it-q4_0-web")!.hosts).toEqual(["browser-desktop", "browser-phone"]);
+    // Hidden beats hosts, on every harness, whatever the row claims.
+    expect(offeredOn({ hidden: true, hosts: ["browser-desktop", "browser-phone", "mac", "headless"] }, "browser-desktop")).toBe(false);
+    expect(offeredOn({ hidden: true, hosts: ["browser-phone"] }, "browser-phone")).toBe(false);
+    expect(offeredOn({ hidden: true }, "mac")).toBe(false);
+    // …and `hostsOf` is deliberately NOT taught about it: it answers a different question.
+    expect(hostsOf({ hidden: true, hosts: ["browser-phone"] })).toEqual(["browser-phone"]);
+    // Gemma 3n and Gemma 4 stay. Nothing else in the catalogue moved.
+    expect(LITERT_CATALOG.filter((m) => !m.hidden).map((m) => m.id)).toEqual([
+      "gemma-3n-E2B-it-int4-Web",
+      "gemma-3n-E4B-it-int4-Web",
+      "gemma-4-E2B-it-web",
+      "gemma-4-E4B-it-web",
+      "gemma-4-12B-it-web",
+    ]);
+  });
+
+  it("filters to a phone's cap, and nothing this catalogue still offers fits one", () => {
+    // The two rows that fit under 2 GB are the hidden ones, and `litertCatalogFor` drops a hidden row
+    // however it is asked — including the no-argument call, which is a picker asking what it may show.
+    expect(litertCatalogFor({ maxVramMb: 2000 })).toEqual([]);
+    expect(litertCatalogFor({ maxVramMb: 4000 }).map((m) => m.id)).toEqual(["gemma-3n-E2B-it-int4-Web", "gemma-4-E2B-it-web"]);
+    // The default is the smallest asset the mirror serves that is still offered, and its
+    // licence carries no use restrictions.
     expect(LITERT_DEFAULT_MODEL_ID).toBe("gemma-4-E2B-it-web");
-    expect(litertCatalogFor()).toHaveLength(LITERT_CATALOG.length);
+    expect(LITERT_CATALOG.find((m) => m.id === LITERT_DEFAULT_MODEL_ID)?.hidden).toBeUndefined();
+    expect(litertCatalogFor()).toHaveLength(LITERT_CATALOG.length - 2);
   });
 
   /**
@@ -581,7 +622,14 @@ describe("chat", () => {
         { role: "user", content: "hi" },
       ],
     });
-    expect(task.prompts[0]).toBe("<start_of_turn>user\nyou are 00\n\nhi<end_of_turn>\n<start_of_turn>model\n");
+    // The instructions are a turn of their own, acknowledged, and "hi" is a turn of its own
+    // (templates.ts, 2026-09-17: the one-turn layout was answered with an end-of-turn token).
+    expect(task.prompts[0]).toBe(
+      "<start_of_turn>user\nyou are 00<end_of_turn>\n" +
+        "<start_of_turn>model\nUnderstood.<end_of_turn>\n" +
+        "<start_of_turn>user\nhi<end_of_turn>\n" +
+        "<start_of_turn>model\n",
+    );
     expect(res.message.content).toBe("hello there");
     expect(res.finishReason).toBe("stop");
   });
@@ -1362,5 +1410,86 @@ describe("the publish script offers each LiteRT asset to the same harnesses this
     // And nothing is published that the package cannot describe: an asset with no row here would be
     // offered with derived numbers and `estimated`, which is a worse first visit than not at all.
     expect(rows).toHaveLength(LITERT_CATALOG.length);
+  });
+});
+
+// ── The console (QA 2026-09-11, R6) ──────────────────────────────────────────────────────────────
+
+describe("what this provider writes to the console", () => {
+  it("SOURCE PIN: writes nothing at all", () => {
+    // Everything it has to say goes through `onProgress`, `readiness()` and a `ProviderError` with a
+    // sentence in it. A second channel would be the one telling the person a different story — and
+    // the context-overflow trace, which the person already reads as a mapped sentence, is exactly
+    // the thing that must not be dumped raw as well.
+    const source = readFileSync(new URL("../src/litert.ts", import.meta.url), "utf8");
+    const calls = source.match(/console\.(log|info|warn|error|debug|trace)\s*\(/g) ?? [];
+    expect(calls).toEqual([]);
+  });
+
+  it("knows MediaPipe's two load banners and nothing else", () => {
+    expect(isMediaPipeBanner(["LlmConfig: {\n  model_path: …"])).toBe(true);
+    // The real shape, read off the console on 2026-09-11: glog's header comes first, so the match
+    // cannot be on the prefix.
+    expect(
+      isMediaPipeBanner(["I0911 16:56:31.128000 2121184 llm_gpu_calculator.cc:391] LlmConfig:  model_type: 27 …"]),
+    ).toBe(true);
+    expect(isMediaPipeBanner(["Experimental Chromium WGSL subgroup support detected…"])).toBe(true);
+    expect(isMediaPipeBanner(["something a person wrote"])).toBe(false);
+    expect(isMediaPipeBanner([{ LlmConfig: 1 }])).toBe(false);
+    expect(isMediaPipeBanner([])).toBe(false);
+    expect(MEDIAPIPE_LOG_BANNERS).toContain("LlmConfig:");
+  });
+
+  it("drops those two while a model compiles and hands the console straight back", async () => {
+    withWebGpu();
+    const seen: unknown[][] = [];
+    const original = console.log;
+    console.log = (...args: unknown[]) => void seen.push(args);
+    try {
+      const { instance } = provider({
+        createTask: async () => {
+          console.log(`I0911 16:56:31.128000 2121184 llm_gpu_calculator.cc:391] LlmConfig:  ${"x".repeat(1500)}`);
+          console.log("Experimental Chromium WGSL subgroup support detected, enabling");
+          console.log("a line from somebody else");
+          return mockTask(["ok"]);
+        },
+      });
+      await instance.load();
+      expect(seen).toEqual([["a line from somebody else"]]);
+      // Handed back: the wrapper is gone the moment the compile is over.
+      console.log("after");
+      expect(seen).toHaveLength(2);
+    } finally {
+      console.log = original;
+    }
+  });
+
+  it("un-hooks only once when two compiles overlap", async () => {
+    const original = console.log;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const first = withoutMediaPipeBanners(async () => {
+      await gate;
+    });
+    const second = withoutMediaPipeBanners(async () => {
+      expect(console.log).not.toBe(original);
+    });
+    await second;
+    // The inner call finished first and must NOT have handed the console back under the outer one.
+    expect(console.log).not.toBe(original);
+    release();
+    await first;
+    expect(console.log).toBe(original);
+  });
+
+  it("does nothing at all where there is no console", async () => {
+    const real = globalThis.console;
+    // @ts-expect-error — a host with no console is a real thing to meet (a bare worker, a sandbox).
+    delete globalThis.console;
+    try {
+      expect(await withoutMediaPipeBanners(async () => "ran")).toBe("ran");
+    } finally {
+      globalThis.console = real;
+    }
   });
 });

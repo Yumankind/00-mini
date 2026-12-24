@@ -3,7 +3,7 @@
  *
  * THE ONE DEVIATION FROM THE ENGINE THAT IS DELIBERATE. A Mac agent runs `git` through `bash`; a
  * browser agent has no shell, and git in the browser is `isomorphic-git` — a library, not a binary
- * (docs/HANDOFF-infinite-agent.md §4.2). So the browser gets NAMED tools where the Mac gets a shell
+ *. So the browser gets NAMED tools where the Mac gets a shell
  * command. A skill that says "run `git status`" still works on the Mac and, here, gets `bash`'s
  * "wakes on your Mac" answer, which is the truth; a skill that wants git to work in both places
  * should say "check the repo status" and let the agent pick the tool it has.
@@ -11,13 +11,6 @@
  * The implementation lives behind `GitOps` because `@00/agent-fs` owns the isomorphic-git backend
  * and this package must not import it: the runtime is the loop, not the plumbing, and a test needs a
  * fake, not a repository.
- *
- * Tiers follow §4.3: reading is safe, staging and committing change the record, so they confirm.
- * (`push` is absent on purpose — it is an external mutation, i.e. high-risk, and it needs a
- * credential this package has no business holding. It arrives with the auth work, not before. The
- * implementation side says the same thing out loud: `gitClone`/`gitPush`/`gitPull` in
- * @00/agent-fs REFUSE BY NAME with the CORS-proxy sentence, so a host that wires them into a tool
- * later inherits an honest failure rather than a stub.)
  *
  * `git_branch` and `git_checkout` joined the set on 2026-09-10 (gap B8) and brought the first
  * `high-risk` tier with them — see `tierFor` on the checkout.

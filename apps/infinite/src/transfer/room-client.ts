@@ -1,6 +1,4 @@
 /**
- * The room — docs/HANDOFF-infinite-agent.md §7.1 and §9.4.
- *
  * A room is a ten-minute, identity-free rendezvous held in the worker's KV: the sender opens one and
  * is given a six-word code; the receiver types the code and is given credentials for the SAME SFU
  * session pair. Nothing here carries an account, a device key or a name — "rooms carry no identity;
@@ -11,13 +9,6 @@
  * in an "open this?" prompt, and this code is the bundle's key (crypto.ts derives the secret from
  * it). Hence `POST /rooms/join { code }` and not `GET /rooms/<code>`.
  *
- * WHAT THIS MODULE ASSUMES, since the worker is being written in the other repo right now: the two
- * shapes below. They are the plan's `{ code, sfu: { sessionId, token } }` plus the three things the
- * plan implies but does not spell — the HKDF salt (§7.1 "the bundle key is HKDF(code, room salt)"),
- * the name of the one DataChannel ("ONE DataChannel named by the room"), and the publisher's session
- * id, which the joining peer needs to pull that channel (the SFU's `location: "remote"` takes the
- * publisher's session id, see sfu.ts). `apiBase` is optional and defaults to a worker-side proxy
- * path, so the SFU app id and secret never reach a browser.
  */
 
 import { infiniteApiBase } from "./config.js";

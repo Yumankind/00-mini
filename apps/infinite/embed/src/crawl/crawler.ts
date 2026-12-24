@@ -1,5 +1,5 @@
 /**
- * The crawl (docs/HANDOFF-infinite-agent.md §5.2.1).
+ * The crawl.
  *
  * WHY it looks so restrained: this code runs on a stranger's website, in a visitor's browser, with
  * that visitor's own cookies attached. Every bound in here — same origin, GET only, the guard list,
@@ -17,7 +17,6 @@ import { canonicalise, prefixes, rejectReason, sameOrigin } from "./guards.js";
 import type { HtmlExtractor } from "./extract.js";
 import { EMPTY_ROBOTS, parseRobots, parseSitemap, robotsAllows, type RobotsRules } from "./robots.js";
 
-/** The defaults of §5.2.1, named once. Caps are characters of extracted text; ~1 byte each in latin. */
 export const CRAWL_DEFAULTS = {
   depth: 2,
   maxPagesOnLoad: 60,
@@ -52,7 +51,7 @@ export interface CrawlerOptions {
   origin: string;
   config: SiteConfig;
   extractor: HtmlExtractor;
-  /** The visitor's session as the loader currently reads it (§5.2.1, the session signal). */
+  /** The visitor's session as the loader currently reads it. */
   authState: () => AuthState;
   /** Injected so tests need no network; the browser passes `fetch.bind(globalThis)`. */
   fetchImpl: typeof fetch;
@@ -62,13 +61,6 @@ export interface CrawlerOptions {
   sleep?: (ms: number) => Promise<void>;
   /** `looking through the catalog…` — the one line the visitor sees while a round runs. */
   onProgress?: (line: string) => void;
-  /**
-   * The COUNT, for a bar (Bruno, 2026-09-11: "progress bars in the embedded AI when it is crawling").
-   * Sent once when a round starts (`done` 0), after every page that was fetched or refused, and once
-   * more with `finished: true`. `max` is the round's page bound, which is the only total a crawl knows
-   * before it has run — the frontier grows as pages are read — so a bar drawn from it is honest about
-   * the bound and never claims to know the site's size. `queued` is what is waiting right now.
-   */
   onCrawlProgress?: (progress: CrawlProgress) => void;
 }
 
@@ -90,7 +82,7 @@ export interface CrawlProgress {
 export class Crawler {
   private robots: RobotsRules = EMPTY_ROBOTS;
   private sitemap = new Map<string, string | undefined>();
-  /** Pages that answered with a login form: not retried in this session (§5.2.1). */
+  /** Pages that answered with a login form: not retried in this session. */
   private readonly loginWalled = new Set<string>();
   private prepared = false;
 
@@ -135,7 +127,7 @@ export class Crawler {
 
   /**
    * `crawlAuthed` off means nothing is indexed while this visitor is signed in — and nothing is
-   * FETCHED either, not even robots.txt, because there is nothing to fetch it for (§5.2.1).
+   * FETCHED either, not even robots.txt, because there is nothing to fetch it for.
    */
   private blocked(): CrawlResult | null {
     if (this.opts.config.crawlAuthed || this.opts.authState() !== "authed") return null;
@@ -165,7 +157,7 @@ export class Crawler {
   }
 
   /**
-   * A targeted round (§5.2.1, "deeper on demand, never the whole site"). Candidates are ranked by
+   * A targeted round. Candidates are ranked by
    * the hint against title, URL and anchor text, so a product question walks `/products` and a
    * policy question walks `/help` — and at most 40 pages either way.
    */
@@ -192,7 +184,7 @@ export class Crawler {
     return this.run([...explicit, ...ranked], bounds, { phase: "hint" });
   }
 
-  /** Re-fetch named pages under the on-load bounds (staleness, §5.2.1). ETags make most a 304. */
+  /** Re-fetch named pages under the on-load bounds. ETags make most a 304. */
   async refresh(urls: string[]): Promise<CrawlResult> {
     const stop = this.blocked();
     if (stop) return stop;
@@ -317,7 +309,7 @@ export class Crawler {
     let res: Response;
     try {
       // GET, always. Same-origin credentials, so a signed-in visitor's crawl sees their own site
-      // and a signed-out one's sees the public site. Never POST, never a form submission (§5.2.1).
+      // and a signed-out one's sees the public site. Never POST, never a form submission.
       res = await this.opts.fetchImpl(url, {
         method: "GET",
         credentials: "same-origin",
@@ -336,8 +328,6 @@ export class Crawler {
       result.skipped.push({ url, reason: `${url} answered ${res.status}` });
       return null;
     }
-    // A redirect that left the origin is dropped, not followed home: the destination is somebody
-    // else's site and §5.2.1 says the crawl never leaves this one.
     const finalUrl = canonicalise(res.url || url, this.opts.origin) ?? url;
     if (!sameOrigin(finalUrl, this.opts.origin)) {
       result.skipped.push({ url, reason: `${url} redirected off-origin to ${res.url}` });

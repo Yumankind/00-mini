@@ -32,8 +32,6 @@
  *    cookie, no authorization, no incoming header of any kind is forwarded. Server-side that is what
  *    "no credentials" means — there is no cookie jar to omit.
  *
- * The caps that bound the cost — 1 MiB, 10 seconds, 3 redirects, 5 minutes of cache on a success and
- * at most 60 seconds on anything else — are named here and enforced in `index.ts`.
  */
 
 /** The path, spelled once. `/~fetch` and not `/~/fetch`: `/~/…` belongs to the service worker. */

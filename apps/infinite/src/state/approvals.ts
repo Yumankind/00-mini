@@ -1,6 +1,4 @@
 /**
- * The approvals door — docs/HANDOFF-infinite-agent.md §4.3.
- *
  * WHY A QUEUE AND NOT A CALLBACK. `AgentRuntimeOptions.askPermission` returns a promise, and the loop
  * WAITS on it: whatever this resolves with is what happens next, so the modal is not a notification,
  * it is the decision. A queue is what makes that safe when a turn asks twice before the person has
@@ -16,6 +14,23 @@ export interface PendingApproval {
   name: string;
   tier: PermissionTier;
   args: Record<string, unknown>;
+  /**
+   * ONE ACT, ASKED ABOUT ONCE (2026-09-18, the comms tools).
+   *
+   * The modal's third button is "Always allow", remembered per TOOL NAME: right for `write`, where
+   * the person is agreeing that this agent may write files at all, and wrong for a message going to
+   * a named human being on a named channel. There is no such thing as always sending, so a request
+   * that sets this draws no such button: Cancel, or allow this one. `askOnce` below is how a caller
+   * asks, and it hands back a plain yes or no rather than a decision with a memory in it.
+   */
+  once?: boolean;
+  /**
+   * THIS SPENDS THE WORKSPACE'S AI CREDITS (2026-09-24, `image_generate` / `video_generate`). The
+   * modal leads with that sentence and shows the model, its published price, the prompt and where the
+   * file lands, instead of a JSON dump under "Your agent wants to make a change". Always `once` too:
+   * there is no such thing as always spending.
+   */
+  credits?: boolean;
   resolve(decision: PermissionDecision): void;
 }
 
@@ -34,6 +49,27 @@ export function askPermission(req: {
 }): Promise<PermissionDecision> {
   return new Promise<PermissionDecision>((resolve) => {
     queue.value = [...queue.value, { id: nextId++, ...req, resolve }];
+  });
+}
+
+/**
+ * ASK ABOUT ONE ACT, AND TAKE A YES OR A NO.
+ *
+ * The same queue, so a send proposed while the loop is already waiting on a `write` lines up behind
+ * it instead of replacing the dialog under the person's finger, and so `refuseAll` answers it too
+ * when the tab goes away. What is different is what the caller gets: a boolean. A tool holding its
+ * own confirmation (`packages/agent-runtime/src/tools-comms.ts`) has nothing to do with "remember
+ * this" - the next message is a different message to a different person.
+ *
+ * `args` is what the person READS, so it is written for them and not for the model: the channel, who
+ * it goes to, and the exact text that would be sent.
+ */
+export function askOnce(req: { name: string; args: Record<string, unknown>; credits?: boolean }): Promise<boolean> {
+  return new Promise<boolean>((resolve) => {
+    queue.value = [
+      ...queue.value,
+      { id: nextId++, tier: "high-risk", once: true, ...req, resolve: (decision) => resolve(decision.allowed) },
+    ];
   });
 }
 

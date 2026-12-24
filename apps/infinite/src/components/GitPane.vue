@@ -1,16 +1,21 @@
 <script setup lang="ts">
 /**
- * The Git panel — status, diff, stage, commit, log, branches, for one `projects/<name>` folder.
+ * The Git panel — status, diff, stage, commit, log, branches, for one repository.
+ *
+ * WHICH repository is `repoChoices` in state/git.ts: the workspace ROOT when the terminal's `git init`
+ * at `/` has made one there (QA 2026-09-11, G6), then each folder under `workspace/projects/`. When
+ * there is none, the empty state says where it looked instead of naming one of the two places and
+ * leaving a person holding a repository the pane cannot see.
  *
  * WHY THE REFUSALS ARE ON SCREEN RATHER THAN BEHIND A DISABLED BUTTON. Clone, push and pull cannot
- * work from a page (§4.2: github.com sends no CORS header, and no proxy has been chosen), and
+ * work from a page, and
  * unstaging has no wrapper in `@00/agent-fs` yet. A greyed button teaches nothing; a line that says
  * which machine can do it is the same answer the rest of this app gives about the Mac.
  */
 import { onMounted, ref, watch } from "vue";
 import TablerIcon from "./TablerIcon.vue";
 import { GIT_UNAVAILABLE, gitUsable } from "../power/git-bridge.js";
-import { statusLetter } from "../state/git.js";
+import { NO_REPO_LINE, repoLabel, statusLetter } from "../state/git.js";
 import {
   chooseRepo,
   cloneRepo,
@@ -55,10 +60,6 @@ watch(gitRepos, async (repos) => {
   if (!gitState.value.repo && repos.length === 1) await chooseRepo(repos[0]!);
 });
 
-function shortName(path: string): string {
-  return path.slice(path.lastIndexOf("/") + 1);
-}
-
 async function createBranch(): Promise<void> {
   const name = newBranch.value.trim();
   if (!name) return;
@@ -77,8 +78,8 @@ async function createBranch(): Promise<void> {
         :value="gitState.repo ?? ''"
         @change="chooseRepo(($event.target as HTMLSelectElement).value || null)"
       >
-        <option value="">Pick a project…</option>
-        <option v-for="repo in gitRepos" :key="repo" :value="repo">{{ shortName(repo) }}</option>
+        <option value="">Pick a repository…</option>
+        <option v-for="repo in gitRepos" :key="repo" :value="repo">{{ repoLabel(repo) }}</option>
       </select>
       <button
         type="button"
@@ -94,12 +95,11 @@ async function createBranch(): Promise<void> {
     <div class="flex-1 ia-scroll">
       <p v-if="!gitUsable()" class="text-[12px] text-[var(--color-ink-dim)] p-4">{{ GIT_UNAVAILABLE }}</p>
 
-      <p v-else-if="!gitRepos.length" class="text-[12px] text-[var(--color-ink-dim)] p-4">
-        No projects yet. A project is one folder under
-        <span class="font-mono">workspace/projects/</span>, and that is where a repository goes.
+      <p v-else-if="!gitRepos.length" class="text-[12px] text-[var(--color-ink-dim)] p-4 leading-relaxed">
+        {{ NO_REPO_LINE }}
       </p>
 
-      <p v-else-if="!gitState.repo" class="text-[12px] text-[var(--color-ink-dim)] p-4">Pick a project.</p>
+      <p v-else-if="!gitState.repo" class="text-[12px] text-[var(--color-ink-dim)] p-4">Pick a repository.</p>
 
       <template v-else>
         <p v-if="gitState.error" class="text-[11px] text-[var(--color-red)] px-3 py-2">{{ gitState.error }}</p>
@@ -248,9 +248,6 @@ async function createBranch(): Promise<void> {
 
       </template>
 
-      <!-- §14: the three that leave this computer. OUTSIDE the "pick a project" branch, because
-           `clone` is exactly what a person does when there is no project yet — and enabled only when
-           the companion is paired, with the line saying WHICH of the reasons it is not. -->
       <div v-if="gitUsable()" class="px-3 py-2 border-t border-[var(--color-line)] space-y-1.5">
         <div class="flex items-center gap-1.5">
           <span class="ia-label font-pixel">Remote</span>

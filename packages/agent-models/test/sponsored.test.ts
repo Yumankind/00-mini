@@ -12,16 +12,21 @@ import {
   MemoryDeviceKeyStore,
 } from "../src/device-key.js";
 import type { StoredDevice, WindowLike } from "../src/index.js";
+import { ProviderError } from "../src/errors.js";
 import {
   DeviceRegistrationError,
+  asSponsoredPayer,
+  readSponsoredBalance,
   registerDevice,
   SPONSOR_FOOTER_LEAD,
   SPONSOREDTOKENS_API_BASE,
+  parseSponsorFooter,
   SponsoredDeviceTransport,
+  SponsoredPersonTransport,
   sponsoredFooterExtractor,
   sponsoredProvider,
 } from "../src/sponsored.js";
-import type { ModelInfo } from "../src/types.js";
+import type { ModelInfo, SponsoredBalance, SponsoredRefusal } from "../src/types.js";
 import { collect, frame, jsonResponse, recordingFetch, sseResponse } from "./helpers.js";
 
 const CATALOG: ModelInfo[] = [{ id: "sponsored/small", label: "Sponsored small", class: "small", local: false, supportsTools: true }];
@@ -100,6 +105,61 @@ describe("SponsoredDeviceTransport", () => {
     const { fetch, calls } = recordingFetch([jsonResponse({})]);
     const transport = new SponsoredDeviceTransport({ appId: "app_7f3k", store, fetch });
     const bare = transport.fetch;
+    await bare("https://sponsoredtokens.com/api/v1/models");
+    expect(calls).toHaveLength(1);
+  });
+});
+
+describe("SponsoredPersonTransport", () => {
+  it("sends the person's own token as a plain bearer and signs nothing", async () => {
+    const { fetch, calls } = recordingFetch([jsonResponse({ ok: true })]);
+    const transport = new SponsoredPersonTransport({ personToken: "sk-stp-abc123", fetch });
+
+    await transport.fetch(`${SPONSOREDTOKENS_API_BASE}/chat/completions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ model: "m", messages: [] }),
+    });
+
+    const headers = calls[0]?.init?.headers as Headers;
+    expect(headers.get("Authorization")).toBe("Bearer sk-stp-abc123");
+    // The four signing headers belong to the OTHER road and must not appear on this one.
+    expect(headers.get(HEADER_APP)).toBeNull();
+    expect(headers.get(HEADER_DEVICE)).toBeNull();
+    expect(headers.get(HEADER_SIGNATURE)).toBeNull();
+    expect(headers.get(HEADER_TIMESTAMP)).toBeNull();
+  });
+
+  it("re-reads a token that arrives later, because the vault holding it opens later", async () => {
+    let sealed: string | null = null;
+    const { fetch, calls } = recordingFetch([jsonResponse({}), jsonResponse({})]);
+    const transport = new SponsoredPersonTransport({ personToken: () => sealed, fetch });
+
+    await expect(transport.readiness()).resolves.toMatchObject({ ready: false, reason: "credential" });
+    await expect(transport.fetch("https://sponsoredtokens.com/api/v1/models")).rejects.toMatchObject({
+      code: "credential",
+      status: 401,
+      vendorCode: "no_person_token",
+    });
+
+    sealed = "sk-stp-later";
+    await expect(transport.readiness()).resolves.toEqual({ ready: true });
+    await transport.fetch("https://sponsoredtokens.com/api/v1/models");
+    expect((calls[0]?.init?.headers as Headers).get("Authorization")).toBe("Bearer sk-stp-later");
+  });
+
+  it("takes a body a signature could not hash, because nothing here hashes one", async () => {
+    const { fetch } = recordingFetch([jsonResponse({})]);
+    const transport = new SponsoredPersonTransport({ personToken: "sk-stp-abc123", fetch });
+    const stream = new ReadableStream();
+    await expect(
+      transport.fetch("https://sponsoredtokens.com/api/v1/chat/completions", { method: "POST", body: stream as unknown as BodyInit }),
+    ).resolves.toBeDefined();
+  });
+
+  it("keeps working when passed around as a bare function", async () => {
+    const { fetch, calls } = recordingFetch([jsonResponse({})]);
+    const bare = new SponsoredPersonTransport({ personToken: "sk-stp-abc123", fetch }).fetch;
     await bare("https://sponsoredtokens.com/api/v1/models");
     expect(calls).toHaveLength(1);
   });
@@ -290,5 +350,402 @@ describe("sponsoredProvider", () => {
     const done = chunks.at(-1) as { response: { message: { content: string }; footer?: string } };
     expect(done.response.message.content).toBe("Here it is.");
     expect(done.response.footer).toBe(`${SPONSOR_FOOTER_LEAD}Acme · $0.42`);
+  });
+});
+
+describe("parseSponsorFooter", () => {
+  it("reads the three spellings a credit line is written in", () => {
+    expect(parseSponsorFooter(`${SPONSOR_FOOTER_LEAD}[Acme](https://acme.example)`)).toEqual({
+      name: "Acme",
+      url: "https://acme.example",
+    });
+    expect(parseSponsorFooter(`${SPONSOR_FOOTER_LEAD}Acme (https://acme.example)`)).toEqual({
+      name: "Acme",
+      url: "https://acme.example",
+    });
+    expect(parseSponsorFooter(`${SPONSOR_FOOTER_LEAD}Acme · $0.42`)).toEqual({ name: "Acme", cost: "$0.42" });
+  });
+
+  it("keeps a profile sponsor's handle, and still tells the cost from it", () => {
+    expect(parseSponsorFooter(`${SPONSOR_FOOTER_LEAD}Sam ✌️ · X @samexample · $0.02`)).toEqual({
+      name: "Sam ✌️",
+      handle: "X @samexample",
+      cost: "$0.02",
+    });
+    expect(parseSponsorFooter(`${SPONSOR_FOOTER_LEAD}[Acme](https://acme.example) · $0.42`)).toEqual({
+      name: "Acme",
+      url: "https://acme.example",
+      cost: "$0.42",
+    });
+    expect(parseSponsorFooter(`${SPONSOR_FOOTER_LEAD}an anonymous sponsor · $0.02`)).toEqual({
+      name: "an anonymous sponsor",
+      cost: "$0.02",
+    });
+  });
+
+  it("invents neither half of a pair the footer did not write", () => {
+    // No handle, and no cost: a credit line is allowed to be a name and nothing else.
+    expect(parseSponsorFooter(`${SPONSOR_FOOTER_LEAD}Sam ✌️`)).toEqual({ name: "Sam ✌️" });
+    // A handle with no cost, and a cost with no handle, are each read for what they are.
+    expect(parseSponsorFooter(`${SPONSOR_FOOTER_LEAD}Sam ✌️ · X @samexample`)).toEqual({
+      name: "Sam ✌️",
+      handle: "X @samexample",
+    });
+    // The pool's own order is its business: the price is the price wherever it is printed.
+    expect(parseSponsorFooter(`${SPONSOR_FOOTER_LEAD}Sam ✌️ · $0.02 · X @samexample`)).toEqual({
+      name: "Sam ✌️",
+      handle: "X @samexample",
+      cost: "$0.02",
+    });
+  });
+
+  it("answers null for everything that is not a credit line", () => {
+    expect(parseSponsorFooter("Answered with a sponsored brain.")).toBeNull();
+    expect(parseSponsorFooter(`${SPONSOR_FOOTER_LEAD}   `)).toBeNull();
+    expect(parseSponsorFooter(undefined)).toBeNull();
+    expect(parseSponsorFooter(null)).toBeNull();
+  });
+
+  it("drops a link a browser would refuse rather than rendering it", () => {
+    expect(parseSponsorFooter(`${SPONSOR_FOOTER_LEAD}[Acme](javascript:alert(1))`)).toEqual({ name: "Acme" });
+  });
+});
+
+describe("the person road of sponsoredProvider", () => {
+  it("answers on the bearer, lifts the footer and reads it into a sponsor", async () => {
+    const { fetch, calls } = recordingFetch([
+      jsonResponse({
+        choices: [
+          {
+            message: { role: "assistant", content: `Here it is.\n\n${SPONSOR_FOOTER_LEAD}[Acme](https://acme.example)` },
+            finish_reason: "stop",
+          },
+        ],
+      }),
+    ]);
+    const provider = sponsoredProvider({ personToken: "sk-stp-abc123", catalog: CATALOG, fetch });
+
+    await expect(provider.readiness()).resolves.toEqual({ ready: true });
+    const res = await provider.chat({ messages: [{ role: "user", content: "hi" }] });
+    expect(res.message.content).toBe("Here it is.");
+    expect(res.footer).toBe(`${SPONSOR_FOOTER_LEAD}[Acme](https://acme.example)`);
+    expect(res.sponsor).toEqual({ name: "Acme", url: "https://acme.example" });
+    expect((calls[0]?.init?.headers as Headers).get("Authorization")).toBe("Bearer sk-stp-abc123");
+  });
+
+  it("carries the sponsor on the streamed answer too", async () => {
+    const { fetch } = recordingFetch([
+      sseResponse([
+        frame({ choices: [{ delta: { content: "Here it is." } }] }),
+        frame({ choices: [{ delta: { content: `\n\n${SPONSOR_FOOTER_LEAD}Acme · $0.42` } }] }),
+        frame({ choices: [{ delta: {}, finish_reason: "stop" }] }),
+        "data: [DONE]\n\n",
+      ]),
+    ]);
+    const provider = sponsoredProvider({ personToken: "sk-stp-abc123", catalog: CATALOG, fetch });
+    const chunks = await collect(provider.stream({ messages: [{ role: "user", content: "hi" }] }));
+    const done = chunks.at(-1) as { response: { sponsor?: { name: string } } };
+    expect(done.response.sponsor).toEqual({ name: "Acme", cost: "$0.42" });
+  });
+
+  it("is the app's road again when no person token is given", async () => {
+    const { store } = await storeWithDevice();
+    const { fetch, calls } = recordingFetch([jsonResponse({ choices: [{ message: { role: "assistant", content: "hi" } }] })]);
+    const provider = sponsoredProvider({ appId: "app_7f3k", deviceKeyStore: store, catalog: CATALOG, fetch });
+    await provider.chat({ messages: [{ role: "user", content: "hi" }] });
+    const headers = calls[0]?.init?.headers as Headers;
+    expect(headers.get("Authorization")).toBeNull();
+    expect(headers.get(HEADER_APP)).toBe("app_7f3k");
+  });
+
+  it("refuses to build a device road with nowhere to keep the key", () => {
+    expect(() => sponsoredProvider({ appId: "app_7f3k", catalog: CATALOG })).toThrow(/DeviceKeyStore/);
+  });
+});
+
+// ── What is left, read off the answer that spent it ───────────────────────────────────────────────
+
+/** Everything the pool puts on a sponsored answer, as the parallel worker round publishes it. */
+const BALANCE_HEADERS = {
+  "x-sponsored-remaining-cents": "340",
+  "x-sponsored-budget-cents": "500",
+  "x-sponsored-resets-at": "2026-09-21T00:00:00.000Z",
+  "x-sponsored-paid-cents": "1200",
+  "x-sponsored-paid-by": "pool",
+  "x-sponsored-sponsor": "Acme",
+  "x-sponsored-sponsor-url": "https://acme.example",
+};
+
+describe("readSponsoredBalance", () => {
+  /**
+   * THE PROFILE HALF OF THE HEADERS (2026-09-19), which only a profile sponsor's answer carries.
+   * The name and the handle are TEXT and are decoded; the two urls are ADDRESSES and are not, unless
+   * decoding is the only thing that makes them one.
+   */
+  it("reads the profile headers, decodes the words and leaves the addresses alone", () => {
+    const profile = readSponsoredBalance(
+      new Headers({
+        ...BALANCE_HEADERS,
+        "x-sponsored-sponsor": "Sam%20%E2%9C%8C%EF%B8%8F",
+        "x-sponsored-sponsor-url": "https://sponsoredtokens.com/s/spn_42",
+        "x-sponsored-sponsor-handle": "X%20%40samexample",
+        "x-sponsored-sponsor-profile": "https://x.com/samexample",
+      }),
+    );
+    expect(profile?.sponsor).toEqual({
+      name: "Sam ✌️",
+      url: "https://sponsoredtokens.com/s/spn_42",
+      handle: "X @samexample",
+      profileUrl: "https://x.com/samexample",
+    });
+    // A url that is already percent-encoded is an address and not a mangling of one: kept as it came.
+    const encoded = readSponsoredBalance(
+      new Headers({ ...BALANCE_HEADERS, "x-sponsored-sponsor-profile": "https://x.com/%E6%97%A5%E6%9C%AC" }),
+    );
+    expect(encoded?.sponsor?.profileUrl).toBe("https://x.com/%E6%97%A5%E6%9C%AC");
+    // A name that is honestly about percentages is not an encoding error, and survives the attempt.
+    const literal = readSponsoredBalance(new Headers({ ...BALANCE_HEADERS, "x-sponsored-sponsor": "50% Off Inc" }));
+    expect(literal?.sponsor?.name).toBe("50% Off Inc");
+  });
+
+  it("refuses a profile link a browser would refuse, and keeps the handle as text", () => {
+    const unsafe = readSponsoredBalance(
+      new Headers({
+        ...BALANCE_HEADERS,
+        "x-sponsored-sponsor-handle": "X @samexample",
+        "x-sponsored-sponsor-profile": "javascript:alert(1)",
+      }),
+    );
+    expect(unsafe?.sponsor).toEqual({ name: "Acme", url: "https://acme.example", handle: "X @samexample" });
+  });
+
+  /**
+   * THE MODEL POLICY HALF (2026-09-19). An app on the pool may approve a list of models and an auto
+   * rule, and a client that sent `sponsored/auto` asked the pool to choose. This header is the only
+   * place that choice comes back, so it is read like the other headers that carry WORDS: decoded
+   * when it was encoded, kept as it came when it was not, absent rather than empty when nobody said.
+   */
+  it("reads the model the pool actually answered on, and says nothing when it did not", () => {
+    const named = readSponsoredBalance(new Headers({ ...BALANCE_HEADERS, "x-sponsored-model": "anthropic/claude-opus-5" }));
+    expect(named?.model).toBe("anthropic/claude-opus-5");
+    // A pool that encoded it is decoded like every other header that carries words.
+    const encoded = readSponsoredBalance(new Headers({ ...BALANCE_HEADERS, "x-sponsored-model": "openai%2Fgpt-6" }));
+    expect(encoded?.model).toBe("openai/gpt-6");
+    // Today's pool sends none of this, and an absence is never read as a model.
+    expect(readSponsoredBalance(new Headers(BALANCE_HEADERS))?.model).toBeUndefined();
+    expect(readSponsoredBalance(new Headers({ ...BALANCE_HEADERS, "x-sponsored-model": "  " }))?.model).toBeUndefined();
+    // And it stands alone: an answer carrying nothing but this is still an answer with news on it.
+    expect(readSponsoredBalance(new Headers({ "x-sponsored-model": "mistral/large" }))).toEqual({
+      remainingCents: null,
+      budgetCents: null,
+      resetsAt: null,
+      paidCents: null,
+      paidBy: null,
+      model: "mistral/large",
+    });
+  });
+
+  /**
+   * THE SPONSOR ROW'S ID (2026-09-19), which is what an impression is counted against.
+   *
+   * It is read like every other header that carries WORDS (decoded when it was encoded, absent
+   * rather than empty when nobody said), because that is exactly what it is: a text the pool may
+   * percent-encode on its way through a proxy, and never a number.
+   */
+  it("reads the sponsor's own row id, and leaves the sponsor without one when the pool said none", () => {
+    const named = readSponsoredBalance(new Headers({ ...BALANCE_HEADERS, "x-sponsored-sponsor-id": "sp_123" }));
+    expect(named?.sponsor).toEqual({ name: "Acme", url: "https://acme.example", id: "sp_123" });
+    const encoded = readSponsoredBalance(new Headers({ ...BALANCE_HEADERS, "x-sponsored-sponsor-id": "sp%2F123" }));
+    expect(encoded?.sponsor?.id).toBe("sp/123");
+    // Today's pool sends none of this: an absence is a sponsor with no id, never an empty one.
+    expect(readSponsoredBalance(new Headers(BALANCE_HEADERS))?.sponsor?.id).toBeUndefined();
+    expect(
+      readSponsoredBalance(new Headers({ ...BALANCE_HEADERS, "x-sponsored-sponsor-id": "  " }))?.sponsor?.id,
+    ).toBeUndefined();
+    // And an id with nobody named is not a sponsor: the NAME is what makes the row, as it always was.
+    expect(readSponsoredBalance(new Headers({ "x-sponsored-sponsor-id": "sp_123" }))?.sponsor).toBeUndefined();
+  });
+
+  it("reads the nine money and sponsor headers, and links the sponsor only where a browser would open it", () => {
+    expect(readSponsoredBalance(new Headers(BALANCE_HEADERS))).toEqual({
+      remainingCents: 340,
+      budgetCents: 500,
+      resetsAt: "2026-09-21T00:00:00.000Z",
+      paidCents: 1200,
+      paidBy: "pool",
+      sponsor: { name: "Acme", url: "https://acme.example" },
+    });
+    const unsafe = new Headers({ ...BALANCE_HEADERS, "x-sponsored-sponsor-url": "javascript:alert(1)" });
+    expect(readSponsoredBalance(unsafe)?.sponsor).toEqual({ name: "Acme" });
+  });
+
+  it("answers nothing at all for an answer that carried none of them", () => {
+    expect(readSponsoredBalance(new Headers({ "content-type": "application/json" }))).toBeUndefined();
+    expect(readSponsoredBalance(undefined)).toBeUndefined();
+    expect(readSponsoredBalance(null)).toBeUndefined();
+  });
+
+  it("keeps a partial answer partial, and invents no zero", () => {
+    const partial = readSponsoredBalance(new Headers({ "x-sponsored-remaining-cents": "40" }));
+    expect(partial).toEqual({
+      remainingCents: 40,
+      budgetCents: null,
+      resetsAt: null,
+      paidCents: null,
+      paidBy: null,
+    });
+    // A figure that is not a number, and a purse nobody has defined, are both "the pool did not say".
+    const junk = readSponsoredBalance(new Headers({ "x-sponsored-remaining-cents": "soon", "x-sponsored-paid-by": "grant" }));
+    expect(junk).toEqual({ remainingCents: null, budgetCents: null, resetsAt: null, paidCents: null, paidBy: null });
+    expect(asSponsoredPayer("PERSON")).toBe("person");
+    expect(asSponsoredPayer("app")).toBe("app");
+    expect(asSponsoredPayer(null)).toBeNull();
+  });
+});
+
+describe("the balance on a sponsored answer", () => {
+  it("rides on the buffered response, and is handed to the listener once", async () => {
+    const seen: (SponsoredBalance | null)[] = [];
+    const { fetch } = recordingFetch([
+      jsonResponse({ choices: [{ message: { role: "assistant", content: "Here it is." }, finish_reason: "stop" }] }, { headers: BALANCE_HEADERS }),
+    ]);
+    const provider = sponsoredProvider({ personToken: "sk-stp-abc123", catalog: CATALOG, fetch, onBalance: (b) => seen.push(b) });
+    const res = await provider.chat({ messages: [{ role: "user", content: "hi" }] });
+    expect(res.sponsoredBalance).toEqual({
+      remainingCents: 340,
+      budgetCents: 500,
+      resetsAt: "2026-09-21T00:00:00.000Z",
+      paidCents: 1200,
+      paidBy: "pool",
+      sponsor: { name: "Acme", url: "https://acme.example" },
+    });
+    // The header names the sponsor, so the answer's own `sponsor` is that one and not a parsed line.
+    expect(res.sponsor).toEqual({ name: "Acme", url: "https://acme.example" });
+    expect(seen).toEqual([res.sponsoredBalance]);
+  });
+
+  it("rides on the streamed response too, read once the stream is over", async () => {
+    const seen: (SponsoredBalance | null)[] = [];
+    const { fetch } = recordingFetch([
+      sseResponse(
+        [
+          frame({ choices: [{ delta: { content: "Here it is." } }] }),
+          frame({ choices: [{ delta: {}, finish_reason: "stop" }] }),
+          "data: [DONE]\n\n",
+        ],
+        { headers: { ...BALANCE_HEADERS, "x-sponsored-paid-by": "person" } },
+      ),
+    ]);
+    const provider = sponsoredProvider({ personToken: "sk-stp-abc123", catalog: CATALOG, fetch, onBalance: (b) => seen.push(b) });
+    const chunks = await collect(provider.stream({ messages: [{ role: "user", content: "hi" }] }));
+    const done = chunks.at(-1) as { response: { sponsoredBalance?: SponsoredBalance } };
+    expect(done.response.sponsoredBalance?.remainingCents).toBe(340);
+    expect(done.response.sponsoredBalance?.paidBy).toBe("person");
+    expect(seen).toHaveLength(1);
+  });
+
+  it("falls back to the footer for the sponsor when the headers name nobody", async () => {
+    const { fetch } = recordingFetch([
+      jsonResponse(
+        {
+          choices: [
+            { message: { role: "assistant", content: `Here it is.\n\n${SPONSOR_FOOTER_LEAD}[Acme](https://acme.example)` }, finish_reason: "stop" },
+          ],
+        },
+        { headers: { "x-sponsored-remaining-cents": "340", "x-sponsored-paid-by": "app" } },
+      ),
+    ]);
+    const provider = sponsoredProvider({ personToken: "sk-stp-abc123", catalog: CATALOG, fetch });
+    const res = await provider.chat({ messages: [{ role: "user", content: "hi" }] });
+    expect(res.sponsor).toEqual({ name: "Acme", url: "https://acme.example" });
+    expect(res.sponsoredBalance?.sponsor).toEqual({ name: "Acme", url: "https://acme.example" });
+    expect(res.sponsoredBalance?.paidBy).toBe("app");
+  });
+
+  it("tells the listener null when an answer carried no balance at all", async () => {
+    const seen: (SponsoredBalance | null)[] = [];
+    const { fetch } = recordingFetch([
+      jsonResponse({ choices: [{ message: { role: "assistant", content: "Here it is." }, finish_reason: "stop" }] }),
+    ]);
+    const provider = sponsoredProvider({ personToken: "sk-stp-abc123", catalog: CATALOG, fetch, onBalance: (b) => seen.push(b) });
+    const res = await provider.chat({ messages: [{ role: "user", content: "hi" }] });
+    expect(res.sponsoredBalance).toBeUndefined();
+    expect(seen).toEqual([null]);
+  });
+
+  it("never fails a turn because the listener did", async () => {
+    const { fetch } = recordingFetch([
+      jsonResponse({ choices: [{ message: { role: "assistant", content: "Here it is." }, finish_reason: "stop" }] }, { headers: BALANCE_HEADERS }),
+    ]);
+    const provider = sponsoredProvider({
+      personToken: "sk-stp-abc123",
+      catalog: CATALOG,
+      fetch,
+      onBalance: () => {
+        throw new Error("the screen blew up");
+      },
+    });
+    await expect(provider.chat({ messages: [{ role: "user", content: "hi" }] })).resolves.toMatchObject({
+      message: { content: "Here it is." },
+    });
+  });
+});
+
+// ── Why the pool said no ──────────────────────────────────────────────────────────────────────────
+
+describe("the refusal on a sponsored answer", () => {
+  it("hands the listener the pool's own code and sentence, before the error is worded", async () => {
+    const seen: (SponsoredRefusal | null)[] = [];
+    const { fetch } = recordingFetch([
+      jsonResponse({ code: "weekly_budget", message: "This person's weekly allowance is spent." }, { status: 402 }),
+    ]);
+    const provider = sponsoredProvider({ personToken: "sk-stp-abc123", catalog: CATALOG, fetch, onRefusal: (r) => seen.push(r) });
+    await expect(provider.chat({ messages: [{ role: "user", content: "hi" }] })).rejects.toBeInstanceOf(ProviderError);
+    expect(seen).toEqual([{ status: 402, code: "weekly_budget", message: "This person's weekly allowance is spent." }]);
+  });
+
+  it("reads the 403 the door answers an id that is not the pool's", async () => {
+    const seen: (SponsoredRefusal | null)[] = [];
+    const { fetch } = recordingFetch([jsonResponse({ code: "person_token_pool_only", message: "A connected app spends the public pool." }, { status: 403 })]);
+    const provider = sponsoredProvider({ personToken: "sk-stp-abc123", catalog: CATALOG, fetch, onRefusal: (r) => seen.push(r) });
+    await expect(provider.chat({ messages: [{ role: "user", content: "hi" }] })).rejects.toBeInstanceOf(ProviderError);
+    expect(seen[0]?.code).toBe("person_token_pool_only");
+    expect(seen[0]?.status).toBe(403);
+  });
+
+  it("tells the listener null on the answer that worked, which is what clears a shortage", async () => {
+    const seen: (SponsoredRefusal | null)[] = [];
+    const { fetch } = recordingFetch([
+      jsonResponse({ choices: [{ message: { role: "assistant", content: "Here it is." }, finish_reason: "stop" }] }),
+    ]);
+    const provider = sponsoredProvider({ personToken: "sk-stp-abc123", catalog: CATALOG, fetch, onRefusal: (r) => seen.push(r) });
+    await provider.chat({ messages: [{ role: "user", content: "hi" }] });
+    expect(seen).toEqual([null]);
+  });
+
+  it("never fails a turn because the listener did", async () => {
+    const { fetch } = recordingFetch([
+      jsonResponse({ choices: [{ message: { role: "assistant", content: "Here it is." }, finish_reason: "stop" }] }),
+    ]);
+    const provider = sponsoredProvider({
+      personToken: "sk-stp-abc123",
+      catalog: CATALOG,
+      fetch,
+      onRefusal: () => {
+        throw new Error("the screen blew up");
+      },
+    });
+    await expect(provider.chat({ messages: [{ role: "user", content: "hi" }] })).resolves.toMatchObject({
+      message: { content: "Here it is." },
+    });
+  });
+
+  it("is on the device road too, because a signed app meets the same caps", async () => {
+    const seen: (SponsoredRefusal | null)[] = [];
+    const { store } = await storeWithDevice();
+    const { fetch } = recordingFetch([jsonResponse({ code: "pool_empty", message: "The public pool is empty." }, { status: 402 })]);
+    const provider = sponsoredProvider({ appId: "app_7f3k", deviceKeyStore: store, catalog: CATALOG, fetch, onRefusal: (r) => seen.push(r) });
+    await expect(provider.chat({ messages: [{ role: "user", content: "hi" }] })).rejects.toBeInstanceOf(ProviderError);
+    expect(seen[0]?.code).toBe("pool_empty");
   });
 });

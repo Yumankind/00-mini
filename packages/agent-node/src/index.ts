@@ -1,5 +1,3 @@
-// @00/agent-node — the "own WebContainers" layers of docs/HANDOFF-infinite-agent.md (review item 15).
-//
 // Four layers, each usable on its own:
 //   src/modules/  Node's core modules over this runtime's filesystem, crypto and streams
 //   src/loader/   require() with Node's resolution algorithm, and ESM through a transform
@@ -81,9 +79,12 @@ export {
 export {
   createEsbuildTransformer,
   resetEsbuildForTests,
+  startEsbuild,
   type EsbuildTransformer,
   type EsbuildTransformerOptions,
   type EsbuildApi,
+  type EsbuildBuildResult,
+  type EsbuildMessage,
 } from "./transform/esbuild.js";
 
 export {

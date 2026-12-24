@@ -198,3 +198,15 @@ describe("entriesToMessages", () => {
     ).toEqual([{ role: "user", content: "hi" }]);
   });
 });
+
+describe("sessionTitle (2026-09-11: a context fence is not a title)", () => {
+  it("skips the fenced context blocks the app prepends and titles by what the person typed", async () => {
+    const { sessionTitle } = await import("../src/sessions.js");
+    expect(sessionTitle("```00-file-context\nfile: workspace/email.md\nselection:\nHi Ana\n```\n\nmake this shorter\nplease")).toBe("make this shorter");
+    expect(sessionTitle("```00-selected-element\n<button>Buy</button>\n```\n```00-file-context\nfile: a.md\n```\nwhat is this?")).toBe("what is this?");
+    expect(sessionTitle("  plain first line\nsecond")).toBe("plain first line");
+    // Nothing but a fence: the first line of its body, never the fence marker.
+    expect(sessionTitle("```00-file-context\nfile: workspace/email.md\n```")).toBe("file: workspace/email.md");
+    expect(sessionTitle("")).toBe("(empty)");
+  });
+});

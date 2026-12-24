@@ -2,8 +2,7 @@
  * `bash` — the tool that is honest about where it can and cannot run.
  *
  * The engine gives the full agent a real shell (`createBashToolDefinition` in apps/00d/src/tools.ts).
- * A browser tab has, at best, a WASM coreutils shell (docs/HANDOFF-infinite-agent.md §12.4 has not
- * chosen one yet) and at worst nothing. The plan's rule for that case is explicit and is the whole
+ * A browser tab has, at best, a WASM coreutils shell and at worst nothing. The plan's rule for that case is explicit and is the whole
  * design of this module: a command this host cannot run is **shown as "wakes on your Mac / in the
  * cloud", never hidden and never deleted**.
  *

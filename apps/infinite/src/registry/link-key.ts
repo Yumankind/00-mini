@@ -1,6 +1,6 @@
 /**
  * THE LINK KEY — one ed25519 keypair per owned agent, and the only credential this app ever holds
- * for the registry (§5.1).
+ * for the registry.
  *
  * There is no account, no password and no bearer token anywhere in Phase 3. Claiming an app,
  * publishing its public bundle, editing its origins, draining its inbox, replying to a visitor and
@@ -27,12 +27,6 @@
  *
  * ── WHY ITS OWN DATABASE ───────────────────────────────────────────────────────────────────────
  *
- * `lib/kv.ts` holds the origin's small settings and names every key it holds; `mac/keys.ts` holds
- * the mobile-connect identities in a database of its own. This is a third lifetime again: the link
- * key lives as long as the AGENT does and travels with nothing — it is not in the `.00agent` bundle,
- * because §7's rule is one live residence and a moved agent that could still sign its old app would
- * be two owners of one website. Keeping it in its own store makes "forget this agent's registry
- * identity" one delete that cannot take a person's connection settings with it.
  */
 
 const DB_NAME = "00-infinite-registry";
@@ -176,7 +170,7 @@ export async function signWithLinkKey(message: string | Uint8Array, identity?: L
  * Throw this agent's link key away.
  *
  * There is no undo and no recovery: the app it claimed can never be signed for again. It exists for
- * the one case that needs it — the agent left this browser (§7) — and the panel asks twice.
+ * the one case that needs it — the agent left this browser — and the panel asks twice.
  */
 export function forgetLinkKey(): Promise<void> {
   return drop(LINK_KEY);

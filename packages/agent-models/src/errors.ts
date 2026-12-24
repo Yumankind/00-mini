@@ -1,7 +1,7 @@
 /**
  * ONE VOCABULARY FOR A FAILED ANSWER — because the router has to decide, not guess.
  *
- * Four peers answer the same `ModelProvider` interface (§6 of docs/HANDOFF-infinite-agent.md), and
+ * Four peers answer the same `ModelProvider` interface, and
  * each fails in its own dialect: sponsoredtokens refuses a device with `401 unknown_device`, the
  * Overblast proxy refuses an empty wallet with `402 insufficient_credits` and a `topUp` object,
  * Anthropic answers `{"type":"error","error":{"type":"authentication_error"}}`, OpenAI answers
@@ -181,6 +181,14 @@ export function providerErrorFromResponse(input: {
   origin?: string;
 }): ProviderError {
   const body = parseErrorBody(input.text);
+  // THE MODEL REGION's refusals: named, in the
+  // platform's sentence or ours, and NOT switchable (`isSwitchable` leaves them alone), because a
+  // pinned call is answered by its region or refused, never re-sent to the global router.
+  const region = regionRefusalOf(body.raw);
+  if (region) {
+    body.message = `${region.message} (${region.code})`;
+    body.vendorCode = region.code;
+  }
   // A 400 whose sentence is "maximum context length" is not a bad request the caller can fix by
   // reading the body; it is the window, and it gets the same code the local engines get.
   const overflow = body.message ? contextOverflowOf(body.message) : null;
@@ -247,4 +255,45 @@ export function throwIfAborted(providerId: string, req: Pick<ChatRequest, "signa
   if (req.signal?.aborted) {
     throw new ProviderError({ status: 0, code: "aborted", message: "The request was cancelled.", providerId });
   }
+}
+
+// ── The model region's refusals ───────────────────────────────────────────────────────────────────
+//
+// The worker's shapes:
+//   400 { error: "invalid_region", message: "region must be eu or us" }
+//   400 { error: "<sentence>", code: "model_not_in_region", region, model }
+//   503 { error: "In-region routing is not enabled for this account yet", code: "region_unavailable", region }
+//   400 { error: "...", code: "region_not_supported", region }
+// The engine reads the same four (`apps/00d/src/model-region.ts`) and says the same sentences when
+// the platform sent none.
+
+export const REGION_REFUSAL_CODES = ["model_not_in_region", "invalid_region", "region_unavailable", "region_not_supported"] as const;
+export type RegionRefusalCode = (typeof REGION_REFUSAL_CODES)[number];
+
+const REGION_CODE_RX = /^(model_not_in_region|invalid_region|unknown_region|region_unavailable|region_not_supported)$/;
+
+const REGION_FALLBACK: Record<RegionRefusalCode, string> = {
+  model_not_in_region:
+    "This model isn't available in the region this agent is pinned to. Pick a model served in that region, or set the agent's region to Global.",
+  invalid_region: "The region this agent asked for isn't one the platform knows (it must be EU or US). Choose the agent's region again.",
+  region_unavailable:
+    "In-region routing is not enabled for this account yet. Set the agent's region to Global to keep working, or try again later.",
+  region_not_supported: "This kind of request can't be pinned to a region yet. Set the agent's region to Global to use it.",
+};
+
+/** A region refusal from a parsed error body, or undefined when the body is not one. */
+export function regionRefusalOf(raw: unknown): { code: RegionRefusalCode; message: string } | undefined {
+  const o = asRecord(raw);
+  if (!o) return undefined;
+  const nested = asRecord(o.error);
+  const bare = [o.code, o.error, nested?.code].find((v) => typeof v === "string" && REGION_CODE_RX.test(v.trim())) as string | undefined;
+  if (!bare) return undefined;
+  const code: RegionRefusalCode = bare.trim() === "unknown_region" ? "invalid_region" : (bare.trim() as RegionRefusalCode);
+  const sentence = (v: unknown) => (typeof v === "string" && v.trim() && !REGION_CODE_RX.test(v.trim()) ? v.trim() : undefined);
+  return { code, message: sentence(o.message) ?? sentence(o.error) ?? sentence(nested?.message) ?? REGION_FALLBACK[code] };
+}
+
+/** True when a provider refused because of the agent's model region. Never switched, never retried. */
+export function isRegionRefusal(err: unknown): boolean {
+  return err instanceof ProviderError && !!err.vendorCode && (REGION_REFUSAL_CODES as readonly string[]).includes(err.vendorCode);
 }

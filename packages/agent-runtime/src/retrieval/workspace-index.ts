@@ -1,5 +1,5 @@
 /**
- * THE WORKSPACE, SEARCHABLE WITH NO BRAIN IN THE BUILDING (§4.1, gap B14).
+ * THE WORKSPACE, SEARCHABLE WITH NO BRAIN IN THE BUILDING.
  *
  * `grep` needs the person to know the word that is in the file. Retrieval does not: "what did I
  * decide about pricing" finds the note that says "we settled on per-seat" because BM25 ranks the

@@ -2,7 +2,7 @@
  * r2-mirror — copy one URL into R2 at the edge, streaming, with a sha256 proof.
  *
  * WHY THIS EXISTS. `wrangler r2 object put` refuses anything over 300 MiB, and the browser-ready
- * LiteRT models (docs/HANDOFF-infinite-agent.md §12.7) run from 250 MB to 6 GB. The Mac that
+ * LiteRT models run from 250 MB to 6 GB. The Mac that
  * publishes them has less free disk than the largest file, and an S3 multipart client would need a
  * second credential to mint and keep. So the copy happens where the bucket is: this Worker fetches
  * the source, feeds the bytes into an R2 multipart upload in fixed 32 MiB parts (R2 wants every part
@@ -32,8 +32,20 @@ interface MirrorRequest {
   contentType?: string;
 }
 
-/** Where a copy may come from: the Hub itself, or the pre-signed CDN URLs its redirects hand out. */
-const SOURCE_HOST_RE = /^https:\/\/([a-z0-9-]+\.)*(huggingface\.co|hf\.co)\//;
+/**
+ * Where a copy may come from: the Hub itself, or the pre-signed CDN URLs its redirects hand out —
+ * and, since 2026-09-12, `raw.githubusercontent.com`.
+ *
+ * WHY THAT ONE HOST AND NOT A WILDCARD. web-llm's PREBUILT model libraries do not live on the Hub at
+ * all: `mlc-ai/binary-mlc-llm-libs` is a git repository, and `raw.githubusercontent.com` is the only
+ * place those `.wasm` files are served from. The phone tier mirrors two of them
+ * (`scripts/publish-webllm-models.sh`) so a phone talks to one host rather than three.
+ *
+ * It widens what this Worker will READ, never what it will write: the key allow-list below is
+ * unchanged, and every copy is still refused unless its sha256 matches the one the caller stated, so
+ * a source that answered with different bytes than the publish script recorded lands nowhere.
+ */
+const SOURCE_HOST_RE = /^https:\/\/(([a-z0-9-]+\.)*(huggingface\.co|hf\.co)|raw\.githubusercontent\.com)\//;
 
 const PART_BYTES = 32 * 1024 * 1024;
 const MAX_PARTS = 10_000;
@@ -50,10 +62,17 @@ const KEY_RE = /^[A-Za-z0-9][A-Za-z0-9._\/-]{0,200}$/;
  * · `litert/`    — the flat LiteRT bundles and their three sidecars (publish-litert-models.sh)
  * · `onnx/`      — a Transformers.js repo's own relative layout, `onnx/<org>/<repo>/<path>`
  * · `mediapipe/` — the versioned wasm folder the site Worker serves as `/mediapipe/genai/wasm/*`
+ * · `webllm/`    — the phone tier (2026-09-12, publish-webllm-models.sh): MLC weights under
+ *                  `webllm/<model-id>/resolve/main/<file>`, which carries the Hub's own path shape
+ *                  because web-llm's `cleanModelUrl` composes it, and the compiled WebGPU libraries
+ *                  flat under `webllm/libs/`.
+ *
+ *   `phone/`     — the native `.litertlm` bundles the 00 Flutter app runs on-device (2026-09-15), flat,
+ *                  with their own `phone/catalog.json` that no browser picker reads.
  *
  * A new prefix is a deliberate edit here, which is the point.
  */
-const KEY_PREFIXES = ["litert/", "onnx/", "mediapipe/"];
+const KEY_PREFIXES = ["litert/", "onnx/", "mediapipe/", "webllm/", "phone/"];
 
 function hex(buf: ArrayBuffer): string {
   return Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, "0")).join("");

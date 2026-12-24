@@ -1,7 +1,5 @@
 <script setup lang="ts">
 /**
- * Backup and Restore — §3.3 and §7.2 — plus the storage verdict the browser actually gave.
- *
  * The verdict is printed rather than summarised into a reassuring sentence, because a refused
  * `persist()` is the whole reason this panel exists. Restore REPLACES the agent in this browser, so
  * it asks once, in a sentence naming what is about to be lost, and only then accepts the file.
@@ -23,12 +21,6 @@ import {
 import { vaultCarryOffer } from "../state/vault.js";
 
 const pass = ref("");
-/**
- * §4.5's tick (gap audit A2). It is OFF on every visit and never remembered: a backup is taken
- * repeatedly, often onto a machine that is not the person's, and a remembered "yes" is exactly how a
- * vault ends up in a file nobody meant to carry. `vaultCarryOffer` decides whether it is shown at all
- * — a passkey vault gets the reason instead, because there is nothing this screen could do for it.
- */
 const carry = ref(false);
 const again = ref("");
 const restorePass = ref("");

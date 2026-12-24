@@ -98,6 +98,29 @@ describe("write", () => {
     expect(fs.readSync("workspace/NOTES.md")).toBe("new");
   });
 
+  it("lets a file that still holds its setup placeholder be replaced unread, and only that one", async () => {
+    // Gemma 4 E4B, 2026-09-17: refused here on its first write of USER.md, read the three files,
+    // apologised twice and declared setup done without writing. The scaffold's placeholder is the
+    // one content the interview is told to replace, so replacing it unread loses nothing.
+    const fs = new MemoryFs({
+      "workspace/USER.md": "# User\n\n_(Who you work for. Fill this in during onboarding: name, goals.)_\n",
+      "workspace/NOTES.md": "existing",
+    });
+    const seen = new SeenFiles();
+    const { ctx, events } = ctxFor(fs);
+    const allowed = await run(writeTool(seen), { path: "USER.md", content: "# User\n\n- Name: Sam\n" }, ctx);
+    expect(allowed.isError).toBeUndefined();
+    expect(fs.readSync("workspace/USER.md")).toBe("# User\n\n- Name: Sam\n");
+    expect(events).toEqual([{ type: "file_changed", path: "workspace/USER.md", op: "write" }]);
+    // Once written it is ordinary content again: the next unread overwrite is refused as ever.
+    seen.clear();
+    const again = await run(writeTool(seen), { path: "USER.md", content: "x" }, ctx);
+    expect(again.isError).toBe(true);
+    // And a file with real content in it is still guarded.
+    const blocked = await run(writeTool(seen), { path: "NOTES.md", content: "new" }, ctx);
+    expect(blocked.isError).toBe(true);
+  });
+
   it("clearing the seen book puts the guard back — that is what a new session means", async () => {
     const fs = new MemoryFs({ "workspace/NOTES.md": "existing" });
     const seen = new SeenFiles();

@@ -1,5 +1,5 @@
 /**
- * THE PIN ON WHAT A VISITOR DOWNLOADS (§5.2, §10).
+ * THE PIN ON WHAT A VISITOR DOWNLOADS.
  *
  * `dist/embed/e.js` is one script on somebody else's website, fetched on every page load of every
  * site running the embed, and the whole product at level 0: search the site, open a page, have a
@@ -18,10 +18,13 @@
  * this one must agree; if they ever do not, this parser is what is wrong.
  */
 
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { dirname, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { edgesOf } from "./import-edges.js";
+
+export { edgesOf };
 
 const here = dirname(fileURLToPath(import.meta.url));
 const appRoot = resolve(here, "../..");
@@ -33,65 +36,155 @@ const FORBIDDEN_PACKAGES = ["@00/agent-runtime", "@00/agent-fs", "@00/agent-mode
 /** The modules that MOVED, by path. Reaching one of these from the loader is the regression. */
 const LAZY_ONLY = [
   "embed/src/brain-impl.ts",
+  // FORM FILLING (2026-09-27): the tool, its refusal rules and its description. Only a model calls it, and
+  // every model turn is in `m/brain.js`, so `e.js` carries the `tools.fill` switch and nothing else.
+  "embed/src/tools/page-fill.ts",
+  // THE REASSURANCE AFTER A SERVER ERROR (2026-09-28): the bubble, the card and the note are `m/reassure.js`,
+  // fetched only after a 5xx from the site was delivered; `e.js` carries the rule (`journey/reassure-rule.ts`).
+  "embed/src/reassure/view.ts",
+  "embed/src/reassure/model.ts",
+  "embed/src/entries/reassure.ts",
   "embed/src/model-entry.ts",
   "embed/src/panel/setup.ts",
   "embed/src/panel/setup-model.ts",
   "embed/src/panel/wizard-model.ts",
   "embed/src/registry/client.ts",
   "embed/src/registry/device.ts",
+  // The device challenge's solver (2026-09-27): the SHA-256 and its worker thread, reached only by the
+  // client when it registers.
+  "embed/src/registry/pow.ts",
+  // The lead FORM — three inputs and four validation sentences only a site with a
+  // registry can show, and by then `m/registry.js` is already in the browser. `leadPrompt` and the
+  // presence line stay in the core; `registry/lead-form.ts` does not.
+  "embed/src/registry/lead-form.ts",
   "embed/src/registry/bundle.ts",
   "embed/src/entries/brain.ts",
   "embed/src/entries/setup.ts",
   "embed/src/entries/registry.ts",
+  // The bloub face: ~50 KB of vendored engine behind one `{ kind: "bloub" }` in a site's settings.
+  "embed/src/avatar/bloub-dom.ts",
+  "embed/src/entries/avatar.ts",
+  // The Looks row of the owner's wizard: its order, its labels and its two glyphs. A visitor never
+  // sees a picker, so none of it belongs in the script every page load fetches.
+  "src/avatars/looks.ts",
+  // WEBSITE FEEDBACK (2026-09-12). The pick overlay, the anchored bubble and the record they build are
+  // `m/feedback.js`: `capabilities.feedback` is OFF by default, so most sites must not download a byte
+  // of it, and a site that turned it on fetches it on the press of the pointer. The one thing that DOES
+  // stay in the loader is `feedback/prompt.ts` — one sentence `systemContext()` builds per turn.
+  "embed/src/feedback/pick.ts",
+  "embed/src/feedback/element.ts",
+  "embed/src/feedback/pick-state.ts",
+  "embed/src/entries/feedback.ts",
+  // THE JOURNEY'S SENDING HALF (2026-09-12). `capabilities.telemetry` is OFF by default, so the batching
+  // loop is `m/telemetry.js` and most sites download none of it. The BUFFER, the console hook, the
+  // trigger evaluator and the two renderers ARE in `e.js` and are asserted below: they run at level 0
+  // with no network at all, and the evaluator is what a rule is read by.
+  "embed/src/journey/telemetry.ts",
+  "embed/src/entries/telemetry.ts",
+  // The picture reducer, which the Looks row's "a picture" entry needs and nothing at level 0 does.
+  "src/avatars/picture.ts",
+  // THE LINKED WORKSPACE. A link is two owners agreeing in a fixed order,
+  // so the overwhelming majority of sites running this embed have no workspace and must not download
+  // the brain provider, the tool bridge or the transcript poster to find that out. What DOES stay in
+  // the loader is `overblast/seam.ts`: the module name, the two sentences and one predicate.
+  "embed/src/overblast/session.ts",
+  "embed/src/overblast/provider.ts",
+  "embed/src/overblast/tools.ts",
+  "embed/src/overblast/transcript.ts",
+  "embed/src/overblast/wire.ts",
+  "embed/src/entries/overblast.ts",
+  // THE WEBSITE CHAT'S VISITOR SIDE (website chat phase 3): history, the card, the menu and the basket,
+  // the forms, the pinned strip and the human check are `m/visitor.js`, for a linked site whose worker
+  // serves the door. What stays in the loader is `visitor/seam.ts` and `visitor/prefill.ts`.
+  "embed/src/visitor/ui.ts",
+  "embed/src/visitor/model.ts",
+  "embed/src/visitor/door.ts",
+  // Phase 5: the history's IndexedDB cache. `e.js` keeps only its database NAME (`clear.ts`), for the clear.
+  "embed/src/visitor/history-cache.ts",
+  "embed/src/entries/visitor.ts",
+  // A VISITOR'S EMAIL, TO GET A REQUEST BACK: the token and address rules ride in `m/visitor.js`,
+  // the field and "Find my requests" are `m/recover.js`. `e.js` keeps one regular expression that opens the
+  // panel for the emailed link.
+  "embed/src/visitor/recover-model.ts",
+  "embed/src/visitor/recover.ts",
+  "embed/src/entries/recover.ts",
+  // A VISITOR'S VOICE NOTE: the decisions ride in `m/visitor.js`, the recorder, the bar and the
+  // player are `m/voice.js`. `e.js` keeps one conditional (a line's attachment may bring its own node).
+  "embed/src/visitor/voice-model.ts",
+  "embed/src/visitor/voice.ts",
+  "embed/src/entries/voice.ts",
+  // THE EMBED, NEXT (2026-09-25). The request and security-policy half of more logs is `m/failures.js`
+  // (resource timing read buffered, so it may arrive late; the failed LOADS stay in `errors.ts`), and
+  // monitoring without the chat is `w.js` and, for a copy of `e.js` whose chat is off, `m/monitor.js`.
+  "embed/src/journey/failures.ts",
+  // Per-page suggested questions: the digest and the door client are the workspace module's; what
+  // `e.js` keeps is the owner's per-path matcher (`suggest/by-path.ts`).
+  "embed/src/overblast/suggest.ts",
+  "embed/src/entries/failures.ts",
+  // PAGE PROMPTS (2026-09-27): the line the chat says by itself and its 1-to-5 question are `m/prompts.js`,
+  // fetched only for a page whose address carries `?obp=` or an app the registry stamped `pagePrompts`. The
+  // hand-off to the workspace module (`prompts/engage.ts`) is a chunk the two lazy modules share. `e.js`
+  // keeps one regular expression, one stamp read and the module's name.
+  "embed/src/prompts/model.ts",
+  "embed/src/prompts/controller.ts",
+  "embed/src/prompts/view.ts",
+  "embed/src/prompts/start.ts",
+  "embed/src/prompts/engage.ts",
+  "embed/src/entries/prompts.ts",
+  // THE CHAT'S EXTRAS (2026-09-27): the page guide, transcript cards, human tool lines and the phone sheet's
+  // lock are `m/chat.js`, fetched on the panel's first open. `e.js` keeps `panel/chat-seam.ts` (types and one
+  // loader), `panel/stick.ts` and the plain ring in `page/dom-bridge.ts`.
+  "embed/src/chat/mount.ts",
+  "embed/src/chat/labels.ts",
+  "embed/src/chat/cards.ts",
+  "embed/src/chat/cards-model.ts",
+  "embed/src/chat/guide.ts",
+  "embed/src/chat/guide-model.ts",
+  "embed/src/chat/phone.ts",
+  "embed/src/chat/css.ts",
+  "embed/src/chat/connection-view.ts",
+  "embed/src/chat/promo.ts",
+  "embed/src/chat/in-place.ts",
+  "embed/src/entries/chat.ts",
+  // PROBLEM REPORTS IN THE CHAT (2026-10-15): the page API the feedback library borrows the device through, the
+  // capabilities, `report_problem`, the card, the door and the anchor are `m/report.js` and its two on-demand
+  // chunks. `e.js` keeps the module's name and one idle call; the key's own refusal (`report/sign.ts`) is
+  // `m/registry.js`'s.
+  "embed/src/report/mount.ts",
+  "embed/src/report/api.ts",
+  "embed/src/report/caps.ts",
+  "embed/src/report/tool.ts",
+  "embed/src/report/card.ts",
+  "embed/src/report/door.ts",
+  "embed/src/report/own.ts",
+  "embed/src/report/anchor.ts",
+  "embed/src/report/decorate.ts",
+  "embed/src/report/meet.ts",
+  "embed/src/report/sign.ts",
+  "embed/src/entries/report.ts",
+  "embed/src/monitor/run.ts",
+  "embed/src/entries/monitor.ts",
+  "embed/src/monitor-entry.ts",
+  "src/avatars/bloub/bloub.ts",
+  "src/avatars/bloub/engine/index.ts",
 ];
-
-interface Edge {
-  specifier: string;
-  typeOnly: boolean;
-}
-
-/** Comments out, so a sentence about an import in a header is not read as one. */
-function stripComments(source: string): string {
-  return source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
-}
-
-/**
- * Every static import and re-export of one file, and whether it is TYPE-ONLY — which is the whole
- * question, because a type is erased and costs nothing while a value is bytes.
- */
-export function edgesOf(source: string): Edge[] {
-  const clean = stripComments(source);
-  const edges: Edge[] = [];
-  // `[^;]` on purpose: a clause never contains a semicolon, and without it a side-effect import
-  // (`import "./x.js";`) swallows the next statement's `from` and reads as one long clause.
-  for (const m of clean.matchAll(/\b(?:import|export)\s+([^;]*?)\s+from\s+["']([^"']+)["']/g)) {
-    const clause = m[1]!.trim();
-    const specifier = m[2]!;
-    // `import type { X }` / `export type { X }` — erased whole.
-    if (/^type\b/.test(clause)) {
-      edges.push({ specifier, typeOnly: true });
-      continue;
-    }
-    const braces = /^\{([\s\S]*)\}$/.exec(clause);
-    if (braces) {
-      const members = braces[1]!.split(",").map((s) => s.trim()).filter(Boolean);
-      // `{ type A, type B }` is as erased as `import type` is; one bare member makes it a value.
-      const allTypes = members.length > 0 && members.every((s) => /^type\b/.test(s));
-      edges.push({ specifier, typeOnly: allTypes });
-      continue;
-    }
-    edges.push({ specifier, typeOnly: false });
-  }
-  // A bare `import "x";` is a side effect, and side effects are bytes.
-  for (const m of clean.matchAll(/(?:^|\n)\s*import\s+["']([^"']+)["']\s*;/g)) {
-    edges.push({ specifier: m[1]!, typeOnly: false });
-  }
-  return edges;
-}
 
 interface Walk {
   files: string[];
   bare: Map<string, string[]>;
+}
+
+/**
+ * A specifier as a file on disk.
+ *
+ * Three spellings, because the tree has all three: this app writes `./x.js` (NodeNext), the VENDORED
+ * bloub engine writes `./x` with no extension at all, and a folder means its `index.ts`. A resolver
+ * that only knew the first read the engine as a missing file the day the avatar module started
+ * importing it.
+ */
+function sourceFor(base: string): string {
+  const candidates = [base.replace(/\.js$/, ".ts"), `${base}.ts`, `${base}/index.ts`];
+  return candidates.find((c) => existsSync(c)) ?? candidates[0]!;
 }
 
 /** What a bundler would pull in, following VALUE imports only, from one entry. */
@@ -110,7 +203,7 @@ function walkFrom(entry: string): Walk {
         if (!bare.has(edge.specifier)) bare.set(edge.specifier, trail);
         continue;
       }
-      queue.push({ file: resolve(dirname(file), edge.specifier.replace(/\.js$/, ".ts")), via: trail });
+      queue.push({ file: sourceFor(resolve(dirname(file), edge.specifier)), via: trail });
     }
   }
   return { files: [...seen].map((f) => relative(appRoot, f)), bare };
@@ -124,10 +217,29 @@ describe("the embed core, as a bundler would build it", () => {
     expect(walk.files.length).toBeGreaterThan(20);
     for (const needed of [
       "embed/src/loader.ts",
+      // The one sentence about a pointed element that `systemContext()` builds per turn (2026-09-12).
+      "embed/src/feedback/prompt.ts",
+      // The journey at level 0 (2026-09-12): the ring, the console hook, the rules and the two
+      // renderers, none of which makes a call. `feedback/read.ts` is the two pure element readers the
+      // buffer shares with the pointer's descriptor builder, and is the cheap half of `element.ts`.
+      "embed/src/journey/journey.ts",
+      "embed/src/journey/errors.ts",
+      "embed/src/journey/triggers.ts",
+      "embed/src/journey/render.ts",
+      "embed/src/journey/watch.ts",
+      "embed/src/journey/consent.ts",
+      "embed/src/feedback/read.ts",
       "embed/src/panel/panel.ts",
       "embed/src/crawl/crawler.ts",
       "embed/src/index/site-index.ts",
       "embed/src/tools/index.ts",
+      // The workspace SEAM is level 0 (2026-09-17): whether to fetch `m/overblast.js` at all is a
+      // decision the loader takes from the card, and the sentence a visitor reads when a person takes
+      // the conversation over has to be sayable before any module has loaded.
+      "embed/src/overblast/seam.ts",
+      // Website chat phase 3: the host page's claim, the deep link and the gear reader run at load.
+      "embed/src/visitor/seam.ts",
+      "embed/src/visitor/prefill.ts",
       "src/mini/mini-css.ts",
     ]) {
       expect(walk.files, needed).toContain(needed);
@@ -149,18 +261,29 @@ describe("the embed core, as a bundler would build it", () => {
     for (const lazy of LAZY_ONLY) expect(walk.files, lazy).not.toContain(lazy);
   });
 
-  it("keeps the markdown highlighter out of the panel's path", () => {
-    // `markdown-lite.ts` still imports `lib/highlight.ts` for the APP's renderer, and the panel uses
-    // `renderMarkdownPlain`, which does not — so the bundler drops the 9 KB tokeniser as dead code.
-    // The edge is real, which is why this is asserted at the CALL and not at the import.
-    const panel = readFileSync(resolve(appRoot, "embed/src/panel/panel.ts"), "utf8");
-    expect(panel).toContain("renderMarkdownPlain");
-    expect(panel).not.toMatch(/\brenderMarkdown\(/);
+  it("carries the face a site chose, but never the engine behind one of them", () => {
+    // The pixel face is a string of `<rect>`s and the choice is a plain value, so both are in `e.js`
+    // and a site on the default face makes no extra request at all. The bloub engine is not, and the
+    // seam must reach it only through the module loader.
+    expect(walk.files).toContain("src/avatars/choice.ts");
+    expect(walk.files).toContain("embed/src/panel/avatar-seam.ts");
+    const seam = readFileSync(resolve(appRoot, "embed/src/panel/avatar-seam.ts"), "utf8");
+    expect(seam).toContain("AVATAR_MODULE");
+  });
+
+  it("keeps the markdown renderer out of the core, and the highlighter out of the chat's path", () => {
+    // 2026-10-15: the renderer is `m/chat.js`'s, handed to the panel as it mounts (`ChatHost.markdown`), so
+    // `e.js` carries none of it. The chat module uses `renderMarkdownPlain`, which does not reach the 9 KB
+    // tokeniser, so the bundler drops it as dead code; asserted at the CALL, because the import edge is real.
+    expect(walkFrom(ENTRY).files).not.toContain("src/lib/markdown-lite.ts");
+    const chat = readFileSync(resolve(appRoot, "embed/src/chat/mount.ts"), "utf8");
+    expect(chat).toContain("host.markdown?.(renderMarkdownPlain)");
+    expect(chat).not.toMatch(/\brenderMarkdown\(/);
   });
 
   it("keeps every lazy module behind the one loader in modules.ts", () => {
     const modules = readFileSync(resolve(appRoot, "embed/src/modules.ts"), "utf8");
-    for (const name of ["/m/brain.js", "/m/setup.js", "/m/registry.js"]) {
+    for (const name of ["/m/brain.js", "/m/setup.js", "/m/registry.js", "/m/avatar.js", "/m/feedback.js", "/m/telemetry.js", "/m/overblast.js", "/m/chat.js", "/m/report.js"]) {
       expect(modules, name).toContain(name);
     }
     // The specifier must stay computed, or the bundler resolves it and inlines what it points at.
@@ -171,7 +294,10 @@ describe("the embed core, as a bundler would build it", () => {
 describe("the lazy modules, as their own bundles", () => {
   it("each entry pulls its own half and nothing of the others", () => {
     const brain = walkFrom(resolve(appRoot, "embed/src/entries/brain.ts"));
-    expect(brain.bare.has("@00/agent-runtime")).toBe(true);
+    // The LIGHT subpath and never the index, which re-exports the owned agent's whole tool set
+    // (packages/agent-runtime/src/light.ts; runtime-import-graph.test.ts walks what it reaches).
+    expect(brain.bare.has("@00/agent-runtime/light")).toBe(true);
+    expect(brain.bare.has("@00/agent-runtime")).toBe(false);
     expect(brain.bare.has("@00/agent-models")).toBe(true);
     expect(brain.files).not.toContain("embed/src/panel/setup.ts");
     expect(brain.files).not.toContain("embed/src/registry/client.ts");
@@ -183,7 +309,67 @@ describe("the lazy modules, as their own bundles", () => {
     const registry = walkFrom(resolve(appRoot, "embed/src/entries/registry.ts"));
     expect(registry.files).toContain("embed/src/registry/client.ts");
     expect(registry.files).toContain("embed/src/registry/device.ts");
+    // The lead form rides with the client it posts through, and takes its own copy of the i18n table.
+    expect(registry.files).toContain("embed/src/registry/lead-form.ts");
+    expect(registry.files).toContain("src/i18n/i18n.ts");
+    expect(registry.files).not.toContain("embed/src/panel/panel.ts");
     expect(registry.bare.size).toBe(0);
+
+    const feedback = walkFrom(resolve(appRoot, "embed/src/entries/feedback.ts"));
+    expect(feedback.files).toContain("embed/src/feedback/pick.ts");
+    expect(feedback.files).toContain("embed/src/feedback/element.ts");
+    // Its own copy of the i18n table, like the registry module's: a separate bundle is a separate graph.
+    expect(feedback.files).toContain("src/i18n/i18n.ts");
+    expect(feedback.files).not.toContain("embed/src/panel/panel.ts");
+    expect(feedback.bare.size).toBe(0);
+
+    // The chat's extras draw into the panel through the seam and never import it, the visitor module or
+    // the basket: a price on a card is written small in `chat/cards-model.ts` for exactly that reason.
+    const chat = walkFrom(resolve(appRoot, "embed/src/entries/chat.ts"));
+    expect(chat.files).toContain("embed/src/chat/guide.ts");
+    expect(chat.files).not.toContain("embed/src/panel/panel.ts");
+    expect(chat.files).not.toContain("embed/src/visitor/model.ts");
+    expect(chat.bare.size).toBe(0);
+
+    const telemetry = walkFrom(resolve(appRoot, "embed/src/entries/telemetry.ts"));
+    expect(telemetry.files).toContain("embed/src/journey/telemetry.ts");
+    // The LOOP and nothing else: the signing and the route are `m/registry.js`, which this module takes
+    // as a `TelemetryWire` rather than importing — one key, one signer, one place a body is built.
+    expect(telemetry.files).not.toContain("embed/src/registry/client.ts");
+    expect(telemetry.files).not.toContain("embed/src/panel/panel.ts");
+    expect(telemetry.bare.size).toBe(0);
+
+    const overblast = walkFrom(resolve(appRoot, "embed/src/entries/overblast.ts"));
+    expect(overblast.files).toContain("embed/src/overblast/provider.ts");
+    expect(overblast.files).toContain("embed/src/overblast/transcript.ts");
+    // The PROVIDER and nothing under it: the agent loop is `m/brain.js`, which is already in the
+    // browser by the time a workspace brain is given to one, and two copies of it would be two.
+    expect(overblast.bare.has("@00/agent-models")).toBe(true);
+    expect(overblast.bare.has("@00/agent-runtime")).toBe(false);
+    expect(overblast.files).not.toContain("embed/src/brain-impl.ts");
+    // The device KEY stays in `m/registry.js`: this module is handed one signature at a time.
+    expect(overblast.files).not.toContain("embed/src/registry/device.ts");
+    expect(overblast.files).not.toContain("embed/src/registry/client.ts");
+    expect(overblast.files).not.toContain("embed/src/panel/panel.ts");
+
+    // Problem reports: the page API and the tool, and NOT the device key, which signs in `m/registry.js` beside
+    // the refusal; nor the panel, which it is handed.
+    const report = walkFrom(resolve(appRoot, "embed/src/entries/report.ts"));
+    expect(report.files).toContain("embed/src/report/api.ts");
+    expect(report.files).toContain("embed/src/report/tool.ts");
+    expect(report.files).not.toContain("embed/src/registry/device.ts");
+    expect(report.files).not.toContain("embed/src/registry/client.ts");
+    expect(report.files).not.toContain("embed/src/report/sign.ts");
+    expect(report.files).not.toContain("embed/src/panel/panel.ts");
+    expect(report.bare.size).toBe(0);
+
+    const avatar = walkFrom(resolve(appRoot, "embed/src/entries/avatar.ts"));
+    expect(avatar.files).toContain("src/avatars/bloub/engine/engine.ts");
+    // No framework behind a face: `vite.modules.config.ts` has no Vue plugin, and a runtime would be
+    // ~60 KB on top of the engine it is there to draw.
+    expect(avatar.bare.has("vue")).toBe(false);
+    expect(avatar.files).not.toContain("embed/src/panel/panel.ts");
+    expect(avatar.bare.size).toBe(0);
   });
 });
 

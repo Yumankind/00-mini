@@ -1,11 +1,11 @@
 /**
- * THE SEAM THE BRAIN IS BEHIND — and the reason `e.js` has no agent runtime in it (§5.2.3, §10).
+ * THE SEAM THE BRAIN IS BEHIND — and the reason `e.js` has no agent runtime in it.
  *
  * This file used to BE the brain: it imported `@00/agent-runtime`, `@00/agent-fs` and the local
  * model pair, and every page load of every site running the embed paid for all three. Measured on
  * 2026-09-11, that was the runtime's loop, its prompt text, its context builder, its sessions, its
  * vault and its permissions, plus agent-fs' git-ops, OPFS and node-dir adapters — in a script whose
- * budget is 60 KB gz and whose level-0 job is a site search (§5.2).
+ * budget is 60 KB gz and whose level-0 job is a site search.
  *
  * So the implementation moved to `brain-impl.ts`, which is bundled into `m/brain.js`
  * (`embed/vite.modules.config.ts`) together with the local providers, and THIS file is what stays
@@ -20,6 +20,8 @@
 
 import type { AgentEvent, PermissionDecision, RunResult, Tool } from "@00/agent-runtime";
 import type { ModelProvider } from "@00/agent-models";
+import type { SiteCapabilities, SiteConfig } from "./site-config.js";
+import type { PageBridge } from "./page/bridge.js";
 import { BRAIN_MODULE, loadModule } from "./modules.js";
 import { localAiOffer, type LocalAiOffer } from "./local-ai.js";
 
@@ -29,28 +31,69 @@ export interface LocalPick {
   offer: LocalAiOffer;
 }
 
+/** Wraps one piece of page text as data, under a label of ours. Supplied by the brain, called by the loader. */
+export type DataWrap = (label: string, text: string) => string;
+
 export interface BrainOptions {
   provider: ModelProvider;
+  /** The site tools, ALREADY filtered by the owner's capabilities (`buildSiteTools`). */
   tools: Tool[];
-  /** The site map and the owner's intro, appended verbatim to the light agent's rules (§5.2.2). */
-  systemContext: () => string;
+  /**
+   * What the owner allowed. It reaches the brain as well as the site table because the
+   * RUNTIME has tools of its own — `lightTools()` over the thread folder — and `documents`/`memory`
+   * are about those. Absent ⇒ the defaults, which is documents and memory off.
+   */
+  capabilities?: SiteCapabilities;
+  /**
+   * The live page and the site's special tools, for `page_fill`, which is built in this module
+   * rather than in `e.js` (`tools/page-fill.ts`). Without both there is no `page_fill`, which is what the
+   * PWA and a site whose owner left `tools.fill` off get.
+   */
+  page?: PageBridge;
+  config?: Pick<SiteConfig, "tools">;
+  /**
+   * The site map and the owner's intro, appended to the light agent's rules. Every piece of it
+   * the site's pages wrote (the map, the page's title, the journey, the pointed element) is passed
+   * through `data`, which the brain supplies: `brain-guard.ts` puts it in a DATA block with the brain's
+   * boundary, cleaned (2026-09-28).
+   */
+  systemContext: (data: DataWrap) => string;
   /** The site the embed sits on: the permission scope, per `RuntimeExtensions.origin`. */
   origin: string;
   askPermission(req: { name: string; tier: string; args: Record<string, unknown> }): Promise<PermissionDecision>;
+  /**
+   * The panel's own question in the transcript (`PanelHandle.confirm`), resolving true only on the
+   * visitor's press. The brain asks it for the workspace tools that file something (`create_todo`,
+   * `edit_task`; `overblast/confirm.ts`), which `askPermission` above never answers yes for. Absent ⇒
+   * those tools are refused, never run.
+   */
+  confirm?: (question: string, detail: string) => Promise<boolean>;
   onEvent(event: AgentEvent): void;
 }
 
 export interface Brain {
   readiness(): Promise<{ ready: true } | { ready: false; reason: string; detail?: string }>;
   ask(prompt: string, signal?: AbortSignal): Promise<RunResult>;
+  /**
+   * CARRY ON A TURN A PAGE LOAD CUT (`panel/resume.ts`): one run whose prompt says which page was
+   * opened for which question, with the conversation so far (`recap`), because this brain is new on
+   * this page. The panel draws no visitor line for it; the prompt is in this brain's history all the same.
+   */
+  resume(question: string, path: string, recap: string): Promise<RunResult>;
   abort(): void;
+  /**
+   * Throw away this brain's thread folder and its sessions — "clear memory", reaching the one part
+   * of the device the panel cannot see into (`embed/src/clear.ts`). It aborts first: a turn in
+   * flight would write its session back over the folder that was just emptied.
+   */
+  forget(): Promise<void>;
 }
 
 /** The shape `m/brain.js` exposes. Named here so the dynamic import is typed rather than `any`. */
 export interface BrainModule {
   createBrain(opts: BrainOptions): Brain;
   pickLocalProvider(options: {
-    onProgress?: (line: string) => void;
+    onProgress?: (line: string, part?: number) => void;
   }): Promise<{ provider: ModelProvider; providerId: string; offer: LocalAiOffer } | null>;
 }
 
@@ -95,7 +138,7 @@ export function loadBrainModule(
  */
 export async function loadLocalProvider(
   productHost: string,
-  onProgress?: (line: string) => void,
+  onProgress?: (line: string, part?: number) => void,
 ): Promise<LocalPick | null> {
   if (providerFactory) return { provider: providerFactory(), offer: localAiOffer() };
   const mod = await loadBrainModule(productHost, (message) => onProgress?.(message));

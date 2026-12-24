@@ -254,8 +254,7 @@ export function pullSummary(remoteName: string, branch: string | undefined, onto
  * The runtime's `GitOps`, structurally. Every method answers in prose, because a model reads it.
  *
  * `gitClone`, `gitFetch`, `gitPush` and `gitPull` are the four that leave this computer. They RUN
- * when the host handed `createGitOps` a `remote` (§14: the 00 engine on this same machine, in
- * companion mode, as the smart-HTTP proxy) and REFUSE BY NAME when it did not — an agent that asks
+ * when the host handed `createGitOps` a `remote` and REFUSE BY NAME when it did not — an agent that asks
  * to push must be told why it cannot, in the one sentence that is true, not discover that the method
  * is missing. Their prose is git's own: what moved, to where, and on which branch.
  */

@@ -1,6 +1,4 @@
 /**
- * IS THERE A 00 ENGINE ON THIS COMPUTER? — §14's first question, asked in 1.5 seconds or not at all.
- *
  * The companion is the person's own `00d`, running on this machine, offering the browser the three
  * things a tab cannot have (git over smart-HTTP, a fetch from this network, later a folder and a
  * command). Finding it is a GET to `127.0.0.1:4600`, and everything interesting about that call is a
@@ -30,7 +28,7 @@ export const DEFAULT_COMPANION_BASE = "http://127.0.0.1:4600";
 /** How long a probe may take. A card is worth 1.5 s of someone's attention, and no more. */
 export const COMPANION_PROBE_TIMEOUT_MS = 1500;
 
-/** Under this width, with a coarse pointer, there is no `00d` to find (§14.1: desktop widths only). */
+/** Under this width, with a coarse pointer, there is no `00d` to find. */
 export const DESKTOP_MIN_WIDTH = 900;
 
 /**
@@ -61,10 +59,6 @@ export interface ProbeEnv {
 /**
  * Is this a surface that could have a `00d` on it?
  *
- * The test is the pair §14.1 names — a coarse pointer AND a narrow window — rather than a user-agent
- * string: a touchscreen laptop has a coarse pointer and a wide window and absolutely does have an
- * engine, and a phone in landscape is still a phone. Where `matchMedia` does not exist (node, a
- * worker) the answer is yes, because there is nothing that says otherwise.
  */
 export function isDesktopSurface(env: ProbeEnv = {}): boolean {
   const mm = env.matchMedia ?? (typeof matchMedia === "function" ? matchMedia : undefined);
@@ -84,7 +78,7 @@ export const COMPANION_HEALTH_PATH = "/api/companion/health";
 
 function readHealth(body: unknown): CompanionProbe {
   const row = (body ?? {}) as Record<string, unknown>;
-  // The engine's own spelling is `engineName`/`fingerprint` on the pair reply (§14.1); health is
+  // The engine's own spelling is `engineName`/`fingerprint` on the pair reply; health is
   // read loosely on purpose, because this browser and that engine ship separately and a field that
   // moved must not turn a working companion into "unreachable".
   const engineFp = String(row.engineFp ?? row.fingerprint ?? "");

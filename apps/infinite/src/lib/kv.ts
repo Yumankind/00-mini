@@ -1,13 +1,4 @@
 /**
- * The origin's own key/value store — §3.1's "IndexedDB holds what the engine keeps in
- * `~/Library/Application Support/00`: settings, the vault, permissions, push subscription."
- *
- * WHY IT IS ITS OWN MODULE AND NOT A DEPENDENCY. Three operations over one object store is not worth
- * a library, and it is not worth being private to the runtime bootstrap either: the move receipt of
- * §7 has to survive a reload and therefore has to live exactly where the connection settings live —
- * beside them, in this store, on this origin. Two implementations of "remember this small thing"
- * would drift into two databases and one of them would be the one a person's browser cleared.
- *
  * EVERY FAILURE IS SILENT AND MEANS "NOT REMEMBERED". A private window with storage blocked, a
  * browser that refuses to open a database, a quota that is full: none of those are a reason to stop
  * running the session in front of the person. A read answers `null` and a write does nothing, which
@@ -73,12 +64,24 @@ export const AGENT_ID_KEY = "agentId";
 export const SETTINGS_KEY = "connections";
 export const CREDENTIAL_KEY = "vaultCredentialId";
 export const MOVE_RECEIPT_KEY = "moveReceipt";
-/** The mirror's model catalogue, with the stamp its five-minute freshness is measured from (§12.7). */
+/** The mirror's model catalogue, with the stamp its five-minute freshness is measured from. */
 export const LITERT_CATALOG_KEY = "litertCatalog";
-/** §5.1's public ref, minted offline and never minted twice — it is in the page source of every site. */
 export const REGISTRY_REF_KEY = "agentRef";
-/** What a site's registration turned that ref into: the app id, its status, its origin (§5.3–5.4). */
+/** What a site's registration turned that ref into: the app id, its status, its origin. */
 export const REGISTRY_APP_KEY = "registryApp";
-/** §14's companion grant: which engine on this computer, at which base, and who this browser is to
- *  it. Three strings and no secret — the key itself is a non-extractable CryptoKey in another store. */
+export const INBOX_OPENED_KEY = "inboxOpened";
+export const INBOX_HANDLED_KEY = "inboxHandled";
+export const INBOX_TASKS_KEY = "inboxTasks";
+export const NOTIFICATIONS_KEY = "notifications";
 export const COMPANION_KEY = "companion";
+/** `"auto"` or a language code (src/i18n/languages.ts). What this browser reads the app in. */
+export const LANGUAGE_KEY = "language";
+/**
+ * THE CRASH LATCH (2026-09-12). `{ id, phase, at }`, written before any local model load or download
+ * begins and removed the moment it finishes or is stopped cleanly. It is present at boot only when
+ * the previous visit ended in neither — which, for a model load, means the tab was killed. See
+ * `state/local-crash.ts`; nothing else may write this key.
+ */
+export const LOCAL_LOAD_LATCH_KEY = "localLoadLatch";
+/** `{ [modelId]: number }` — how many times loading that row killed this browser's tab. Two is the end. */
+export const LOCAL_LOAD_CRASHES_KEY = "localLoadCrashes";

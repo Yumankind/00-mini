@@ -2,7 +2,7 @@
  * Provider readiness → the one line the UI shows for it.
  *
  * WHY A MODULE AND NOT AN INLINE TERNARY. The same sentence appears in three places — the boot
- * screen's "Local AI · …" progress line (§4.1), the brain card in Connections (§6.1) and the header
+ * screen's "Local AI · …" progress line, the brain card in Connections and the header
  * chip — and they must never disagree. `readiness()` is also the ONLY thing the contract gives us to
  * distinguish "downloading" from "this browser has no WebGPU", so the mapping from its four reasons
  * to human words is the whole of what the person is told.
@@ -12,7 +12,6 @@ import type { ModelProvider } from "@00/agent-models";
 export type Readiness = Awaited<ReturnType<ModelProvider["readiness"]>>;
 export type ReadyTone = "ok" | "busy" | "warn" | "off";
 
-/** The four peers of §6.1, by the provider ids the contract fixes. */
 export function brainLabel(providerId: string): string {
   if (providerId.startsWith("byok:")) {
     const vendor = providerId.slice(5).trim();
@@ -28,7 +27,6 @@ export function brainLabel(providerId: string): string {
     // The card exists before a vendor is picked, and "byok" is jargon on a screen that has none.
     case "byok":
       return "Your key";
-    // §8.4's brain: the agent on the person's own Mac, named by where it is rather than what it runs.
     case "remote-mac":
     case "remote":
       return "Your Mac";
@@ -91,13 +89,86 @@ export function progressLine(r: Readiness): string | null {
   return total ? `${loaded} of ${total}` : loaded;
 }
 
+/**
+ * IS ANYTHING ACTUALLY HAPPENING FOR THIS BRAIN — bytes arriving, or the runtime compiling them.
+ *
+ * THE BLOCKER THIS ANSWERS (QA 2026-09-11, B1). The composer shows **Stop** instead of **Send**
+ * while a load is in flight, and "in flight" was "`downloadLine` returned a string". It returned one
+ * for a PAUSED download too — a 100 %-downloaded model that is merely not loaded, or a download
+ * somebody stopped at 37 % — so after any context overflow, and after any Stop, the composer showed
+ * Stop with nothing to stop and there was no way back to Send. It survived a reload, because the
+ * paused state does.
+ *
+ * `progress` is set by the provider "while it is actually fetching" and its `phase` says which wait
+ * this is, so the question has a typed answer and needs no timer watching byte counts: absent is
+ * nothing started, `paused` is bytes on disk with nothing moving, and `download`/`load` are the two
+ * that are really running.
+ */
+export function loadIsMoving(readiness: Readiness): boolean {
+  if (readiness.ready || readiness.reason !== "download") return false;
+  const progress = readiness.progress;
+  if (!progress) return false;
+  if (progress.phase === "paused") return false;
+  if (progress.phase === "load") return true;
+  /**
+   * Phase absent or `download` — bytes arriving, UNLESS THEY HAVE ALL ARRIVED. A provider does not
+   * clear `progress` when its last chunk lands, so a finished download stays readable as
+   * "downloading · 100% · 700 of 700 MB" for as long as that instance lives. Seen live on
+   * 2026-09-11 after a context overflow: the bar sat at 100 % and the composer sat on Stop with
+   * nothing to stop, which is B1 wearing the other phase. A download that has reached its own total
+   * is over; what happens next is the compile, and that says `load`.
+   */
+  if (progress.totalBytes !== undefined && progress.loadedBytes >= progress.totalBytes) return false;
+  return !(progress.percent !== undefined && progress.percent >= 100);
+}
+
+/**
+ * ARE THE WEIGHTS ON THIS DEVICE — a different question from "can this brain answer" (2026-09-13).
+ *
+ * The picker's "on this device" tick and its "Remove from this device" action both ask THIS, and
+ * until today they asked `readiness.ready` instead, which is right for the two runtimes that answer
+ * `ready: true` from Cache Storage (LiteRT and ONNX both do) and wrong for web-llm, which cannot:
+ * its engine has to be built before it can say yes, so a person who had already downloaded 700 MB
+ * saw no tick and was offered no way to get the disk back. `WebLLMProvider` now reports the bytes as
+ * a PAUSED 100 % (see its `probeCache`), which is the shape the rest of this module already reads as
+ * "downloaded, not loaded yet" — so this is that reading, named once, for both callers.
+ */
+export function bytesOnDevice(r: Readiness): boolean {
+  if (r.ready) return true;
+  if (r.reason !== "download") return false;
+  if (r.progress?.phase !== "paused") return false;
+  const pct = downloadPercent(r);
+  return pct !== null && pct >= 100;
+}
+
 /** The tail of the status line: what this provider needs before it can answer. */
 export function readinessPhrase(r: Readiness): string {
   if (r.ready) return "ready";
   switch (r.reason) {
+    /**
+     * FOUR STATES, NOT ONE WORD (QA 2026-09-11, G4).
+     *
+     * `download` is the reason a local brain gives for every "the weights are not in this browser",
+     * and the card said "downloading" for all of them — before a row had been chosen, before a byte
+     * had moved, and after a Stop at 37 % while the chip below it correctly said paused. Three lies
+     * from one card, and the chip was honest each time because it reads `progress.phase`. So this
+     * reads it too, and the two surfaces cannot disagree again.
+     *
+     * `progress` is, by the contract, "set while the provider is actually fetching" — so its ABSENCE
+     * is the answer to "is anything moving", not a reason to guess. A percentage in the free-form
+     * `detail` is still an explicit claim of progress (the pre-2026-09-10 providers had nowhere else
+     * to put one) and keeps its sentence; a `detail` with no number in it is not a claim at all.
+     */
     case "download": {
       const pct = downloadPercent(r);
-      return pct === null ? "downloading" : `downloading ${pct}%`;
+      if (r.progress?.phase === "load") return "loading into the GPU";
+      if (loadIsMoving(r)) return pct === null ? "downloading" : `downloading ${pct}%`;
+      // No typed progress at all: only a percentage a pre-2026-09-10 provider put in `detail` can
+      // still say that something is happening, and without one nothing is.
+      if (!r.progress) return pct === null ? "not downloaded yet" : `downloading ${pct}%`;
+      // Bytes on disk and nothing moving — stopped part-way, or all here and not yet compiled.
+      if (pct !== null && pct >= 100) return "downloaded, not loaded yet";
+      return pct === null ? "paused — resumes with your next message" : `paused at ${pct}%`;
     }
     case "unsupported":
       return "unsupported here";
@@ -110,7 +181,6 @@ export function readinessPhrase(r: Readiness): string {
   }
 }
 
-/** `Local AI · downloading 42%` — the exact shape §4.1 asks the boot screen to show. */
 export function statusLine(providerId: string, r: Readiness): string {
   return `${brainLabel(providerId)} · ${readinessPhrase(r)}`;
 }

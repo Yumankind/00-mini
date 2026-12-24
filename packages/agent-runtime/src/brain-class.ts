@@ -1,37 +1,5 @@
 /**
- * WHICH BRAIN THIS CALL WANTS — §6 of docs/HANDOFF-infinite-agent.md, made into one function.
- *
- * §6 says the router picks "by request class: small local for search, edits and navigation; the
- * strongest available for planning and code". Until now `auto` meant "the first ready provider",
- * and the gap was honest but real (finding 5). The thing that was missing was never the router: it
- * was a per-call class, and the reason nobody wrote one is that "is this prompt about code?" is not
- * answerable from a string. So this file does not try. It classifies the SHAPE OF THE CALL, which
- * the loop knows exactly, and every input is a fact rather than a guess.
- *
  * THE RULE, in the order it is applied — the first line that matches wins:
- *
- *   1. LIGHT AND LIGHT-HANDED → small. Trust is `light` and every registered tool only reads,
- *      searches or navigates (the allowlist below). This is the embedded agent of §5, whose whole
- *      level-0 shape is a small local model answering questions about a website, and it is a
- *      WHOLE-EXCHANGE rule rather than a per-call one: the turns that follow a `site_search` are
- *      still the same small exchange, and promoting them would put a stranger's page questions on
- *      the owner's strongest brain. The light agent cannot write, cannot shell out and cannot reach
- *      another conversation, so there is nothing here for a stronger brain to do.
- *   2. AFTER AN OBSERVATION → strong. Any call that follows a tool result is the model planning over
- *      what came back — reading a file it just listed, deciding what the grep means, writing the
- *      code. That is the half of the loop §6 names as the strong one, and it is where the small
- *      brains actually fall over: an 0.6B model summarises an observation, it does not plan on one.
- *   3. THE FIRST CALL → strong when tools are registered at all, or when the prompt is longer than
- *      `SHORT_PROMPT_CHARS`. Tools present means the answer may be an action, and choosing an action
- *      is planning; a long prompt is a person describing a task rather than asking a question. With
- *      neither — no tools, a short prompt — it is the level-0 Q&A shape, and that is `small`.
- *   4. ANYTHING ELSE → strong. A continued turn that did not follow a tool result is not a Q&A, and
- *      the loop never produces one today; the line exists so this function is total.
- *
- * WHERE IT ERRS, deliberately: towards `strong`. A class is a PREFERENCE, not a cap — the picker
- * falls back to whatever is ready — so the cost of guessing `strong` for a question is one answer
- * from a bigger model, and the cost of guessing `small` for a plan is an agent that cannot do the
- * job it was asked for. `RunOptions.brain` overrides all of it in both directions.
  *
  * Pure: same context in, same class out, no clock, no I/O, nothing remembered between calls.
  */
@@ -48,10 +16,8 @@ import type { ModelClass } from "@00/agent-models";
 export const SHORT_PROMPT_CHARS = 280;
 
 /**
- * Tools that only READ, SEARCH or NAVIGATE — the ones §6 names as small work.
- *
  * The first five are `LIGHT_TOOL_NAMES` from tools.ts, this package's security-critical allowlist.
- * The rest are the embed's site and page tools (§5.2.2), which live in `apps/infinite/embed` and so
+ * The rest are the embed's site and page tools, which live in `apps/infinite/embed` and so
  * cannot be imported here; they are listed by name because the contract lists them by name, and
  * because the alternative — a prefix match on `site_`/`page_` — would silently admit whatever the
  * embed adds next. `send_to_owner` is deliberately absent: it is the one tool in that table that

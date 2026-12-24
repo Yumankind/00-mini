@@ -1,15 +1,12 @@
 <script setup lang="ts">
-/**
- * The first visit, §4.1 — and the honest part of it: the four lines are what is actually happening,
- * in the order the plan promises, and the last one is the local brain's own `readiness()` rather than
- * a spinner that means nothing. The sentence under them is the promise itself, because this is the
- * one screen where it can be checked: nothing here talks to a server except the app shell.
- */
 import { computed } from "vue";
-import PixelFace from "./PixelFace.vue";
+import AgentFace from "./AgentFace.vue";
 import TablerIcon from "./TablerIcon.vue";
+import { useT } from "../i18n/vue.js";
 import { stepLine } from "../lib/boot-steps.js";
 import { bootError, bootSteps, progress } from "../state/agent.js";
+
+const { t } = useT();
 
 const pct = computed(() => Math.round(progress.value * 100));
 </script>
@@ -18,10 +15,10 @@ const pct = computed(() => Math.round(progress.value * 100));
   <div class="h-full flex items-center justify-center px-6">
     <div class="w-full max-w-sm">
       <div class="flex items-center gap-3 mb-8">
-        <PixelFace :size="44" self-animate glow />
+        <AgentFace :size="44" self-animate glow paper="var(--color-void)" />
         <div>
           <div class="text-[16px] font-semibold tracking-tight">00 Mini</div>
-          <div class="text-[12px] text-[var(--color-ink-dim)]">An AI agent you do not install.</div>
+          <div class="text-[12px] text-[var(--color-ink-dim)]">{{ t("An AI agent you do not install.") }}</div>
         </div>
       </div>
 
@@ -63,8 +60,7 @@ const pct = computed(() => Math.round(progress.value * 100));
         {{ bootError }}
       </p>
       <p v-else class="text-[11px] text-[var(--color-ink-dim)] leading-relaxed">
-        Nothing here reaches a server except this page and, if you ask for it, the model weights. Your
-        agent, its files and its memory stay in this browser.
+        {{ t("Nothing here reaches a server except this page and, if you ask for it, the model weights. Your agent, its files and its memory stay in this browser.") }}
       </p>
     </div>
   </div>

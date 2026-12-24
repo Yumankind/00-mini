@@ -1,5 +1,5 @@
 /**
- * The panel with no model behind it (§5.2.3).
+ * The panel with no model behind it.
  *
  * WHY a rule-based helper and not "please load a model": without a brain the embed is still a site
  * search that can point at things, and that is genuinely useful — instant, offline, and the same
@@ -11,6 +11,7 @@
  */
 
 import { tokens } from "../index/bm25.js";
+import { t } from "../../../src/i18n/i18n.js";
 
 export type Intent = "where" | "open" | "how" | "search";
 
@@ -27,6 +28,16 @@ export interface Plan {
   /** The one line shown while the plan runs. */
   status: string;
 }
+
+/**
+ * What the panel says when the owner turned `search` off.
+ *
+ * WHY IT IS SAID RATHER THAN HIDDEN AWAY: with no brain and no index the panel has nothing to
+ * answer with, and a composer that swallows a question is worse than one that is not there. So the
+ * launcher still opens, the intro line the owner wrote is still shown, and this is the one line
+ * under it — the owner's decision, in the visitor's words, with nobody blamed for a bug.
+ */
+export const SEARCH_OFF_LINE = "This site's owner turned off searching, so I cannot look things up here.";
 
 const WHERE = /^\s*(where\s+(is|are|can\s+i|do\s+i)|find|show\s+me\s+where)\b/i;
 const OPEN = /^\s*(open|go\s+to|take\s+me\s+to|show\s+me)\b/i;
@@ -47,7 +58,7 @@ export function planNoBrainReply(query: string): Plan {
   const subject = subjectOf(query) || query.trim();
 
   if (WHERE.test(query)) {
-    // "where is X" → find the passage, then POINT at the control that matches (§5.2.2's example).
+    // "where is X" → find the passage, then POINT at the control that matches.
     return {
       intent: "where",
       subject,
@@ -55,7 +66,7 @@ export function planNoBrainReply(query: string): Plan {
         { tool: "site_search", args: { query: subject, k: 3 } },
         { tool: "page_highlight", args: { target: subject, note: subject } },
       ],
-      status: `looking for ${subject}…`,
+      status: t("looking for {subject}…", { subject }),
     };
   }
 
@@ -67,7 +78,7 @@ export function planNoBrainReply(query: string): Plan {
         { tool: "site_search", args: { query: subject, k: 3 } },
         { tool: "page_open", args: { url: "" } },
       ],
-      status: `finding the ${subject} page…`,
+      status: t("finding the {subject} page…", { subject }),
     };
   }
 
@@ -80,7 +91,7 @@ export function planNoBrainReply(query: string): Plan {
         { tool: "site_search", args: { query: subject, k: 5 } },
         { tool: "site_crawl", args: { hint: subject } },
       ],
-      status: `looking through the ${topicOf(subject)} pages…`,
+      status: t("looking through the {topic} pages…", { topic: topicOf(subject) }),
     };
   }
 
@@ -88,7 +99,7 @@ export function planNoBrainReply(query: string): Plan {
     intent: "search",
     subject,
     steps: [{ tool: "site_search", args: { query: subject, k: 5 } }],
-    status: "searching this site…",
+    status: t("searching this site…"),
   };
 }
 

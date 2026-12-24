@@ -12,7 +12,7 @@
  * So the selection goes in as text, at the TOP of the message, in a fence with a name. That is
  * honest in three ways a hidden channel would not be: the person can see in the transcript exactly
  * what the agent was told, a session reopened later still carries it, and a local brain with no
- * function calling (every local brain today — see §6 finding 1) reads it as well as a strong one.
+ * function calling reads it as well as a strong one.
  *
  * WHAT IT DELIBERATELY DOES NOT SEND. The whole page, the whole stylesheet, or a screenshot. The
  * element, its selector, its accessible name, a trimmed `outerHTML`, its box, six computed styles and
@@ -66,4 +66,75 @@ export function withSelection(prompt: string, pick: PickedElement | null): strin
   if (!pick) return prompt;
   const text = prompt.trim();
   return text ? `${selectionBlock(pick)}\n\n${text}` : selectionBlock(pick);
+}
+
+// ── THE SAME ROAD FOR A FILE, AND FOR TEXT SELECTED INSIDE ONE ──────────────────────────────────
+//
+// The file viewer (`components/FileViewer.vue`) has a composer anchored to its bottom edge, and a
+// message sent from there is ABOUT the document on screen. That is the identical problem the element
+// picker had, so it takes the identical road for the identical reasons — a named fence at the top of
+// the prompt, visible in the transcript, readable by a local brain with no tool calling — and not a
+// second mechanism with its own bugs.
+//
+// WHAT IT SENDS, AND WHAT IT DOES NOT. The path always; the SELECTED text when there is a selection,
+// and never the whole file. A person who selects one paragraph of a long document and asks to shorten
+// it means that paragraph, and pasting forty kilobytes of context in around it both buries the
+// instruction and overflows the brain this app is built for. The agent has a `read` tool and the path;
+// if it needs the rest it can go and get the rest, which is the honest division of labour.
+
+/** The fence tag for a document the person is looking at. */
+export const FILE_FENCE = "00-file-context";
+
+/** The line under the anchored composer that says what will be sent. */
+export const FILE_NOTE = "Sent with your next message: the file's path, and the text you selected.";
+
+/** What the viewer hands over: the path, and the selection when there is one. */
+export interface FileContext {
+  path: string;
+  /** The person's selection, verbatim. Empty or absent = they selected nothing. */
+  text?: string;
+  /** `[first, last]`, 1-based, when the viewer could work out where in the file the selection was. */
+  lines?: [number, number] | null;
+  /** How many lines the whole file has, so "3–7" has something to be out of. */
+  total?: number | null;
+}
+
+/** `3–7 of 40`, `3 of 40`, or an empty string when the viewer could not place the selection. */
+export function lineRangeLabel(lines: [number, number] | null | undefined, total?: number | null): string {
+  if (!lines) return "";
+  const [from, to] = lines;
+  const span = from === to ? `${from}` : `${from}–${to}`;
+  return total ? `${span} of ${total}` : span;
+}
+
+/**
+ * The block, on its own — what the chip's tooltip shows and what `withFileContext` prepends.
+ *
+ * The `note:` line is not decoration. Without it a brain reading a fenced paragraph at the top of a
+ * message has to GUESS whether it is the whole file, a quote, or something to rewrite; saying "this
+ * is the part the person selected, the file has more" is two dozen tokens that remove the guess.
+ */
+export function textSelectionBlock(context: FileContext): string {
+  const selected = (context.text ?? "").trim();
+  const range = lineRangeLabel(context.lines, context.total);
+  const head = [
+    line("file:", context.path),
+    line("lines:", selected ? range : ""),
+    line(
+      "note:",
+      selected
+        ? "the text below is what the person SELECTED in this file, not the whole file"
+        : "the person is looking at this file",
+    ),
+  ].filter((l): l is string => l !== null);
+  const body = selected ? `\nselection:\n${selected}` : "";
+  return ["```" + FILE_FENCE, head.join("\n") + body, "```"].join("\n");
+}
+
+/** The message the runtime gets: the block first, the person's words last — `withSelection` says why. */
+export function withFileContext(prompt: string, context: FileContext | null): string {
+  if (!context) return prompt;
+  const text = prompt.trim();
+  const block = textSelectionBlock(context);
+  return text ? `${block}\n\n${text}` : block;
 }

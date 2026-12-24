@@ -1,15 +1,13 @@
 /**
- * Receive live — docs/HANDOFF-infinite-agent.md §7.1, the other end of send.ts.
- *
  * WHY THE REPLACE QUESTION IS ASKED HERE AND NOT EARLIER. This browser may already hold an agent
- * (the PWA scaffolds one on first visit, §4.1), and importing over it is destructive in the way the
+ *, and importing over it is destructive in the way the
  * Mac's import door treats as a decision rather than a flag: the agent that is here becomes the one
  * in the bundle, memory and sessions included. The question is therefore asked at the last moment,
  * when the bytes have arrived and their digest has been proven — so the person is answering "replace
  * this agent with THAT one", not "would you maybe replace something later".
  *
  * WHY THE ACK IS SENT AFTER THE IMPORT AND NOT BEFORE. It is the far side's licence to lock its own
- * copy (§7's one live residence). An ack sent on arrival would lock the sender while this device was
+ * copy. An ack sent on arrival would lock the sender while this device was
  * still deciding whether it could write the files at all.
  *
  * The code the person typed is used twice: to join the room, and — with the room's salt — to derive

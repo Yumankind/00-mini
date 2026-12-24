@@ -2,13 +2,13 @@
   "name": "@00/infinite",
   "version": "0.0.1",
   "private": true,
-  "description": "Infinite Agent: the owned agent's PWA (Vue 3) and the embed loader (no framework). See docs/HANDOFF-infinite-agent.md.",
+  "description": "Infinite Agent: the owned agent's PWA (Vue 3) and the embed loader (no framework).",
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vite build && vite build --config vite.embed.config.ts && vite build --config embed/vite.modules.config.ts",
+    "build": "vite build && vite build --config vite.embed.config.ts && vite build --config vite.monitor.config.ts && vite build --config embed/vite.modules.config.ts && node ../../scripts/check-embed-bundle.mjs",
     "build:app": "vite build",
-    "build:embed": "vite build --config vite.embed.config.ts && vite build --config embed/vite.modules.config.ts",
+    "build:embed": "vite build --config vite.embed.config.ts && vite build --config vite.monitor.config.ts && vite build --config embed/vite.modules.config.ts && node ../../scripts/check-embed-bundle.mjs",
     "preview": "vite preview",
     "typecheck": "vue-tsc --noEmit",
     "test": "vitest run"

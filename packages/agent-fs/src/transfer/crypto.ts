@@ -1,6 +1,4 @@
 /**
- * The key of a live transfer — docs/HANDOFF-infinite-agent.md §7.1.
- *
  * WHY THIS KEY IS THE WHOLE PROTECTION. The bytes go over a Cloudflare Realtime DataChannel, and
  * **DTLS ends at the SFU**: the edge terminates the transport encryption, forwards the payload to the
  * other peer, and could read every byte in between. That is not a flaw of the SFU, it is what an SFU
@@ -21,11 +19,6 @@
  * before any agent moves. It is the SAS of every pairing protocol, sized so it can be read across a
  * desk.
  *
- * THE HONEST CAVEAT, stated where the key is made: in §7.1's shape the ROOM SERVICE mints the code
- * and the salt, so a dishonest room service knows both and could derive this key. The transfer is
- * therefore protected against the SFU, the network and every other peer — but not against the room
- * service itself. Closing that needs the code to be minted on the sending device and the room to be
- * indexed by its hash; the wire here does not change when it is.
  */
 
 import { detach } from "../bytes.js";
@@ -37,7 +30,6 @@ export const CONFIRM_INFO = "00/infinite/transfer/1/confirmation";
 
 /** Crockford-ish: no 0/O, no 1/I/L, so a person reading it aloud cannot produce a different string. */
 export const CONFIRM_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
-/** Four characters of a 32-symbol alphabet: 20 bits, which is the SAS size of §7.1. */
 export const CONFIRM_LENGTH = 4;
 
 export interface TransferKeys {
@@ -114,7 +106,6 @@ export async function deriveTransferKeys(code: string, salt: Uint8Array | string
   return { secret: toBase64Url(secret), confirmation: confirmationOf(confirm) };
 }
 
-/** Lowercase hex SHA-256 of the encrypted bundle — the digest of §7.1's "and a final sha256". */
 export async function sha256Hex(bytes: Uint8Array): Promise<string> {
   const digest = new Uint8Array(await subtle().digest("SHA-256", detach(bytes)));
   let out = "";

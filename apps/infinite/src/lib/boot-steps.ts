@@ -1,12 +1,3 @@
-/**
- * The first-visit progress lines — docs/HANDOFF-infinite-agent.md §4.1.
- *
- * WHY THE STEPS ARE DATA. §4.1 is a timeline with four honest milestones (shell, workspace, runtime,
- * local AI) and a promise attached: nothing above talks to our servers except the app shell and the
- * model weights. Making the steps a list rather than four booleans in a component is what lets the
- * boot screen show the SAME words on a cold first visit and on a warm reload, and what lets a step
- * fail visibly — an unsupported WebGPU is a normal outcome, not an error screen.
- */
 
 export type StepId = "shell" | "workspace" | "runtime" | "local-ai";
 export type StepState = "pending" | "active" | "done" | "failed";
@@ -48,11 +39,6 @@ export function bootProgress(steps: BootStep[]): number {
   return settled / steps.length;
 }
 
-/**
- * The shell opens when the first three are settled. Waiting for the local brain would mean staring at
- * a spinner for a 300 MB download on a first visit, and §4.1 explicitly says retrieval works with no
- * model at all.
- */
 export function shellReady(steps: BootStep[]): boolean {
   const blocking: StepId[] = ["shell", "workspace", "runtime"];
   return blocking.every((id) => {

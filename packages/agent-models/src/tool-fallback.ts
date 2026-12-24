@@ -113,6 +113,17 @@ function jsonSpans(text: string): { start: number; end: number }[] {
   let escaped = false;
   for (let i = 0; i < text.length; i++) {
     const ch = text[i];
+    // OUTSIDE AN OBJECT, A QUOTE IS PROSE. Gemma 4 E4B (2026-09-17) closes the sentence before every
+    // call with a stray quote (`First, I'll write to USER.md."` and then the object on the next
+    // line); a scanner that opened a string on that quote swallowed the whole call, the person read
+    // raw JSON in the bubble, and nothing ran. Strings are tracked only once a brace has opened.
+    if (depth === 0) {
+      if (ch === "{") {
+        start = i;
+        depth = 1;
+      }
+      continue;
+    }
     if (inString) {
       if (escaped) escaped = false;
       else if (ch === "\\") escaped = true;
@@ -120,10 +131,8 @@ function jsonSpans(text: string): { start: number; end: number }[] {
       continue;
     }
     if (ch === '"') inString = true;
-    else if (ch === "{") {
-      if (depth === 0) start = i;
-      depth++;
-    } else if (ch === "}") {
+    else if (ch === "{") depth++;
+    else if (ch === "}") {
       depth--;
       if (depth === 0 && start !== -1) {
         spans.push({ start, end: i + 1 });
@@ -168,6 +177,60 @@ function stableJson(value: unknown): string {
     return `{${Object.keys(rec).sort().map((k) => `${JSON.stringify(k)}:${stableJson(rec[k])}`).join(",")}}`;
   }
   return JSON.stringify(value) ?? "null";
+}
+
+/**
+ * THE NATIVE PARSER: calls the model wrote because ITS OWN TEMPLATE told it to (2026-09-17).
+ *
+ * WHY IT LIVES IN THE FALLBACK'S MODULE. It is the opposite of a fallback, and it still belongs
+ * beside one: it shares `toCall` and the string-aware brace scanner, and a second copy of either is a
+ * second place for a quoted `}` to end an object early. The difference is what it will accept. The
+ * fallback takes JSON from anywhere in the answer, because a small model that was TOLD about tools in
+ * prose writes them anywhere; this takes only what is inside a `<tool_call>` tag, because a model
+ * whose template declared the tools was shown exactly that shape and anything else in the answer is
+ * the answer.
+ *
+ * THE SHAPE, out of `onnx-community/granite-4.0-1b-ONNX-web`'s own `chat_template.jinja`:
+ *
+ *     <tool_call>
+ *     {"name": "write", "arguments": {"path": "AGENT.md", "content": "…"}}
+ *     </tool_call>
+ *
+ * A CLOSING TAG THAT NEVER CAME IS STILL A CALL. `max_new_tokens` cuts an answer wherever it lands,
+ * and a call whose JSON is complete but whose `</tool_call>` was never reached is a decision the
+ * model made. So the scan takes the text after each opening tag up to the closing one OR to the end,
+ * and the JSON scanner decides whether there is a whole object in it.
+ *
+ * `text` comes back with the tags and their contents removed, so a model that explained itself and
+ * then called a tool does not have the call read twice, once as prose and once as an action.
+ */
+export function parseTaggedToolCalls(raw: string): { text: string; calls: ToolCall[] } {
+  const calls: ToolCall[] = [];
+  const seen = new Set<string>();
+  // `[\s\S]*?` up to a closing tag, or everything that is left when there is none.
+  const out = raw.replace(/<tool_call>([\s\S]*?)(?:<\/tool_call>|$)/gi, (match, inner: string) => {
+    const spans = jsonSpans(inner);
+    let took = false;
+    for (const span of spans) {
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(inner.slice(span.start, span.end));
+      } catch {
+        continue;
+      }
+      const call = toCall(parsed, calls.length);
+      if (!call) continue;
+      took = true;
+      const key = `${call.name}:${stableJson(call.arguments)}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      calls.push(call);
+    }
+    // Nothing parseable inside the tag: leave the text exactly as it was rather than swallowing a
+    // sentence that merely mentioned the tag.
+    return took ? "\n" : match;
+  });
+  return { text: out.replace(/\n{3,}/g, "\n\n").trim(), calls };
 }
 
 export function parseFallbackToolCalls(raw: string): { text: string; calls: ToolCall[] } {

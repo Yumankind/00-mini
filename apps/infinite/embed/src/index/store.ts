@@ -1,5 +1,5 @@
 /**
- * Where the index lives: IndexedDB in the visitor's browser, keyed by `origin + ref` (§5.2.1).
+ * Where the index lives: IndexedDB in the visitor's browser, keyed by `origin + ref`.
  *
  * WHY an interface with two implementations: the storage rules — what is written, what is refused,
  * what is deleted on a logout — are the part that must be provable, and they are provable only in a

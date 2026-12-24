@@ -1,4 +1,4 @@
-// THE ROAD OUT OF THE TAB, PINNED AT THE PLUMBING (§14 of docs/HANDOFF-infinite-agent.md).
+// THE ROAD OUT OF THE TAB, PINNED AT THE PLUMBING.
 //
 // What a test in this package CAN prove about remote git is the wiring: that the four operations
 // reach the injected http client at all, that every smart-HTTP call is rewritten onto the caller's

@@ -57,7 +57,7 @@ function installFakeRelay(): void {
     if (href.endsWith("/api/engines")) {
       return json({
         engines: [
-          { engineFp: MAC_SESSION, label: "Bruno's Mac", deviceKey: mac.publicKeyB64u, agents: [{ agentId: "a-1", displayName: "Zero" }] },
+          { engineFp: MAC_SESSION, label: "Sam's Mac", deviceKey: mac.publicKeyB64u, agents: [{ agentId: "a-1", displayName: "Zero" }] },
         ],
         hubs: [],
       });
@@ -115,7 +115,7 @@ beforeEach(async () => {
 
 afterEach(() => restoreIdb());
 
-describe("driving the Mac from here (§8.4)", () => {
+describe("driving the Mac from here", () => {
   it("mints a key, enrols it, and lists what the account can reach", async () => {
     await connectAsClient("This browser");
     expect(macProblem.value).toBeNull();
@@ -178,7 +178,7 @@ describe("driving the Mac from here (§8.4)", () => {
   });
 });
 
-describe("letting the phone reach this agent (§8.5)", () => {
+describe("letting the phone reach this agent", () => {
   it("publishes a hub, enrols a session key and offers the enrolled phones", async () => {
     await startAnswering();
     expect(macAnswering.value).toBe(true);

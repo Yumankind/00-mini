@@ -52,7 +52,7 @@ async function build(
 const NOTHING_TO_DROP: Record<string, string> = {
   "workspace/AGENTS.md": "Answer briefly.",
   "workspace/IDENTITY.md": "Name: Ada",
-  "workspace/USER.md": "Works for Bruno.",
+  "workspace/USER.md": "Works for Sam.",
   "workspace/SOUL.md": "Dry, precise.",
   "workspace/MEMORY.md": "# MEMORY\n- one note",
   "workspace/notes.txt": "loose file, no children to list",
@@ -145,6 +145,20 @@ describe("the system prompt fits the model's context, or gives something up", ()
     expect(remote.trims).toEqual([]);
   });
 
+  it("4. …and the Mini's runtime section keeps its four facts and gives up the detail", async () => {
+    const browser = await build(NOTHING_TO_DROP, { shell: "browser" });
+    expect(browser.trims[0]?.dropped).toEqual(["shell-examples"]);
+    // What a 2B brain with a 4096-token window must still be told.
+    expect(browser.text).toContain("# This runtime");
+    expect(browser.text).toContain("`which NAME`");
+    expect(browser.text).toContain("`node file.js`");
+    expect(browser.text).toContain("for this tab only");
+    // What goes first.
+    expect(browser.text).not.toContain("No subshells");
+    expect(browser.text).not.toContain("`whoami` is `agent`");
+    expect(browser.text).not.toContain("`bundle <entry>");
+  });
+
   it("5. cuts USER.md and SOUL.md to their heads, and never touches IDENTITY.md or AGENTS.md", async () => {
     const seed = {
       ...NOTHING_TO_DROP,
@@ -171,7 +185,7 @@ describe("the system prompt fits the model's context, or gives something up", ()
     const full = await build(seed, REMOTE_SHELL, null);
     const { text, trims } = await build(seed, REMOTE_SHELL);
     expect(trims[0]?.dropped).toEqual(["onboarding"]);
-    expect(text).toContain("FIRST-RUN SETUP");
+    expect(text).toContain("First-run setup");
     expect(text).toContain("finish_onboarding");
     // Three lines, not the script: the numbered steps are what went.
     expect(text).not.toContain("1. Read BOOTSTRAP.md");

@@ -1,8 +1,5 @@
 /**
- * THE THIRD LOCAL BRAIN — Transformers.js on ONNX Runtime Web, and the only one that SEES (§6.1).
- *
- * WHY A THIRD LOCAL PROVIDER, when there are already two. Bruno asked for Gemma 4 E2B with pictures
- * in the tab, and the two runtimes we had cannot both give him that:
+ * THE THIRD LOCAL BRAIN — Transformers.js on ONNX Runtime Web, and the only one that SEES.
  *
  *   · LiteRT's Gemma 4 web builds are TEXT ONLY — the `litert-community` cards say so, and
  *     `LITERT_CATALOG`'s Gemma 4 rows carry no `vision` flag because of it. LiteRT's vision rows are
@@ -33,14 +30,13 @@
  *    at build time (apps/infinite/vite.config.ts, `ortWasm()`), so a local brain still loads on a
  *    plane. A jsdelivr default would be a local brain that stops working when the network does.
  *
- * 3. THE DOWNLOAD DOES NOT RESUME, AND NOTHING HERE CAN MAKE IT. In a browser `loadResourceFile`
- *    reads each file with `readResponse` into ONE `Uint8Array` and then puts it in Cache Storage;
- *    there is no `Range` header and no part file anywhere in the package. `LiteRtProvider`'s
- *    part-wise resumable download cannot be lent to it, because the fetching happens inside the
- *    library. Two consequences, both stated rather than hidden: the row's `note` says the download
- *    starts over if it is interrupted, and the biggest single buffer this path allocates is the
- *    1.52 GB decoder data file — under Chrome's ArrayBuffer ceiling, but the same class of
- *    allocation that failed at 3 GB on 2026-09-11 and the reason the row is desktop-only.
+ * 7. THE PEAK THIS RUNTIME NEEDS IS ABOUT TWICE THE WEIGHTS — `ONNX_PEAK_MULTIPLIER`. Creating a
+ *    session means the `.onnx_data` blob read out of Cache Storage as a JS `ArrayBuffer` AND ONNX
+ *    Runtime Web's own copy of it: the wasm heap's, plus the WebGPU buffers it uploads, and the JS
+ *    buffer is only collectable after the session exists. Two of the file is the honest floor for
+ *    that moment, and it is a FLOOR — the KV cache and the activations are on top. A phone tab is
+ *    killed well below it, so the number is a gate rather than a note; see
+ *    `apps/infinite/src/lib/device-memory.ts`, which reads this constant.
  *
  * 4. PROGRESS IS AGGREGATED FOR US, AGAINST A DENOMINATOR THAT GROWS. `DefaultProgressCallback` in
  *    `src/utils/core.js` emits `progress_total` with `loaded`/`total` summed over the files that have
@@ -55,13 +51,16 @@
  *    (171 MB of the 3.40 GB) even though nothing sends audio yet — `audio: true` on the row records
  *    that the capability is paid for and unused, and `ChatMessage` has no audio part to send it.
  *
- * 6. TOOL CALLS TAKE THE PROMPT FALLBACK, DELIBERATELY. The repo's `chat_template.jinja` DOES have a
- *    native function-calling path (`format_function_declaration`, `declaration:` blocks), so unlike
- *    LiteRT this is a choice and not an absence: its output is a bespoke `<|"|>`-quoted syntax that
- *    would need its own parser, while `parseFallbackToolCalls` is the mechanism both other local
- *    brains already use and the one the runtime's tests cover. `TRANSFORMERS_NATIVE_TOOLS` is the
- *    constant that says the road exists and is not taken, so the day someone takes it the test that
- *    pins it says so rather than the behaviour drifting.
+ * 6. TOOL CALLS ARE PER ROW NOW, AND THE ROW SAYS WHICH ROAD (rewritten 2026-09-17).
+ *
+ *    IBM Granite 4.0 is the road that exists in a browser today. Its `chat_template.jinja` takes a
+ *    `tools` list, declares each one inside `<tools></tools>` in the system turn, and asks for a call
+ *    back as `<tool_call>{"name": …, "arguments": …}</tool_call>`; `apply_chat_template` in the
+ *    installed library forwards `tools` straight into the template (`tokenization_utils.js`), and
+ *    `parseTaggedToolCalls` reads the answer. So a row that says `tools: "native"` gets the model's
+ *    own declarations and its own syntax, and every other row keeps the fallback exactly as it was.
+ *    `TRANSFORMERS_NATIVE_TOOLS` is now what a row that says NOTHING gets, which is still the
+ *    fallback, and `usesFallbackTools` answers per provider instance rather than per module.
  */
 
 import { ProviderError, providerErrorFromThrow, throwIfAborted } from "./errors.js";
@@ -71,8 +70,8 @@ import { mapFinishReason } from "./openai-compatible.js";
 import type { FetchLike, Readiness } from "./openai-compatible.js";
 import { assistantTurnText, stopAtTurnEnd, toolTurnText, turnMarkerIndex, turnMarkerMaxLength } from "./templates.js";
 import type { PromptFamily } from "./templates.js";
-import { FALLBACK_SCHEMAS_MIN_CONTEXT, fallbackToolPrompt, parseFallbackToolCalls } from "./tool-fallback.js";
-import { offeredOn } from "./types.js";
+import { FALLBACK_SCHEMAS_MIN_CONTEXT, fallbackToolPrompt, parseFallbackToolCalls, parseTaggedToolCalls } from "./tool-fallback.js";
+import { callsToolsNatively, offeredOn } from "./types.js";
 import type {
   ChatChunk,
   ChatMessage,
@@ -84,14 +83,19 @@ import type {
   ModelProvider,
   ReadinessProgress,
   ToolCall,
+  ToolSchema,
 } from "./types.js";
 
 /** The installed runtime this file was written against. Pinned by test to the installed package.json. */
 export const TRANSFORMERS_VERSION = "4.2.0";
 
 /**
- * Whether this provider takes the model's OWN function-calling path. It does not, and that is a
- * decision rather than a limit — see fact 6 in the module header.
+ * Whether a row that says NOTHING about tools takes the model's own function-calling path.
+ *
+ * It does not, and that is the same decision it always was (fact 6): the fallback is what the other
+ * local brains use and what the runtime's tests cover, so it stays the default a row falls back to.
+ * What changed on 2026-09-17 is that a row can now say otherwise, with `tools: "native"`, and the
+ * Granite rows do. `TransformersProvider.usesFallbackTools` is the per-row answer.
  */
 export const TRANSFORMERS_NATIVE_TOOLS = false;
 
@@ -113,6 +117,36 @@ export const TRANSFORMERS_MODEL_CACHE = "00-onnx-models";
  * silently becomes part of the file name.
  */
 export const ONNX_DEFAULT_WASM_PATH = "/ort/";
+
+/**
+ * WHAT A ROW ON THIS RUNTIME COSTS AT ITS PEAK, AS A MULTIPLE OF ITS WEIGHTS — fact 7, as a number.
+ *
+ * Two, because the moment a session is created the same bytes exist twice: the `.onnx_data` blob as
+ * a JS `ArrayBuffer` (read back out of Cache Storage, since ORT's `from_pretrained` takes bytes and
+ * not a stream) and ONNX Runtime Web's own copy inside the wasm heap on its way to the GPU. The JS
+ * one is only collectable once the session holds the other, so for that moment the tab holds both.
+ *
+ * IT IS A FLOOR AND NOT AN ESTIMATE. The KV cache, the activations and the vision encoder's
+ * workspace sit on top of it, and a browser's allocator fragments. Two is the smallest number that is
+ * not a lie, which is exactly what a gate wants: a row refused at 2× is a row that would certainly
+ * have failed at 2.4×, and a row allowed at 2× may still be tight. The 0.67 GB Qwen3.5 0.8B row is
+ * therefore 1.33 GB of peak, which is why it is not offered on an iPhone.
+ *
+ * NOT APPLIED TO LiteRT OR web-llm. Those two publish `vramMb` — a working-set figure their own
+ * runtimes measured — and doubling a figure that already counts the working set would refuse rows
+ * that run. `apps/infinite/src/lib/litert-catalog.ts` (`peakMemoryMb`) is the one place that chooses
+ * between the two readings.
+ */
+export const ONNX_PEAK_MULTIPLIER = 2;
+
+/**
+ * The slice `prefetchToCache` writes at a time — 64 MiB, the same as `LITERT_PART_BYTES`.
+ *
+ * The same trade as LiteRT's, and the same number because there is no reason for two: small enough
+ * that a phone holds one comfortably, large enough that a 437 MB file is seven cache writes rather
+ * than seven thousand. It is what an interrupted download resumes to the nearest multiple of.
+ */
+export const TRANSFORMERS_PART_BYTES = 64 * 1024 * 1024;
 
 /** The Hub, for the one case where a deploy points straight at it (a dev check; see `pathTemplateFor`). */
 export const TRANSFORMERS_HUB_HOST = "https://huggingface.co";
@@ -214,13 +248,6 @@ export interface TransformersFileRow {
  *     280 tokens (the export's default) → 1662 / 1667 ms, prompt 318 tokens
  *     140 tokens (this row's budget)    →  885 /  888 ms, prompt 182 tokens
  *      70 tokens                        →  571 /  567 ms, prompt 115 tokens
- *
- * — so the default costs 1.9× what 140 does, and the processor's own encode falls with it (84 → 48 ms).
- * What it is NOT is the twenty-five-minute turn of the round before: that was measured again here and
- * is prefill against the agent's ~5k-token system prompt, which on this row grows superlinearly
- * (43 tokens → 0.37 s, 537 → 1.7 s, 1317 → 4.6 s, 2617 → 15.8 s, and ~3600 fails outright). The
- * picture rides on the worst part of that curve, which is why halving its share is worth doing and
- * why it is not on its own the fix. See docs/HANDOFF-infinite-agent.md for the rest.
  *
  * ONE ARITHMETIC FOR TWO FAMILIES. A visual token covers a square of `patchSize * pool` pixels in
  * both processors, so `tokens * (patchSize * pool)²` is the pixel budget for either — the two
@@ -328,8 +355,6 @@ export const GEMMA_4_E2B_ONNX_FILES: readonly { file: string; bytes: number; sha
 
 
 /**
- * THE FIVE ROWS BRUNO PICKED ON 2026-09-11, and the files each one's q4f16 load fetches.
- *
  * Every list below was read from `https://huggingface.co/api/models/<repo>?blobs=true` at the commit
  * named on the row: the sizes and the LFS sha256 come from that document, and the half-dozen small
  * text files it records no LFS hash for (`config.json`, the tokenizer config, `chat_template.jinja`)
@@ -409,11 +434,6 @@ export const PHI_4_MINI_ONNX_FILES: readonly TransformersFileRow[] = [
   { file: "onnx/model_q4f16.onnx_data_1", bytes: 438239232, sha256: "b9a5d6f40fde30e9155d671dc630d2ea554f903f01c4ef8bbdc64c5b38035923" },
 ];
 
-/**
- * Llama 3.2 3B Instruct, text only, and the one row in this package whose licence asks for something
- * beyond a link: `LLAMA_3_2` carries the Acceptable Use Policy and the "Built with Llama" line the
- * Community Licence §1.b.i requires, and the picker shows both before the download.
- */
 export const LLAMA_3_2_3B_ONNX_FILES: readonly TransformersFileRow[] = [
   { file: "config.json", bytes: 1162, sha256: "93104420bd10292f1db7f2a0d940f431d760096b46bfa5de64cd6efa613a9e5c" },
   { file: "generation_config.json", bytes: 218, sha256: "8baea8f248b53e37390f42aa732068b887668357bc09fd1a3361ba91e7b67cda" },
@@ -426,11 +446,72 @@ export const LLAMA_3_2_3B_ONNX_FILES: readonly TransformersFileRow[] = [
   { file: "onnx/model_q4f16.onnx_data_1", bytes: 311427072, sha256: "63b1b82298ad66f940b4f918f81c386fbe4e15a4e178efb14bc558d127185113" },
 ];
 
+/**
+ * IBM GRANITE 4.0, THE TWO ROWS THAT CALL A TOOL THE WAY THEIR OWN TEMPLATE TAUGHT THEM (2026-09-17).
+ *
+ * SO: THE 1B IS q4 AND THE 350M IS fp16, each at the smallest quantisation it was seen answering at,
+ * and each id says which. The prices are 1.79 GB and 713 MB against the 1.25 GB and 355 MB q4f16
+ * would have cost. A row that does not work is not cheaper.
+ *
+ * Read from `https://huggingface.co/api/models/onnx-community/granite-4.0-<size>-ONNX-web?blobs=true`
+ * on 2026-09-17, at the commits the rows pin: the `.onnx`/`.onnx_data` hashes are the Hub's own LFS
+ * records, and the five small text files, which the Hub stores as plain git blobs and records no LFS
+ * hash for, were fetched at those same commits and hashed here.
+ *
+ * SEVEN FILES EACH, THE SAME SHAPE AS PHI-4-MINI'S. `GraniteMoeHybridForCausalLM` is `DecoderOnly`
+ * in the installed library's session config (`models/registry.js` maps `granitemoehybrid` into
+ * `MODEL_FOR_CAUSAL_LM_MAPPING_NAMES`), so there is ONE `model` graph and no encoders.
+ * `transformers.js_config.use_external_data_format` is what says how many `_data` chunks that graph
+ * has: one for `model_q4.onnx` on the 1B and one for `model_fp16.onnx` on the 350M, which is why
+ * both lists are five text files and two graph files. (The 1B's fp16 export has two chunks, and is
+ * what the row carried for the hour it was fp16.) `loadTokenizer` fetches `tokenizer.json` and
+ * `tokenizer_config.json`, and the chat template travels inside the second of those.
+ * `chat_template.jinja` is mirrored anyway, at 6418 bytes: it is the document this row's native tool
+ * path is written against, and it belongs beside the weights where anyone can read what the model
+ * was actually told.
+ *
+ * `vocab.json` and `merges.txt` are NOT fetched, though the repo carries them: the tokenizer is the
+ * fast one and `tokenizer.json` holds the whole vocabulary. Each repo's OTHER dtypes are deliberately
+ * not mirrored, and the two that were tried have a measurement beside them above.
+ */
+export const GRANITE_4_1B_ONNX_FILES: readonly TransformersFileRow[] = [
+  { file: "config.json", bytes: 2223, sha256: "2ae0a65763d6c57d5d8d2b24c21517056863d891a231f437657ddfa68c1d8dae" },
+  { file: "generation_config.json", bytes: 147, sha256: "4a5e80bbcf4116a96b385e0af3ff94b03a7393d424a1201cb1f974e9ffc2e1da" },
+  { file: "chat_template.jinja", bytes: 6418, sha256: "9524df67b77a7b25a2dfee898f75b316a157eb9d855b51e32aeac79d7c8a83ce" },
+  { file: "tokenizer_config.json", bytes: 24271, sha256: "593aa916ef7757a264576f40975d77a51a2b254a2592d73dd55875eb29f23693" },
+  { file: "tokenizer.json", bytes: 4131199, sha256: "ea076a8bccab905484daa97acc7021a915fe30c1ad48fa85bd4b82a5d1ceb797" },
+  { file: "onnx/model_q4.onnx", bytes: 389658, sha256: "4e125c4855f430c70581f457d6d5d21803dca366b628cf8931b9708c480e0523" },
+  { file: "onnx/model_q4.onnx_data", bytes: 1781145600, sha256: "3d32a0c75d82304bacf353b2c531e2dbb958e51286cfb426123e6d4918a9a92c" },
+];
+
+/** The 350M export, whose fp16 graph has ONE data chunk where the 1B's has two: seven files, 713 MB.
+ *  This is the row that was actually seen answering, in 1.6 s, with the call it was asked for. */
+export const GRANITE_4_350M_ONNX_FILES: readonly TransformersFileRow[] = [
+  { file: "config.json", bytes: 2018, sha256: "714a51cfcfcf3860a941d3551eb5a47c4f70ddf6ccb37f410517e1b135e865c2" },
+  { file: "generation_config.json", bytes: 147, sha256: "4a5e80bbcf4116a96b385e0af3ff94b03a7393d424a1201cb1f974e9ffc2e1da" },
+  { file: "chat_template.jinja", bytes: 6418, sha256: "9524df67b77a7b25a2dfee898f75b316a157eb9d855b51e32aeac79d7c8a83ce" },
+  { file: "tokenizer_config.json", bytes: 24271, sha256: "593aa916ef7757a264576f40975d77a51a2b254a2592d73dd55875eb29f23693" },
+  { file: "tokenizer.json", bytes: 4131199, sha256: "ea076a8bccab905484daa97acc7021a915fe30c1ad48fa85bd4b82a5d1ceb797" },
+  { file: "onnx/model_fp16.onnx", bytes: 202945, sha256: "df4d6f2b8c768dfee7ab791bd8b0a7eb656710d07c4282dbddc5fad19746962c" },
+  { file: "onnx/model_fp16.onnx_data", bytes: 708954112, sha256: "bce32e5f8a431b8ee97b46247d1b0c454c70ea38dab152990375abcd32cc6661" },
+];
+
 /** The single file a readiness probe asks Cache Storage about: the biggest, and the last to land. */
 export const GEMMA_4_E2B_ONNX_PROBE_FILE = "onnx/decoder_model_merged_q4f16.onnx_data";
 
 /**
- * The curated Transformers.js rows. SIX, since 2026-09-11.
+ * The curated Transformers.js rows. EIGHT, since the two Granite rows of 2026-09-17.
+ *
+ * THE ORDER CHANGED WITH THEM, and it is the only thing about the older six that did: the rows that
+ * can DO something lead. A person opening the picker meets the brain that can write a file before
+ * the brain that can look at a photograph, because the first thing a new agent is asked to do is
+ * write its own identity file. Nothing chooses by position (`agentDefault` and `phoneDefault` are
+ * fields), and on a deploy whose mirror answers, the LIST's order is the mirror's own; this is the
+ * order offline, and the order of the publish script's rows is the twin of it.
+ *
+ * AND EACH GRANITE ROW IS AT THE SMALLEST QUANTISATION IT WAS SEEN ANSWERING AT, which is not the
+ * same one: q4 for the 1B, fp16 for the 350M, both measured live on 2026-09-17 and both written down
+ * where the rows are. The id carries the dtype, so the two cannot drift apart quietly.
  *
  * `contextTokens` IS A BUDGET, NOT THE WEIGHTS' LIMIT, exactly as it is for the LiteRT rows. Every
  * one of these repos could claim six figures — `max_position_embeddings` is 131072 on the Phi and
@@ -466,6 +547,115 @@ export const GEMMA_4_E2B_ONNX_PROBE_FILE = "onnx/decoder_model_merged_q4f16.onnx
  * either way.
  */
 export const TRANSFORMERS_CATALOG: TransformersModelInfo[] = [
+  /**
+   * GRANITE 4.0 1B: THE BRAIN THAT CAN FINISH THE SETUP.
+   *
+   * WHY THIS ONE, out of everything that runs in a tab. The requirement was a brain that calls tools
+   * for real, and in a browser today that means Transformers.js on ONNX Runtime Web with a model
+   * whose own chat template declares the tools. Three families have a first-party in-browser
+   * demonstration of that: this, LiquidAI's LFM2 1.2B Tool (a licence of its own), and Qwen3 1.7B.
+   * Granite is the one that is Apache-2.0, comes in two sizes that both fit a laptop, and writes its
+   * calls in a shape somebody else's parser already reads (`<tool_call>` JSON).
+   *
+   * `strong` rather than `small`, and the two words are a ROLE and not a weight class: `strong` is
+   * the tier the runtime routes planning and tool work to, which is this row's whole reason for
+   * being here. The 3.0 GB Qwen3.5 4B beside it is `strong` too and sees pictures; what it cannot do
+   * is call a tool without being asked in prose.
+   *
+   * q4 AND NOT q4f16 OR fp16, WHICH TOOK THREE LIVE RUNS TO ESTABLISH (2026-09-17, in Chromium over
+   * WebGPU, on the pinned `@huggingface/transformers` 4.2.0):
+   *
+   *   · q4f16 throws out of ONNX Runtime's own kernel, `GroupQueryAttention … Invalid dispatch group
+   *     size (0, 1, 1)`, before a token exists;
+   *   · fp16 loads, runs for 7.9 s and answers `!!!!`, an activation overflow wearing an answer's
+   *     clothes, on transformers.js 4.3.0 as well as on 4.2.0, so it is the export and not the release;
+   *   · q4, whose activations are fp32, answers in 3.3 s with the call the setup interview asks for.
+   *
+   * That is the whole reason this row is 1.79 GB rather than 1.25: `model_q4.onnx` is the weights at
+   * four bits with the arithmetic left alone, and it is the smallest export of this model that was
+   * seen working at all.
+   *
+   * `agentDefault` is what makes it the first download on a computer that has never chosen, which is
+   * the slot Gemma 4 E2B used to hold. THE MEMORY GATE DOES NOT REFUSE IT ON A SMALL LAPTOP, and
+   * that is worth saying where somebody will read it: `deviceBudgetMb` is `Infinity` for `desktop`
+   * on purpose (lib/device-memory.ts), because a computer's limit is its GPU's and a session that
+   * does not fit fails with a message rather than by having the tab killed. The peak this row
+   * implies is about 3.6 GB (`ONNX_PEAK_MULTIPLIER` over 1.79), which is under the 3.4 GB Gemma 4
+   * vision row's and around the Qwen3.5 4B's, so it is in the company it belongs in.
+   *
+   * The 4096 context budget is the same trade as every other row here, for the same measured reason
+   * (see the header): the weights claim 131072 and this runtime's prefill does not. `vramMb` is an
+   * estimate, about 1.4x the download, as everywhere in these catalogues.
+   */
+  {
+    id: "granite-4.0-1b-onnx-q4",
+    label: "Granite 4.0 1B · tools (ONNX)",
+    hosts: ["browser-desktop"],
+    class: "strong",
+    local: true,
+    supportsTools: true,
+    // The whole point of the row: its template is handed the declarations, its answer carries
+    // `<tool_call>` JSON, and `parseTaggedToolCalls` reads it. See fact 6 in the module header.
+    tools: "native",
+    agentDefault: true,
+    vision: false,
+    contextTokens: 4096,
+    vramMb: 2500,
+    assetFile: "granite-4.0-1b-ONNX-web",
+    repo: "onnx-community/granite-4.0-1b-ONNX-web",
+    revision: "b5b6a8c3c6073b2e8c72576416ad961382f24f47",
+    // q4, and the id says so. The two dtypes above it in the repo were both tried and both failed;
+    // the comment above has what each one did. Measured 2026-09-17.
+    dtype: "q4",
+    files: GRANITE_4_1B_ONNX_FILES,
+    probeFile: "onnx/model_q4.onnx_data",
+    sizeBytes: GRANITE_4_1B_ONNX_FILES.reduce((n, f) => n + f.bytes, 0),
+    family: "granite",
+    runtime: "transformers",
+    // Declared on the export itself and on `ibm-granite/granite-4.0-1b` beneath it (Hub model API,
+    // read 2026-09-17). No use restrictions, so no consent line.
+    license: APACHE_2,
+    note: "Calls tools the way its own template asks · text only · 1.8 GB at q4, the smallest export of it that runs here · ONNX runtime, and the download resumes where it stopped",
+  },
+  /**
+   * THE SMALL AGENT ROW, AND THE FIRST ONE THAT WAS SEEN WORKING (2026-09-17).
+   *
+   * IT IS OFFERED AND IT IS NOT THE MARKED DEFAULT, which is the honest position for a 350M model: a
+   * 713 MB brain that can call a tool is the one to have where 1.79 GB will not go, and `agentRow`
+   * reaches for it there without anybody choosing, because it is the smallest row left that can
+   * still call a tool. A 350M brain asked to plan is a 350M brain; the tier words say so.
+   *
+   * AT q4f16 IT RAN AND TALKED NONSENSE, which is why this row is fp16 too: a tag with prose inside
+   * it (`<tool_call>I have saved your name to a file…`) is a failure nothing reports, and it would
+   * have read as the parser's fault rather than the quantisation's.
+   *
+   * Desktop only for now: the phone tier is web-llm's today, ONNX Runtime Web is refused outright on
+   * WebKit (`runsHere`), and nobody has run this row on an Android yet. Its peak is about 1.43 GB
+   * (`ONNX_PEAK_MULTIPLIER` over 713 MB), which is over an iPhone's 780 MB budget in any case.
+   */
+  {
+    id: "granite-4.0-350m-onnx-fp16",
+    label: "Granite 4.0 350M · tools (ONNX)",
+    hosts: ["browser-desktop"],
+    class: "small",
+    local: true,
+    supportsTools: true,
+    tools: "native",
+    vision: false,
+    contextTokens: 4096,
+    vramMb: 1000,
+    assetFile: "granite-4.0-350m-ONNX-web",
+    repo: "onnx-community/granite-4.0-350m-ONNX-web",
+    revision: "25ed491901f51273649619f51e89f1b77f720bc0",
+    dtype: "fp16",
+    files: GRANITE_4_350M_ONNX_FILES,
+    probeFile: "onnx/model_fp16.onnx_data",
+    sizeBytes: GRANITE_4_350M_ONNX_FILES.reduce((n, f) => n + f.bytes, 0),
+    family: "granite",
+    runtime: "transformers",
+    license: APACHE_2,
+    note: "Calls tools the way its own template asks · text only · 713 MB at fp16, the smallest brain here that can · ONNX runtime, and the download resumes where it stopped",
+  },
   {
     id: "gemma-4-E2B-it-onnx-q4f16",
     label: "Gemma 4 E2B · vision (ONNX)",
@@ -499,7 +689,7 @@ export const TRANSFORMERS_CATALOG: TransformersModelInfo[] = [
      * and carries on with the buffers in hand, so the model still LOADS, and then downloads again on
      * the next open. Nothing here can fix that; saying it is the honest thing to do.
      */
-    note: "Sees pictures · ONNX runtime, slower than LiteRT · needs 3.4 GB of browser storage, and the download does not resume",
+    note: "Sees pictures · ONNX runtime, slower than LiteRT · needs 3.4 GB of browser storage, and the download resumes where it stopped",
   },
   /**
    * THE FIRST PHONE ROW THAT SEES — and the reason `hosts` exists rather than a size comparison.
@@ -532,7 +722,7 @@ export const TRANSFORMERS_CATALOG: TransformersModelInfo[] = [
     // Declared on the export itself: `license: apache-2.0` with a link to the base model's LICENSE
     // (read from the Hub's model API on 2026-09-11). No use restrictions, so no consent line.
     license: APACHE_2,
-    note: "Sees pictures · small enough for a phone · ONNX runtime, and the download does not resume",
+    note: "Sees pictures · small enough for a roomy phone, not for an iPhone · ONNX runtime, and the download resumes where it stopped",
   },
   {
     id: "qwen3.5-2B-onnx-q4f16",
@@ -562,7 +752,7 @@ export const TRANSFORMERS_CATALOG: TransformersModelInfo[] = [
      * pointer the export itself gives, and it is written down here rather than assumed from the name.
      */
     license: APACHE_2,
-    note: "Sees pictures · 1.6 GB, desktop only · ONNX runtime, and the download does not resume",
+    note: "Sees pictures · 1.6 GB, desktop only · ONNX runtime, and the download resumes where it stopped",
   },
   {
     id: "qwen3.5-4B-onnx-q4f16",
@@ -586,7 +776,7 @@ export const TRANSFORMERS_CATALOG: TransformersModelInfo[] = [
     runtime: "transformers",
     // Same verification as the 2B: no tag on the export, `apache-2.0` on `Qwen/Qwen3.5-4B`.
     license: APACHE_2,
-    note: "Sees pictures · 3.0 GB, the largest local row that fits a laptop GPU · the download does not resume",
+    note: "Sees pictures · 3.0 GB, the largest local row that fits a laptop GPU · the download resumes where it stopped",
   },
   /**
    * TEXT ONLY, AND A DIFFERENT DOOR. Phi-4-mini is `Phi3ForCausalLM` — the library's `DecoderOnly`
@@ -617,15 +807,8 @@ export const TRANSFORMERS_CATALOG: TransformersModelInfo[] = [
     // and nothing else); the base model's Hub entry answers `mit`, read 2026-09-11. MIT asks for the
     // notice to travel with the bytes and nothing of the person using it, so there is no consent line.
     license: MIT,
-    note: "Text only · 2.6 GB · ONNX runtime, and the download does not resume",
+    note: "Text only · 2.6 GB · ONNX runtime, and the download resumes where it stopped",
   },
-  /**
-   * THE ROW WITH AN OBLIGATION. Llama 3.2's Community Licence is not Apache: §1.b.i asks that
-   * "Built with Llama" be displayed, and §5 incorporates an Acceptable Use Policy. `LLAMA_3_2`
-   * carries all three (licence, policy, attribution line) and the picker shows all three before the
-   * download, the same way the Gemma-terms rows do. The mirror carries the verbatim copies too —
-   * `LLAMA_3_2_LICENSE.txt` and `LLAMA_3_2_USE_POLICY.md`, published from scripts/litert-notices/.
-   */
   {
     id: "llama-3.2-3B-instruct-onnx-q4f16",
     label: "Llama 3.2 3B (ONNX)",
@@ -646,10 +829,17 @@ export const TRANSFORMERS_CATALOG: TransformersModelInfo[] = [
     family: "llama3",
     runtime: "transformers",
     license: LLAMA_3_2,
-    note: "Text only · 2.4 GB · built with Llama, under Meta's community licence · the download does not resume",
+    note: "Text only · 2.4 GB · built with Llama, under Meta's community licence · the download resumes where it stopped",
   },
 ];
 
+/**
+ * The row a provider built with no `modelId` loads. STILL the Gemma 4 vision row, and deliberately
+ * not the new first row of the list: this is "what does a provider with no instructions load", which
+ * has been that row since it was the only one, while "what does a first visit DOWNLOAD" is a
+ * question about a device and is answered in the app (`agentDefault`, and `agentRow` in
+ * apps/infinite/src/lib/litert-catalog.ts). The app names a row on every construction.
+ */
 export const TRANSFORMERS_DEFAULT_MODEL_ID = "gemma-4-E2B-it-onnx-q4f16";
 
 /**
@@ -669,13 +859,17 @@ export const LOCAL_MODEL_CATALOG: LiteRtModelInfo[] = [...LITERT_CATALOG, ...TRA
 /**
  * The rows this harness may be offered, and — still — the ones under a memory cap.
  *
- * `host` is the gate (§12.6 is `browser-phone`); `maxVramMb` is kept because it answers a different
+ * `host` is the gate; `maxVramMb` is kept because it answers a different
  * question, one about a machine rather than about a class of device, and a caller that asks it is
  * asking about memory on purpose. Both, when both are given.
+ *
+ * And a `hidden` row is dropped whatever was asked, exactly as in `litertCatalogFor` — no row here
+ * carries the flag today, and the filter is written anyway so the two catalogues cannot answer the
+ * same question two ways the day one does.
  */
 export function transformersCatalogFor(options: { maxVramMb?: number; host?: Host } = {}): TransformersModelInfo[] {
   const cap = options.maxVramMb ?? Number.POSITIVE_INFINITY;
-  return TRANSFORMERS_CATALOG.filter((m) => m.vramMb <= cap && (!options.host || offeredOn(m, options.host)));
+  return TRANSFORMERS_CATALOG.filter((m) => !m.hidden && m.vramMb <= cap && (!options.host || offeredOn(m, options.host)));
 }
 
 /** The URL one of a row's files lands on, given a host and its layout. Exported because the readiness
@@ -718,9 +912,39 @@ export interface TransformersEnvLike {
 
 /** A chat message in the library's own shape: content is either a string or a list of parts. */
 export type TransformersContentPart = { type: "text"; text: string } | { type: "image" } | { type: "audio" };
+
+/**
+ * A tool call as a chat template expects to read one back: the OpenAI function shape, which is what
+ * every template that handles `message.tool_calls` unwraps (Granite's does
+ * `{%- if tool_call.function %}{%- set tool_call = tool_call.function %}`). Written only on the
+ * native road; the fallback replays a call as the JSON the model typed (`assistantTurnText`).
+ */
+export interface TransformersToolCall {
+  type: "function";
+  function: { name: string; arguments: Record<string, unknown> };
+}
+
+/**
+ * One tool, as a template's `tools` list carries it. The template does `tool | tojson` into its own
+ * `<tools>` block, so the shape here is the shape the model reads: the OpenAI function declaration,
+ * which is what every published Granite example passes.
+ */
+export interface TransformersToolSpec {
+  type: "function";
+  function: { name: string; description: string; parameters: Record<string, unknown> };
+}
+
 export interface TransformersChatMessage {
-  role: "system" | "user" | "assistant";
+  /**
+   * `tool` joined the three on 2026-09-17, and only a NATIVE row ever produces one: Granite's
+   * template has a real tool role (it writes `<tool_response>` inside a user turn), so a result can
+   * go back as what it is instead of as a sentence. A template that has never heard of the role
+   * would drop the turn, which is exactly why the fallback road still rewrites it as user text.
+   */
+  role: "system" | "user" | "assistant" | "tool";
   content: string | TransformersContentPart[];
+  /** Assistant turns on the native road: what this turn ASKED FOR, replayed as the template wants it. */
+  tool_calls?: TransformersToolCall[];
 }
 
 /** `Processor` is `Callable`, so the instance itself is the call. The door a VISION row loads through. */
@@ -864,6 +1088,16 @@ export function applyVisionBudget(processor: TransformersProcessorLike, budget: 
 /** The two Cache Storage calls the readiness probe makes. A test hands over a Map. */
 export interface TransformersCacheLike {
   match(request: string): Promise<Response | undefined>;
+  /**
+   * OPTIONAL, and its absence is what turns `prefetchToCache` off (2026-09-12).
+   *
+   * A real `Cache` has both; the readiness probe's fake has neither, and a browser that refuses Cache
+   * Storage altogether hands back nothing at all. Without a way to WRITE, the streaming prefetch has
+   * nowhere to put a slice, so it steps aside and the library downloads the way it always did — one
+   * buffer per file, which is the old behaviour rather than a new failure.
+   */
+  put?(request: string, response: Response): Promise<void>;
+  delete?(request: string): Promise<boolean>;
 }
 
 export interface TransformersCacheStorageLike {
@@ -892,6 +1126,13 @@ export interface TransformersProviderOptions {
   /** Overrides the row's. `null` turns the budget OFF and takes the repo's own default back. */
   visionBudget?: TransformersVisionBudget | null;
   cacheName?: string;
+  /**
+   * The slice `prefetchToCache` writes at a time; default `TRANSFORMERS_PART_BYTES` (64 MiB).
+   *
+   * A knob for the same reason `LiteRtProviderOptions.partBytes` is one: a test that had to move
+   * 64 MiB to see a second slice written would be a test nobody runs. Never set in the app.
+   */
+  partBytes?: number;
   catalog?: TransformersModelInfo[];
   id?: string;
   /** For a model that is not in the catalogue. */
@@ -900,6 +1141,12 @@ export interface TransformersProviderOptions {
   revision?: string;
   family?: PromptFamily;
   vision?: boolean;
+  /**
+   * Overrides the row's tool road, for a model that is in no catalogue (and for a test that wants
+   * both roads off one fake library). Absent takes the row's own `tools`, and a row that says
+   * nothing takes `TRANSFORMERS_NATIVE_TOOLS`.
+   */
+  nativeTools?: boolean;
   /** The file `readiness()` asks Cache Storage about, for a row that is in no catalogue. */
   probeFile?: string;
   maxTokens?: number;
@@ -934,6 +1181,14 @@ export class TransformersProvider implements ModelProvider {
   /** Whether this row takes pictures at all — the catalogue's `vision`, or the caller's override. */
   readonly seesImages: boolean;
   /**
+   * Whether this row takes the MODEL's own function-calling path (2026-09-17, fact 6).
+   *
+   * Fixed at construction because it is a fact about the row and not about a request: the template
+   * that reads `tools` is the one the repo shipped, and no caller can make a template that never
+   * heard of them read them.
+   */
+  readonly nativeTools: boolean;
+  /**
    * What one picture may cost this row — the catalogue's, the caller's, or `undefined` for the repo's
    * own default. A CONSTANT PER ROW and deliberately not a per-request knob: the processor's budget is
    * an instance field (see `applyVisionBudget`), so raising it mid-conversation would change what an
@@ -949,6 +1204,7 @@ export class TransformersProvider implements ModelProvider {
   private readonly opts: TransformersProviderOptions;
   private readonly createLibrary: TransformersLibraryFactory;
   private readonly cacheName: string;
+  private readonly partBytes: number;
   private loaded: { library: TransformersLibrary; prompt: PromptSide; model: TransformersModelLike } | null = null;
   private loading: Promise<NonNullable<TransformersProvider["loaded"]>> | null = null;
   /** Set by `abortLoad()` while a load is in flight; read when the engine arrives (fact 3's cousin). */
@@ -981,20 +1237,22 @@ export class TransformersProvider implements ModelProvider {
     this.wasmBaseUrl = opts.wasmBaseUrl ?? ONNX_DEFAULT_WASM_PATH;
     this.family = opts.family ?? this.model?.family ?? "gemma";
     this.seesImages = opts.vision ?? this.model?.vision === true;
+    this.nativeTools = opts.nativeTools ?? (this.model ? callsToolsNatively(this.model) : TRANSFORMERS_NATIVE_TOOLS);
     // `?? undefined` rather than `||`: an explicit `null` means "the repo's own default", which is a
     // different instruction from "not given" and is how a caller measures the before-state.
     this.visionBudget = (opts.visionBudget === undefined ? this.model?.visionBudget : (opts.visionBudget ?? undefined)) ?? undefined;
     this.createLibrary = opts.createLibrary ?? importLibrary;
     this.cacheName = opts.cacheName ?? TRANSFORMERS_MODEL_CACHE;
+    this.partBytes = Math.max(1, Math.floor(opts.partBytes ?? TRANSFORMERS_PART_BYTES));
   }
 
   async models(): Promise<ModelInfo[]> {
     return (this.opts.catalog ?? TRANSFORMERS_CATALOG).slice();
   }
 
-  /** Always true: the native road exists and is not taken (fact 6). */
+  /** Per row since 2026-09-17: false on a Granite row, true on every other one (fact 6). */
   get usesFallbackTools(): boolean {
-    return !TRANSFORMERS_NATIVE_TOOLS;
+    return !this.nativeTools;
   }
 
   /** The URL a given file of this row lands on. The probe and the tests both read it from here. */
@@ -1008,6 +1266,183 @@ export class TransformersProvider implements ModelProvider {
 
   private cacheStorage(): TransformersCacheStorageLike | undefined {
     return this.opts.caches ?? (globalThis as { caches?: TransformersCacheStorageLike }).caches;
+  }
+
+  /** `<url>?00part=<i>` — one complete slice of an interrupted download. LiteRT's shape, its spelling. */
+  private partKey(file: string, index: number): string {
+    return `${this.fileUrl(file)}?00part=${index}`;
+  }
+
+  /** `<url>?00parts` — `{ totalBytes, parts }`, so a resume counts without reading the slices. */
+  private metaKey(file: string): string {
+    return `${this.fileUrl(file)}?00parts`;
+  }
+
+  /**
+   * THE DOWNLOAD, BEFORE THE LIBRARY GETS TO IT — streamed to Cache Storage, never held (fact 3).
+   *
+   * Called at the top of `load()`. Every file the row names is written into the cache under the key
+   * the library itself would use, so `checkCachedResource` finds it and `loadResourceFile` never
+   * fetches: the one-buffer-per-file path is not made better, it is simply not taken. A file already
+   * in the cache costs one `match`; a half-finished one resumes from its last whole slice.
+   *
+   * IT IS ALLOWED TO FAIL, ALWAYS AND SILENTLY. This is an optimisation of the road, not the road:
+   * no `put` on the cache, a host with no CORS for `Range`, a quota that filled — every one of them
+   * means "the library downloads it the old way", which is what happened yesterday and worked on a
+   * computer. The one thing it must never do is throw past `load()`, because that would turn a
+   * working download into a broken one. An ABORT is the exception the caller does want to hear: a
+   * person who pressed Stop is not to be handed a download that carries on inside the library.
+   */
+  private async prefetchToCache(signal: AbortSignal): Promise<void> {
+    const files = this.model?.files;
+    const storage = this.cacheStorage();
+    if (!files?.length || !storage) return;
+    let cache: TransformersCacheLike;
+    try {
+      cache = await storage.open(this.cacheName);
+    } catch {
+      return;
+    }
+    if (!cache.put) return;
+    for (const row of files) {
+      throwIfAborted(this.id, { signal });
+      try {
+        await this.streamFileToCache(cache, row, signal);
+      } catch (err) {
+        throwIfAborted(this.id, { signal });
+        if (err instanceof DOMException && err.name === "AbortError") throw err;
+        // Anything else: leave this file to the library, and go on to the next one. A row of fifteen
+        // files where one host hiccuped is fourteen files that did not have to be fetched twice.
+      }
+    }
+  }
+
+  /**
+   * One file, in `TRANSFORMERS_PART_BYTES` slices, resumable.
+   *
+   * The shape is `LiteRtProvider.assetStream`'s and the reasoning is the same one: a complete slice
+   * goes to disk the moment it lands and leaves memory, the meta record says how many are there so a
+   * resume need not read them, and a host that answers 200 to a `Range` request gets a fresh start
+   * rather than two answers stitched together. When the last byte is in, the whole file is written
+   * under the library's own key AS A STREAM over the slices and the slices are deleted — so the peak
+   * of a 437 MB download is 64 MiB, and not 437 MB.
+   */
+  private async streamFileToCache(cache: TransformersCacheLike, row: TransformersFileRow, signal: AbortSignal): Promise<void> {
+    const url = this.fileUrl(row.file);
+    const put = cache.put;
+    if (!put) return;
+    const write = (key: string, response: Response): Promise<void> => put.call(cache, key, response);
+    const drop = async (key: string): Promise<void> => {
+      await cache.delete?.(key).catch(() => false);
+    };
+    if (await cache.match(url)) {
+      // Already here: counted as arrived, so the bar a resume paints starts where the bytes are.
+      this.report(row.file, row.bytes, row.bytes);
+      return;
+    }
+
+    // What an earlier visit left: whole slices, in order, until the first gap.
+    let parts = 0;
+    const claimed = await cache
+      .match(this.metaKey(row.file))
+      .then((hit) => (hit ? (hit.json() as Promise<{ parts?: number }>) : null))
+      .catch(() => null);
+    for (let i = 0; i < (claimed?.parts ?? 0); i++) {
+      const hit = await cache.match(this.partKey(row.file, i)).catch(() => undefined);
+      if (!hit) break;
+      parts += 1;
+    }
+    let loaded = parts * this.partBytes;
+    if (loaded >= row.bytes) {
+      // The meta lied, or the row's size changed under it: start this file over rather than assemble
+      // something whose length nobody can vouch for.
+      for (let i = 0; i < parts; i++) await drop(this.partKey(row.file, i));
+      parts = 0;
+      loaded = 0;
+    }
+    if (loaded) this.report(row.file, loaded, row.bytes);
+
+    const headers: Record<string, string> = loaded ? { Range: `bytes=${loaded}-` } : {};
+    const response = await fetch(url, { signal, headers });
+    if (!response.ok) throw new Error(`${url} answered HTTP ${response.status}`);
+    if (loaded && response.status !== 206) {
+      // The host ignored the range. Drop what was kept — bytes from two answers are never stitched.
+      for (let i = 0; i < parts; i++) await drop(this.partKey(row.file, i));
+      parts = 0;
+      loaded = 0;
+    }
+    const body = response.body;
+    if (!body) throw new Error(`${url} answered with no body to stream`);
+
+    const reader = body.getReader();
+    let pending: Uint8Array[] = [];
+    let pendingBytes = 0;
+    const keep = async (slice: Uint8Array): Promise<void> => {
+      await write(this.partKey(row.file, parts), new Response(slice.buffer as ArrayBuffer, { headers: { "Content-Length": String(slice.byteLength) } }));
+      parts += 1;
+      await write(this.metaKey(row.file), new Response(JSON.stringify({ totalBytes: row.bytes, parts }), { headers: { "Content-Type": "application/json" } }));
+    };
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      pending.push(value);
+      pendingBytes += value.byteLength;
+      loaded += value.byteLength;
+      this.report(row.file, Math.min(loaded, row.bytes), row.bytes);
+      while (pendingBytes >= this.partBytes) {
+        const slice = new Uint8Array(this.partBytes);
+        let at = 0;
+        const rest: Uint8Array[] = [];
+        for (const chunk of pending) {
+          const room = this.partBytes - at;
+          if (room <= 0) {
+            rest.push(chunk);
+            continue;
+          }
+          if (chunk.byteLength <= room) {
+            slice.set(chunk, at);
+            at += chunk.byteLength;
+          } else {
+            slice.set(chunk.subarray(0, room), at);
+            at += room;
+            rest.push(chunk.subarray(room));
+          }
+        }
+        pending = rest;
+        pendingBytes -= this.partBytes;
+        await keep(slice);
+      }
+    }
+    if (pendingBytes) {
+      const tail = new Uint8Array(pendingBytes);
+      let at = 0;
+      for (const chunk of pending) {
+        tail.set(chunk, at);
+        at += chunk.byteLength;
+      }
+      await keep(tail);
+    }
+
+    // The slices, in order, as one stream: `cache.put` pulls them, so the assembled file is never a
+    // buffer of its own either. Then the slices go, because the whole file is the better copy.
+    const total = parts;
+    let index = 0;
+    const assembled = new ReadableStream<Uint8Array>({
+      pull: async (controller) => {
+        if (index >= total) {
+          controller.close();
+          return;
+        }
+        const hit = await cache.match(this.partKey(row.file, index++));
+        if (!hit) throw new Error(`slice ${index - 1} of ${row.file} went missing from the cache`);
+        controller.enqueue(new Uint8Array(await hit.arrayBuffer()));
+      },
+    });
+    await write(url, new Response(assembled, { headers: { "Content-Length": String(row.bytes), "Content-Type": "application/octet-stream" } }));
+    for (let i = 0; i < total; i++) await drop(this.partKey(row.file, i));
+    await drop(this.metaKey(row.file));
+    this.report(row.file, row.bytes, row.bytes);
   }
 
   /**
@@ -1051,7 +1486,7 @@ export class TransformersProvider implements ModelProvider {
     return {
       ready: false,
       reason: "download",
-      detail: `${this.modelId} has not been downloaded to this browser yet — ${Math.round((this.model?.sizeBytes ?? 0) / 1e8) / 10} GB, and it does not resume if it is interrupted.`,
+      detail: `${this.modelId} has not been downloaded to this browser yet — ${Math.round((this.model?.sizeBytes ?? 0) / 1e8) / 10} GB, and it resumes where it stopped.`,
     };
   }
 
@@ -1145,6 +1580,11 @@ export class TransformersProvider implements ModelProvider {
       const progress_callback = (info: TransformersProgress): void => {
         if (info.status === "progress") this.report(info.file, info.loaded, info.total);
       };
+      // THE BYTES FIRST, STREAMED (fact 3, 2026-09-12). Everything the row names is written into the
+      // cache under the library's own key before `from_pretrained` is asked for anything, so the
+      // library's one-buffer-per-file fetch has nothing left to fetch. It reports progress through
+      // the same `report()` the library's callback does, so the bar is one bar.
+      await this.prefetchToCache(controller.signal);
       // The tokenising half first and on its own: it is the tokenizer, the chat template and two or
       // three small JSON files, so a host that is wrong 404s in a second rather than three gigabytes
       // later. It takes the SAME callback as the model — its files are ~19 MB of the row's total, and
@@ -1242,9 +1682,14 @@ export class TransformersProvider implements ModelProvider {
    * the transcript the model was never trained to see.
    */
   private buildMessages(req: ChatRequest): { messages: TransformersChatMessage[]; images: ImagePart[] } {
-    const instruction = req.tools?.length
-      ? fallbackToolPrompt(req.tools, { schemas: (this.model?.contextTokens ?? 0) >= FALLBACK_SCHEMAS_MIN_CONTEXT })
-      : "";
+    // THE NATIVE ROAD WRITES NO INSTRUCTION AT ALL (2026-09-17). The declarations go to the template
+    // as `tools` (see `buildInputs`), which puts them in the system turn in the shape the model was
+    // trained on. Describing them a second time in prose would be the same tools twice, in two
+    // different formats, in a 4096-token window.
+    const instruction =
+      req.tools?.length && !this.nativeTools
+        ? fallbackToolPrompt(req.tools, { schemas: (this.model?.contextTokens ?? 0) >= FALLBACK_SCHEMAS_MIN_CONTEXT })
+        : "";
     let source = instruction ? withToolInstruction(req.messages, instruction) : req.messages;
     // Rule 3 of image-parts.ts: a row that cannot see does not silently lose the picture, it is told
     // in words that one was attached. `withoutImages` returns the array unchanged when there is
@@ -1254,20 +1699,55 @@ export class TransformersProvider implements ModelProvider {
     const images: ImagePart[] = [];
     const messages: TransformersChatMessage[] = [];
     for (const message of source) {
-      const role: TransformersChatMessage["role"] = message.role === "assistant" ? "assistant" : message.role === "system" ? "system" : "user";
+      // A NATIVE ROW KEEPS THE ROLES IT WAS GIVEN. Granite's template has a `tool` role and reads an
+      // assistant turn's `tool_calls`, so a result goes back as a result and a call is replayed as a
+      // call. Everything else keeps the rewriting of `templates.ts`, which is what a template with no
+      // tool role needs: a `tool` turn as user text, an assistant's call as the JSON it typed.
+      const native = this.nativeTools;
+      const role: TransformersChatMessage["role"] =
+        message.role === "assistant" ? "assistant" : message.role === "system" ? "system" : native && message.role === "tool" ? "tool" : "user";
+      const calls = native && message.role === "assistant" ? (message.toolCalls ?? []) : [];
       const text =
-        message.role === "assistant" ? assistantTurnText(message) : message.role === "tool" ? toolTurnText(message) : message.content;
+        message.role === "assistant"
+          ? native
+            ? message.content
+            : assistantTurnText(message)
+          : message.role === "tool"
+            ? native
+              ? message.content
+              : toolTurnText(message)
+            : message.content;
+      const extra = calls.length
+        ? { tool_calls: calls.map((call) => ({ type: "function" as const, function: { name: call.name, arguments: call.arguments ?? {} } })) }
+        : {};
       const mine = (message.images ?? []).slice(0, Math.max(0, TRANSFORMERS_MAX_IMAGES - images.length));
       if (!mine.length) {
-        messages.push({ role, content: text });
+        messages.push({ role, content: text, ...extra });
         continue;
       }
       const parts: TransformersContentPart[] = mine.map(() => ({ type: "image" }) as TransformersContentPart);
       images.push(...mine);
       parts.push({ type: "text", text });
-      messages.push({ role, content: parts });
+      messages.push({ role, content: parts, ...extra });
     }
     return { messages, images };
+  }
+
+  /**
+   * The tools as a TEMPLATE reads them, or nothing at all on the fallback road.
+   *
+   * `apply_chat_template({ tools })` in the installed library hands this array straight to the
+   * template's `tools` variable (`tokenization_utils.js`), which serialises each entry with `tojson`.
+   * So the shape here IS what the model is shown, and it is the OpenAI function declaration because
+   * that is what every published Granite example passes and what the template's own
+   * `<tools></tools>` block was written around.
+   */
+  private toolSpecs(tools: ToolSchema[] | undefined): TransformersToolSpec[] | undefined {
+    if (!this.nativeTools || !tools?.length) return undefined;
+    return tools.map((tool) => ({
+      type: "function" as const,
+      function: { name: tool.name, description: tool.description ?? "", parameters: tool.parameters ?? {} },
+    }));
   }
 
   /**
@@ -1361,7 +1841,13 @@ export class TransformersProvider implements ModelProvider {
     const tokenizer = await library.AutoTokenizer.from_pretrained(this.repo, options);
     return {
       tokenizer,
-      template: (messages, opts) => tokenizer.apply_chat_template(messages, opts),
+      // `tokenize: false`, SPELLED OUT. A processor's `apply_chat_template` answers text; a
+      // tokenizer's defaults to `tokenize: true` and answers token ids, which `encode` below then
+      // tokenised as if they were a prompt and handed the model an `input_ids` of shape [1, 0]. On
+      // 2026-09-17 that surfaced as ONNX Runtime's "GroupQueryAttention ... Invalid dispatch group
+      // size (0, 1, 1)" on Granite 4.0 1B, the first text-only row anyone actually ran on this road;
+      // Phi-4 mini and Llama 3.2 3B share it and had never answered either.
+      template: (messages, opts) => tokenizer.apply_chat_template(messages, { ...opts, tokenize: false }),
       // A tokenizer's call is synchronous in the installed library; `await` on a plain object is a
       // microtask and keeps ONE shape for both doors, which is cheaper than two generation paths.
       encode: async (prompt) => await tokenizer(prompt, { add_special_tokens: false }),
@@ -1371,7 +1857,12 @@ export class TransformersProvider implements ModelProvider {
   /** The model's inputs for one request: the templated transcript plus the decoded pictures. */
   private async buildInputs(library: TransformersLibrary, prompt: PromptSide, req: ChatRequest): Promise<Record<string, unknown>> {
     const { messages, images } = this.buildMessages(req);
+    const tools = this.toolSpecs(req.tools);
     const text = prompt.template(messages, {
+      // THE DECLARATIONS, WHERE THE MODEL EXPECTS THEM (2026-09-17). Undefined on the fallback road,
+      // and `apply_chat_template` reads a missing `tools` as `null` exactly as it always did, so a
+      // template that has no tool branch renders the same string it rendered yesterday.
+      ...(tools ? { tools } : {}),
       // Gemma 4's and Qwen3.5's thinking modes are opt-in through a token their templates write; an
       // agent loop wants the answer, not the reasoning. A template that has never heard of the
       // variable (Phi's four lines, Llama's) simply ignores it, which is why it is passed to both.
@@ -1399,11 +1890,21 @@ export class TransformersProvider implements ModelProvider {
     return out;
   }
 
-  private finish(raw: string, fallback: boolean): ChatResponse {
+  /**
+   * The answer, cut at the turn's end, with any call taken out of it.
+   *
+   * TWO PARSERS AND AN ORDER (2026-09-17). On a native row the tags are what the model was ASKED
+   * for, so `parseTaggedToolCalls` reads them first; when it finds none the fallback parser gets the
+   * same text as a second chance, because a model that has seen a million prompt-taught examples can
+   * still answer with a bare `{"tool_call": …}` object and a call we refused to read is a turn that
+   * silently did nothing. On a fallback row only the second parser runs, exactly as before.
+   */
+  private finish(raw: string, tools: boolean): ChatResponse {
     // `skip_special_tokens` already drops the real markers; this catches a model that TYPED one as
     // text and ran past the end of its own turn, which no tokenizer setting can prevent.
     const text = stopAtTurnEnd(raw, this.family);
-    const parsed = fallback ? parseFallbackToolCalls(text) : { text, calls: [] as ToolCall[] };
+    const native = tools && this.nativeTools ? parseTaggedToolCalls(text) : null;
+    const parsed = native?.calls.length ? native : tools ? parseFallbackToolCalls(text) : { text, calls: [] as ToolCall[] };
     const message: ChatMessage = { role: "assistant", content: parsed.text };
     if (parsed.calls.length) message.toolCalls = parsed.calls;
     return { message, finishReason: mapFinishReason(undefined, parsed.calls.length > 0) };
@@ -1455,7 +1956,7 @@ export class TransformersProvider implements ModelProvider {
     const { library, prompt, model } = await this.load();
     throwIfAborted(this.id, req);
     const inputs = await this.buildInputs(library, prompt, req);
-    const fallback = Boolean(req.tools?.length);
+    const withTools = Boolean(req.tools?.length);
 
     const queue: string[] = [];
     let wake: (() => void) | null = null;
@@ -1547,7 +2048,7 @@ export class TransformersProvider implements ModelProvider {
     const raw = buffer;
     const text = cut ? raw : stopAtTurnEnd(raw, this.family);
     if (text.length > emitted) yield { type: "text", delta: text.slice(emitted) };
-    const response = this.finish(raw, fallback);
+    const response = this.finish(raw, withTools);
     for (const call of response.message.toolCalls ?? []) yield { type: "tool_call", call };
     yield { type: "done", response };
   }

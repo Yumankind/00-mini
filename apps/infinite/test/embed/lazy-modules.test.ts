@@ -1,5 +1,5 @@
 /**
- * THE THREE SEAMS, WALKED WITH A FAKE LOADER (§5.2.3, §5.2.4, §9.1).
+ * THE THREE SEAMS, WALKED WITH A FAKE LOADER.
  *
  * `bundle-budget.test.ts` pins that the brain, the wizard and the registry client are NOT in `e.js`.
  * This one pins the other half of that bargain: that they are still reachable, that nothing fetches
@@ -10,9 +10,11 @@
  */
 
 import { afterEach, describe, expect, it } from "vitest";
-import { BRAIN_MODULE, REGISTRY_MODULE, SETUP_MODULE, loadModule, resetModuleCache, useModuleImporter } from "../../embed/src/modules.js";
+import { BRAIN_MODULE, OVERBLAST_MODULE, REGISTRY_MODULE, SETUP_MODULE, loadModule, resetModuleCache, useModuleImporter } from "../../embed/src/modules.js";
+import { UNLINKED_CARD, loadOverblastModule, workspaceWanted } from "../../embed/src/overblast/seam.js";
+import { DEFAULT_CAPABILITIES } from "../../embed/src/site-config.js";
 import { hasModelProvider, loadBrainModule, loadLocalProvider, useModelProvider } from "../../embed/src/brain.js";
-import { SETUP_FAILED, SETUP_LOADING, loadSetupModule } from "../../embed/src/panel/setup-seam.js";
+import { loadSetupModule, setupFailed, setupLoading } from "../../embed/src/panel/setup-seam.js";
 import { createRegistryGate } from "../../embed/src/registry/gate.js";
 import { MemoryStore } from "../../embed/src/index/store.js";
 import { bundleKey, claimUrlFor } from "../../embed/src/registry/local.js";
@@ -69,13 +71,13 @@ describe("the gear", () => {
   it("says what it is doing, and says what happened when nothing does", async () => {
     // The two lines the panel puts in the transcript. Pinned as strings because the panel itself
     // needs a document and this suite is node (vitest.config.ts says why).
-    expect(SETUP_LOADING).toMatch(/setup/i);
-    expect(SETUP_FAILED).toContain("connection");
+    expect(setupLoading()).toMatch(/setup/i);
+    expect(setupFailed()).toContain("connection");
 
     const said: string[] = [];
     fakeImporter({});
     expect(await loadSetupModule(HOST, (m) => said.push(m))).toBeNull();
-    expect(said).toEqual([SETUP_FAILED]);
+    expect(said).toEqual([setupFailed()]);
   });
 
   it("hands back the wizard when the module is there", async () => {
@@ -126,6 +128,28 @@ describe("the brain", () => {
   });
 });
 
+describe("the linked workspace", () => {
+  const card = { linked: true, workspaceName: "Studio Vela", brain: true, knowledge: true, tasks: true, visitor: true, humanCheck: null };
+
+  it("is not fetched on a site with no link, and is not fetched on one the owner turned off", async () => {
+    const { asked } = fakeImporter({ "/m/overblast.js": { openWorkspace: async () => ({}) } });
+    // The predicate is what the loader asks BEFORE reaching for the module, and it costs nothing.
+    expect(workspaceWanted(UNLINKED_CARD, DEFAULT_CAPABILITIES)).toBe(false);
+    expect(workspaceWanted(card, { workspace: false })).toBe(false);
+    expect(asked).toEqual([]);
+    expect(workspaceWanted(card, DEFAULT_CAPABILITIES)).toBe(true);
+    await loadOverblastModule(HOST);
+    expect(asked).toEqual([OVERBLAST_MODULE]);
+  });
+
+  it("is a null and a sentence when it will not load, never an exception on somebody's page", async () => {
+    const said: string[] = [];
+    fakeImporter({});
+    expect(await loadOverblastModule(HOST, (m) => said.push(m))).toBeNull();
+    expect(said.join(" ")).toContain("did not load");
+  });
+});
+
 describe("the registry gate", () => {
   const gateFor = (store = new MemoryStore(), answers: Record<string, unknown> = {}) => {
     const asked = fakeImporter(answers).asked;
@@ -142,6 +166,26 @@ describe("the registry gate", () => {
     });
     return { gate, asked, store };
   };
+
+  it("builds ONE client for two callers in the same tick, so a new visitor registers one device, not two", async () => {
+    let built = 0;
+    let registered = 0;
+    const { gate } = gateFor(new MemoryStore(), {
+      [REGISTRY_MODULE]: {
+        createRegistryClient: () => {
+          built++;
+          let registering: Promise<unknown> | null = null;
+          return {
+            registerDevice: () => (registering ??= new Promise((r) => setTimeout(() => r({ ok: true, deviceId: `dev_${++registered}` }), 5))),
+          };
+        },
+      },
+    });
+    const [a, b] = await Promise.all([gate.registerDevice(), gate.registerDevice()]);
+    expect(built).toBe(1);
+    expect(registered).toBe(1);
+    expect(a).toEqual(b);
+  });
 
   it("reads this browser's own record with no module and no call", async () => {
     const store = new MemoryStore();
@@ -243,5 +287,28 @@ describe("the module entries are the contract the seams expect", () => {
 
     const registry = await import("../../embed/src/entries/registry.js");
     expect(typeof registry.createRegistryClient).toBe("function");
+    // `panel/lead-seam.ts` reaches the same module for the lead form.
+    expect(typeof registry.renderLeadForm).toBe("function");
+
+    // The sixth, 2026-09-12: the journey's batching loop, and only the loop.
+    const telemetry = await import("../../embed/src/entries/telemetry.js");
+    expect(typeof telemetry.createBatcher).toBe("function");
+
+    // The eighth, 2026-09-17: the linked workspace's four doors behind one call.
+    const overblast = await import("../../embed/src/entries/overblast.js");
+    expect(typeof overblast.openWorkspace).toBe("function");
+    expect(typeof overblast.createOverblastEmbedProvider).toBe("function");
+    expect(typeof overblast.createTranscriptPoster).toBe("function");
+
+    // Page prompts, 2026-09-27: `loader.ts` calls `start` positionally (bytes); `startPagePrompts` is the named form.
+    const prompts = await import("../../embed/src/entries/prompts.js");
+    expect(typeof prompts.start).toBe("function");
+    expect(typeof prompts.startPagePrompts).toBe("function");
   });
+
+  it("the report module exports the one function the loader calls", async () => {
+    // Problem reports, 2026-10-15: `loader.ts` calls `mount` positionally, in idle time, on a site with a known app.
+    const report = await import("../../embed/src/entries/report.js");
+    expect(typeof report.mount).toBe("function");
+  }, 30_000);
 });

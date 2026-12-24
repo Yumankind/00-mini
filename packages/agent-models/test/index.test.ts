@@ -21,6 +21,10 @@ const EXPECTED = [
   "contextOverflowSentence",
   "isContextOverflow",
   "throwIfAborted",
+  // the AI model region's refusals (2026-09-23): named, never switched
+  "REGION_REFUSAL_CODES",
+  "regionRefusalOf",
+  "isRegionRefusal",
   // sse
   "readSse",
   "sseSplitter",
@@ -72,10 +76,15 @@ const EXPECTED = [
   "SPONSOR_FOOTER_LEAD",
   "SPONSOREDTOKENS_API_BASE",
   "SponsoredDeviceTransport",
+  "SponsoredPersonTransport",
   "DeviceRegistrationError",
   "registerDevice",
   "sponsoredFooterExtractor",
+  "parseSponsorFooter",
   "sponsoredProvider",
+  "SPONSORED_BALANCE_HEADERS",
+  "asSponsoredPayer",
+  "readSponsoredBalance",
   // anthropic and the factories
   "AnthropicProvider",
   "ANTHROPIC_VERSION",
@@ -84,6 +93,8 @@ const EXPECTED = [
   "toAnthropicMessages",
   "readAnthropicContent",
   "overblastProvider",
+  // the header the Overblast brain pins a region with (2026-09-23)
+  "MODEL_REGION_HEADER",
   "byokProvider",
   "BYOK_BASE_URLS",
   // the local brains
@@ -93,6 +104,14 @@ const EXPECTED = [
   "WEBLLM_DEFAULT_MODEL_ID",
   "WEBLLM_NATIVE_TOOL_MODEL_IDS",
   "webllmCatalogFor",
+  // the phone tier (2026-09-12): the mirror, and the mapping from a row to a web-llm `ModelRecord`
+  "WEBLLM_MODEL_BASE_URL",
+  "webllmMirrorUrl",
+  "webllmModelRecord",
+  "webllmModelRecords",
+  "webllmModelList",
+  // the compiled phone tier (2026-09-13): these rows in the shape the ONE local picker draws
+  "webllmLocalRows",
   "supportsNativeTools",
   "LiteRtProvider",
   "LITERT_VERSION",
@@ -104,6 +123,10 @@ const EXPECTED = [
   "LITERT_DEFAULT_MODEL_ID",
   "LITERT_MAX_IMAGES",
   "LITERT_UNVERIFIED_ASSETS",
+  // MediaPipe's own two console banners, dropped for the length of one compile (2026-09-11, R6)
+  "MEDIAPIPE_LOG_BANNERS",
+  "isMediaPipeBanner",
+  "withoutMediaPipeBanners",
   "GEMMA_TERMS",
   "APACHE_2",
   // the two licences the ONNX text rows brought (2026-09-11)
@@ -124,6 +147,10 @@ const EXPECTED = [
   "TRANSFORMERS_HUB_PATH_TEMPLATE",
   "TRANSFORMERS_MIRROR_PATH_TEMPLATE",
   "ONNX_DEFAULT_WASM_PATH",
+  // the memory gate and the streamed download (2026-09-12): what a row's peak costs on this runtime,
+  // and the slice `prefetchToCache` writes at a time.
+  "ONNX_PEAK_MULTIPLIER",
+  "TRANSFORMERS_PART_BYTES",
   "GEMMA_4_E2B_ONNX_FILES",
   "GEMMA_4_E2B_ONNX_PROBE_FILE",
   // the five rows of 2026-09-11, each with the files its own q4f16 load fetches
@@ -132,6 +159,9 @@ const EXPECTED = [
   "QWEN3_5_4B_ONNX_FILES",
   "PHI_4_MINI_ONNX_FILES",
   "LLAMA_3_2_3B_ONNX_FILES",
+  // the two rows that call a tool natively (2026-09-17)
+  "GRANITE_4_1B_ONNX_FILES",
+  "GRANITE_4_350M_ONNX_FILES",
   "LOCAL_MODEL_CATALOG",
   "pathTemplateFor",
   "transformersCatalogFor",
@@ -151,6 +181,8 @@ const EXPECTED = [
   // the shared prompt-based tool fallback and the turn formats
   "fallbackToolPrompt",
   "parseFallbackToolCalls",
+  // the NATIVE parser (2026-09-17): a call the model made because its own template asked for one
+  "parseTaggedToolCalls",
   // the compact signatures the fallback emits (2026-09-11, the 4096-token regression)
   "toolSignature",
   "FALLBACK_SCHEMAS_MIN_CONTEXT",
@@ -161,6 +193,8 @@ const EXPECTED = [
   "CHATML_MARKERS",
   "PHI_MARKERS",
   "LLAMA3_MARKERS",
+  // IBM Granite 4.0's, for the cut (2026-09-17)
+  "GRANITE_MARKERS",
   "FAMILY_MARKERS",
   "turnStops",
   "turnMarkerMaxLength",
@@ -174,22 +208,33 @@ const EXPECTED = [
   "renderPrompt",
   "turnMarkerIndex",
   "stopAtTurnEnd",
+  // the model's acknowledgement of the instructions turn, for a family with no system role (2026-09-17)
+  "SYSTEM_ACK",
+  // the half-written marker at the end of a stopped generation (2026-09-11, the `</start_of_turn>` blocker)
+  "stripTurnMarkerTail",
   // the harness gate — one vocabulary with the Mac side, defined in @00/shared (2026-09-11)
   "HOSTS",
   "isHost",
   "DEFAULT_HOSTS",
   "hostsOf",
   "offeredOn",
+  // withdrawn, but still resolvable — read by `offeredOn` before `hosts` (2026-09-12)
+  "isHiddenModel",
+  // what a row can DO, as against what it may be offered (2026-09-17): the tool road it takes, and
+  // the one word the picker prints for it
+  "toolMode",
+  "callsToolsNatively",
+  "modelRole",
   // the router
   "ModelRouter",
   "localProviders",
-  // class-aware routing (§6, 2026-09-10)
+  // class-aware routing
   "providerClasses",
   "classActuallyUsed",
   // vision-aware routing (gap B10, 2026-09-10)
   "providerVision",
   "visionActuallyUsed",
-  // the brain that thinks on the person's own Mac (§8.4, 2026-09-10)
+  // the brain that thinks on the person's own Mac
   "RemoteBrainProvider",
   "REMOTE_PROVIDER_ID",
   "REMOTE_MODEL_ID",
@@ -215,7 +260,7 @@ describe("the package's public API", () => {
   });
 
   it("holds no key, token or secret of the platform's, anywhere in its constants", () => {
-    // The browser NEVER holds a platform key (§6). A literal that looks like one would be a
+    // The browser NEVER holds a platform key. A literal that looks like one would be a
     // catastrophic mistake to ship, so it is asserted rather than trusted.
     for (const [name, value] of Object.entries(api)) {
       if (typeof value !== "string") continue;

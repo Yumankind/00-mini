@@ -1,7 +1,4 @@
 /**
- * A QR encoder, written out rather than installed — docs/HANDOFF-infinite-agent.md §7, "bring it
- * with you by scanning a QR code" (apps/infinite/DESIGN.md, the landing's `#qr` section).
- *
  * WHY NOT A DEPENDENCY. Every QR library on npm is 15–60 KB of code that draws to a `<canvas>` or a
  * DOM node, and this app ships a 60 KB embed and a PWA that must work with the network gone. What is
  * actually needed is one function from a string to a grid of booleans; the rest of a library is
@@ -444,7 +441,6 @@ export interface QrSvgOptions {
   fg?: string;
   /** The light ones. Transparent by default; a scanner needs contrast, not a white box. */
   bg?: string;
-  /** The margin, in modules. The spec asks for 4; 2 scans fine on a screen and wastes less panel. */
   quiet?: number;
 }
 

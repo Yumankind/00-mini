@@ -1,13 +1,4 @@
 /**
- * Move live, the sending half — docs/HANDOFF-infinite-agent.md §7.1.
- *
- * WHY THE LOCAL COPY IS LOCKED LAST, AND ONLY ON AN ACK. §7's rule is one live residence, and the
- * failure it is trying to avoid is not "two copies" but "no copy": a browser that locked itself when
- * it finished SENDING would strand the person the moment the far side's import failed, on a device
- * that no longer opens its own agent. So this function does not touch the receipt at all — it
- * resolves with what the far side acknowledged, and the store writes the receipt from that. The
- * whole of the one-live-residence rule is therefore `await`.
- *
  * WHY THE CODE IS SHOWN BEFORE THE BUNDLE IS PACKED. Packing a real agent takes seconds (tar, gzip,
  * AES over the whole tree) and the person on the other device is waiting to type something. The room
  * exists first, the six words go on the screen, and the packing happens while they walk to the other
@@ -28,7 +19,6 @@ export type SendPhase = "opening" | "packing" | "waiting" | "sending" | "landing
 export interface SendHooks {
   /** The six words, the moment the room exists. Shown large; never logged, never in a URL. */
   onCode?(code: string): void;
-  /** The four characters, once the far side is on the channel — §7.1's confirmation on both screens. */
   onConfirmation?(confirmation: string): void;
   onPhase?(phase: SendPhase): void;
   onProgress?(sent: number, total: number): void;

@@ -5,14 +5,6 @@
  * question — is this entry still allowed to exist — and the answer depends on the session, the TTL
  * and the owner's config all at once. One owner of that question is one place to read it.
  *
- * Staleness, per §5.2.1:
- *   · every entry carries `crawledAt`; past the owner's TTL (default 7 days) it is re-fetched in
- *     the background under the on-load bounds, home page and sitemap `lastmod` first;
- *   · an entry whose `lastmod`/ETag changed is re-fetched whatever its age;
- *   · an entry that no longer answers 200 is dropped (the crawler reports it, `drop()` applies it);
- *   · an entry crawled in a different `authState` than the visitor's current one is re-fetched;
- *   · a whole index older than 30 days with no successful refresh is REBUILT from scratch rather
- *     than patched.
  */
 
 import type { AuthState, PageEntry, SearchHit, SiteMapLine } from "../types.js";
@@ -28,7 +20,7 @@ export interface StoredIndex {
   format: number;
   origin: string;
   ref: string;
-  /** The `site.json` version the index was built under; a change purges it (§5.2.1). */
+  /** The `site.json` version the index was built under; a change purges it. */
   siteVersion: number;
   createdAt: number;
   updatedAt: number;
@@ -44,7 +36,7 @@ export interface SiteIndexOptions {
 }
 
 export interface LoadOutcome {
-  /** The index was too old to patch and was thrown away (§5.2.1, 30 days). */
+  /** The index was too old to patch and was thrown away. */
   rebuilt: boolean;
   /** Entries a purge removed while loading — a site.json version change is the usual cause. */
   purged: number;
@@ -162,7 +154,7 @@ export class SiteIndex {
     return this.loadedVersion;
   }
 
-  /** The site map the agent gets at the top of its context: one line per page (§5.2.2). */
+  /** The site map the agent gets at the top of its context: one line per page. */
   map(filter?: string): SiteMapLine[] {
     const needle = filter?.trim().toLowerCase() ?? "";
     const lines: SiteMapLine[] = [];
@@ -198,7 +190,7 @@ export class SiteIndex {
     return hits;
   }
 
-  /** Literal or regex, over the indexed text AND the landmarks (§5.2.2's `site_grep`). */
+  /** Literal or regex, over the indexed text AND the landmarks. */
   grep(pattern: string, paths?: string[]): { url: string; where: string; line: string }[] {
     let re: RegExp;
     try {

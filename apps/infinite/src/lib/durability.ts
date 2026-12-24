@@ -1,12 +1,3 @@
-/**
- * Storage durability, said out loud — docs/HANDOFF-infinite-agent.md §3.3.
- *
- * WHY THE ANSWER IS SHOWN AND NOT SWALLOWED. `navigator.storage.persist()` can say no, and on Safari
- * it effectively does: script-writable storage of a site the person has not opened for seven days is
- * evicted unless the site is installed to the home screen. §3.3's instruction is to call it on first
- * agent creation and SHOW THE ANSWER, then nag once to install and offer Backup from day one. This
- * module is that honesty: it reports what the browser actually said, never a reassuring guess.
- */
 
 export type PersistVerdict = "granted" | "refused" | "unsupported";
 
@@ -52,7 +43,6 @@ export function persistTone(report: DurabilityReport): "ok" | "warn" {
   return report.verdict === "granted" ? "ok" : "warn";
 }
 
-/** iOS is the case §3.3 names by name, and the one where the install nag actually changes the outcome. */
 export function evictionRisk(): { risky: boolean; why: string } {
   const ua = typeof navigator === "undefined" ? "" : navigator.userAgent;
   const isWebkit = /Safari/.test(ua) && !/Chrome|Chromium|Edg\//.test(ua);

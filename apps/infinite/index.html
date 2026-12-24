@@ -5,8 +5,32 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>00 Mini — an AI agent you don't install</title>
     <meta name="description" content="00 Mini is a whole AI agent — files, terminal, Git, its own memory — running in your browser tab. No install, no account, offline after the first load." />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="00 Mini" />
+    <meta property="og:title" content="00 Mini — an AI agent you don't install" />
+    <meta property="og:description" content="A coding agent in your tab, and a companion for your website's visitors in one line. Free, no install, no account." />
+    <meta property="og:url" content="https://mini.0-0.chat/" />
+    <meta property="og:image" content="https://mini.0-0.chat/og.png" />
+    <meta property="og:image:type" content="image/png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="00 Mini: Mini Code, a coding agent in your tab, beside Mini for Websites, a companion for your visitors." />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="00 Mini — an AI agent you don't install" />
+    <meta name="twitter:description" content="A coding agent in your tab, and a companion for your website's visitors in one line. Free, no install, no account." />
+    <meta name="twitter:image" content="https://mini.0-0.chat/og.png" />
+    <!-- ONE CANONICAL URL PER PAGE (2026-09-25). This is `/`'s; every other route gets its own, in the
+         shell the Worker serves (apps/infinite-site/src/route-meta.ts) and in the live head on every
+         client-side move (src/mini/route-meta.ts, applied by Root.vue). The title, the description
+         and the og:/twitter: title, url and description above are rewritten per route the same way:
+         the words written here are `/`'s, and they must stay equal to that table's row for `/` —
+         test/site-route-meta.test.ts holds the two together, so the Worker's rewrite of `/` leaves
+         the file byte-for-byte as built. -->
+    <link rel="canonical" href="https://mini.0-0.chat/" />
+    <!-- THE LANDING'S ONE NEUTRAL BASE (2026-09-25 redesign): #f7f6f3 light, #0f0f10 dark — the
+         browser chrome and the pre-paint frame below match the page they sit around. -->
     <meta name="theme-color" content="#0f0f10" media="(prefers-color-scheme: dark)" />
-    <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#f7f6f3" media="(prefers-color-scheme: light)" />
     <!-- The FIRST paint, before style.css or any JS exists — same reason as packages/web-vue's
          index.html: a variable defined in the stylesheet cannot colour the frame drawn before that
          stylesheet arrives. Both themes are declared here because this app follows the system. -->
@@ -20,12 +44,12 @@
       @media (prefers-color-scheme: light) {
         html:not([data-theme="dark"]),
         html:not([data-theme="dark"]) body {
-          background: #ffffff;
+          background: #f7f6f3;
         }
       }
       html[data-theme="light"],
       html[data-theme="light"] body {
-        background: #ffffff;
+        background: #f7f6f3;
       }
     </style>
     <link rel="manifest" href="/manifest.webmanifest" />

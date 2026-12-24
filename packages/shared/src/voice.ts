@@ -224,9 +224,7 @@ export interface SpeechModelInfo {
   available: boolean;
   /** Available AND routable. The picker offers only these; the store lists everything. */
   selectable: boolean;
-  /** USD per minute of audio, normalized from whatever unit the supplier quotes — the sort column. */
   perMinuteNormalized?: number;
-  /** The supplier's own quote ("$50/1M chars"), so a normalized number can be explained. */
   priceUnitLabel: string;
   /** What the price assumes (tier, streaming vs batch). */
   priceNote?: string;
@@ -255,7 +253,6 @@ export interface SpeechModelInfo {
 
 export interface SpeechModelsResponse {
   models: SpeechModelInfo[];
-  /** When these prices were last checked against the suppliers — so a stale catalog reads as stale. */
   pricesChecked: string;
   /** Characters of speech per minute used to convert a $/1M-chars TTS quote into $/min. */
   charsPerMinute: number;

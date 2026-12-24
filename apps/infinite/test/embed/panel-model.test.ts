@@ -1,5 +1,10 @@
+import { readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { matchLandmark, planNoBrainReply, subjectOf } from "../../embed/src/panel/no-brain.js";
+import { footerCredit } from "../../embed/src/panel/credit.js";
+import { applyTranslations } from "../../src/i18n/i18n.js";
 import {
   WELL_KNOWN_PATH,
   buildSiteConfig,
@@ -13,7 +18,9 @@ import {
 import { decodeDataSite, validateSiteConfig } from "../../embed/src/site-config.js";
 import { fakeFetch } from "./helpers.js";
 
-describe("the no-brain helper (§5.2.3)", () => {
+const HERE = dirname(fileURLToPath(import.meta.url));
+
+describe("the no-brain helper", () => {
   it("turns 'where is X' into a search and a highlight", () => {
     const plan = planNoBrainReply("Where can I change my password?");
     expect(plan.intent).toBe("where");
@@ -55,7 +62,7 @@ describe("the no-brain helper (§5.2.3)", () => {
   });
 });
 
-describe("the owner's setup flow (§5.2.4)", () => {
+describe("the owner's setup flow", () => {
   const ref = "ia_abc123_xyz";
   const answers = {
     ...defaultAnswers("https://shop.example"),
@@ -126,5 +133,44 @@ describe("the owner's setup flow (§5.2.4)", () => {
     const missing = await checkSiteFile("https://shop.example", ref, fakeFetch({}).fn);
     expect(missing.ok).toBe(false);
     expect(missing.message).toContain("404");
+  });
+});
+
+/**
+ * THE ONE LINE OF ATTRIBUTION (`embed/src/panel/credit.ts`).
+ *
+ */
+describe("the footer's credit", () => {
+  it("links to the product origin's landing page, and to its root", () => {
+    expect(footerCredit("https://infinite.example").href).toBe("https://infinite.example/");
+    expect(footerCredit("http://localhost:5173").href).toBe("http://localhost:5173/");
+    expect(footerCredit("https://staging.infinite.example").href).toBe("https://staging.infinite.example/");
+  });
+
+  it("says the product's name, and never translates it", () => {
+    applyTranslations({}, null);
+    expect(footerCredit("https://infinite.example").text).toBe("Powered by 00 Mini");
+    applyTranslations({ "Powered by {product}": "Com tecnologia {product}" }, "pt");
+    expect(footerCredit("https://infinite.example").text).toBe("Com tecnologia 00 Mini");
+    // The word ORDER is the translator's: a language that puts the name first gets to.
+    applyTranslations({ "Powered by {product}": "{product} 提供" }, "ja");
+    expect(footerCredit("https://infinite.example").text).toBe("00 Mini 提供");
+    applyTranslations({}, null);
+  });
+
+  it("is the FIRST thing in the footer, before Clear memory", () => {
+    const source = readFileSync(resolve(HERE, "../../embed/src/panel/panel.ts"), "utf8");
+    const row = /const footer = el\("div", \{ className: "mini-footer" \}, \[([^\]]*)\]\)/.exec(source)?.[1];
+    // `privacy` (website chat phase 5) is the owner's privacy page, hidden when the settings carry none.
+    expect(row?.split(",").map((name) => name.trim())).toEqual(["credit", "clear", "onlyHere", "privacy", "sponsor"]);
+  });
+});
+
+describe("the credit follows the owner (D8, website chat phase 3)", () => {
+  it("says Overblast and links there on a workspace's website chat, and 00 Mini on a Mini's own", () => {
+    expect(footerCredit("https://mini.0-0.chat", "workspace")).toEqual({ text: "Powered by Overblast", href: "https://overblast.app/" });
+    expect(footerCredit("https://mini.0-0.chat").text).toBe("Powered by 00 Mini");
+    const panel = readFileSync(new URL("../../embed/src/panel/panel.ts", import.meta.url), "utf8");
+    expect(panel).toContain('footerCredit(deps.productHost, deps.ownerSetup === false ? "workspace" : "mini")');
   });
 });

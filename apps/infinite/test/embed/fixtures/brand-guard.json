@@ -1,0 +1,701 @@
+{
+  "about": "The brand contrast rule and how the chat links apply it. rule = worker/src/social/brand-contrast.ts brandContrast(input), ratios rounded to 4 places; chat = overblast-site/public/js/chat-brand.js tokens(input, theme). Asserted by overblast-site/test/brand-guard-0925.test.mjs and worker/src/social/brand-contrast.test.ts. Written by overblast-site/scripts/brand-fixture.mjs; regenerate only when the rule changes on purpose.",
+  "cases": [
+    {
+      "name": "Overblast violet (ruling D1)",
+      "input": "#6c5ce7",
+      "rule": {
+        "color": "#6c5ce7",
+        "onColor": "#ffffff",
+        "onColorRatio": 4.8584,
+        "tight": false,
+        "light": {
+          "surface": "#ffffff",
+          "ratio": 4.8584,
+          "readable": true,
+          "ink": "#6c5ce7",
+          "edge": false
+        },
+        "dark": {
+          "surface": "#121212",
+          "ratio": 3.8559,
+          "readable": false,
+          "ink": "#7b6ce9",
+          "edge": false
+        }
+      },
+      "chat": {
+        "light": {
+          "--brand": "#6c5ce7",
+          "--on-brand": "#ffffff",
+          "--brand-hover": "#6153d0",
+          "--brand-ink": "#6153d0",
+          "--brand-soft": "rgb(108 92 231 / 0.12)",
+          "--brand-line": "rgb(97 83 208 / 0.4)",
+          "--brand-edge": "transparent"
+        },
+        "dark": {
+          "--brand": "#6c5ce7",
+          "--on-brand": "#ffffff",
+          "--brand-hover": "#6153d0",
+          "--brand-ink": "#897dec",
+          "--brand-soft": "rgb(108 92 231 / 0.18)",
+          "--brand-line": "rgb(137 125 236 / 0.4)",
+          "--brand-edge": "transparent"
+        }
+      }
+    },
+    {
+      "name": "pale: Limão Café",
+      "input": "#F4D35E",
+      "rule": {
+        "color": "#f4d35e",
+        "onColor": "#111111",
+        "onColorRatio": 12.8818,
+        "tight": false,
+        "light": {
+          "surface": "#ffffff",
+          "ratio": 1.4659,
+          "readable": false,
+          "ink": "#867434",
+          "edge": true
+        },
+        "dark": {
+          "surface": "#121212",
+          "ratio": 12.7799,
+          "readable": true,
+          "ink": "#f4d35e",
+          "edge": false
+        }
+      },
+      "chat": {
+        "light": {
+          "--brand": "#f4d35e",
+          "--on-brand": "#111111",
+          "--brand-hover": "#e0c256",
+          "--brand-ink": "#6e5f2a",
+          "--brand-soft": "rgb(244 211 94 / 0.12)",
+          "--brand-line": "rgb(110 95 42 / 0.4)",
+          "--brand-edge": "rgb(110 95 42 / 0.4)"
+        },
+        "dark": {
+          "--brand": "#f4d35e",
+          "--on-brand": "#111111",
+          "--brand-hover": "#e0c256",
+          "--brand-ink": "#f4d35e",
+          "--brand-soft": "rgb(244 211 94 / 0.18)",
+          "--brand-line": "rgb(244 211 94 / 0.4)",
+          "--brand-edge": "transparent"
+        }
+      }
+    },
+    {
+      "name": "dark: Atelier Norte",
+      "input": "#1B2A41",
+      "rule": {
+        "color": "#1b2a41",
+        "onColor": "#ffffff",
+        "onColorRatio": 14.4417,
+        "tight": false,
+        "light": {
+          "surface": "#ffffff",
+          "ratio": 14.4417,
+          "readable": true,
+          "ink": "#1b2a41",
+          "edge": false
+        },
+        "dark": {
+          "surface": "#121212",
+          "ratio": 1.2972,
+          "readable": false,
+          "ink": "#767f8d",
+          "edge": true
+        }
+      },
+      "chat": {
+        "light": {
+          "--brand": "#1b2a41",
+          "--on-brand": "#ffffff",
+          "--brand-hover": "#18263b",
+          "--brand-ink": "#1b2a41",
+          "--brand-soft": "rgb(27 42 65 / 0.12)",
+          "--brand-line": "rgb(27 42 65 / 0.4)",
+          "--brand-edge": "transparent"
+        },
+        "dark": {
+          "--brand": "#1b2a41",
+          "--on-brand": "#ffffff",
+          "--brand-hover": "#18263b",
+          "--brand-ink": "#828a97",
+          "--brand-soft": "rgb(27 42 65 / 0.18)",
+          "--brand-line": "rgb(130 138 151 / 0.4)",
+          "--brand-edge": "rgb(130 138 151 / 0.4)"
+        }
+      }
+    },
+    {
+      "name": "the old orange",
+      "input": "#E8970D",
+      "rule": {
+        "color": "#e8970d",
+        "onColor": "#111111",
+        "onColorRatio": 7.9701,
+        "tight": false,
+        "light": {
+          "surface": "#ffffff",
+          "ratio": 2.3692,
+          "readable": false,
+          "ink": "#a26a09",
+          "edge": false
+        },
+        "dark": {
+          "surface": "#121212",
+          "ratio": 7.907,
+          "readable": true,
+          "ink": "#e8970d",
+          "edge": false
+        }
+      },
+      "chat": {
+        "light": {
+          "--brand": "#e8970d",
+          "--on-brand": "#111111",
+          "--brand-hover": "#d58b0c",
+          "--brand-ink": "#8b5b08",
+          "--brand-soft": "rgb(232 151 13 / 0.12)",
+          "--brand-line": "rgb(139 91 8 / 0.4)",
+          "--brand-edge": "transparent"
+        },
+        "dark": {
+          "--brand": "#e8970d",
+          "--on-brand": "#111111",
+          "--brand-hover": "#d58b0c",
+          "--brand-ink": "#e8970d",
+          "--brand-soft": "rgb(232 151 13 / 0.18)",
+          "--brand-line": "rgb(232 151 13 / 0.4)",
+          "--brand-edge": "transparent"
+        }
+      }
+    },
+    {
+      "name": "mid grey",
+      "input": "#808080",
+      "rule": {
+        "color": "#808080",
+        "onColor": "#111111",
+        "onColorRatio": 4.7812,
+        "tight": false,
+        "light": {
+          "surface": "#ffffff",
+          "ratio": 3.9494,
+          "readable": false,
+          "ink": "#737373",
+          "edge": false
+        },
+        "dark": {
+          "surface": "#121212",
+          "ratio": 4.7434,
+          "readable": true,
+          "ink": "#808080",
+          "edge": false
+        }
+      },
+      "chat": {
+        "light": {
+          "--brand": "#808080",
+          "--on-brand": "#111111",
+          "--brand-hover": "#8a8a8a",
+          "--brand-ink": "#666666",
+          "--brand-soft": "rgb(128 128 128 / 0.12)",
+          "--brand-line": "rgb(102 102 102 / 0.4)",
+          "--brand-edge": "transparent"
+        },
+        "dark": {
+          "--brand": "#808080",
+          "--on-brand": "#111111",
+          "--brand-hover": "#8a8a8a",
+          "--brand-ink": "#939393",
+          "--brand-soft": "rgb(128 128 128 / 0.18)",
+          "--brand-line": "rgb(147 147 147 / 0.4)",
+          "--brand-edge": "transparent"
+        }
+      }
+    },
+    {
+      "name": "mid grey, tight",
+      "input": "#7a7a7a",
+      "rule": {
+        "color": "#7a7a7a",
+        "onColor": "#111111",
+        "onColorRatio": 4.3992,
+        "tight": true,
+        "light": {
+          "surface": "#ffffff",
+          "ratio": 4.2924,
+          "readable": false,
+          "ink": "#747474",
+          "edge": false
+        },
+        "dark": {
+          "surface": "#121212",
+          "ratio": 4.3644,
+          "readable": false,
+          "ink": "#818181",
+          "edge": false
+        }
+      },
+      "chat": {
+        "light": {
+          "--brand": "#747474",
+          "--on-brand": "#ffffff",
+          "--brand-hover": "#686868",
+          "--brand-ink": "#686868",
+          "--brand-soft": "rgb(116 116 116 / 0.12)",
+          "--brand-line": "rgb(104 104 104 / 0.4)",
+          "--brand-edge": "transparent"
+        },
+        "dark": {
+          "--brand": "#747474",
+          "--on-brand": "#ffffff",
+          "--brand-hover": "#686868",
+          "--brand-ink": "#8e8e8e",
+          "--brand-soft": "rgb(116 116 116 / 0.18)",
+          "--brand-line": "rgb(142 142 142 / 0.4)",
+          "--brand-edge": "transparent"
+        }
+      }
+    },
+    {
+      "name": "white",
+      "input": "#FFFFFF",
+      "rule": {
+        "color": "#ffffff",
+        "onColor": "#111111",
+        "onColorRatio": 18.8831,
+        "tight": false,
+        "light": {
+          "surface": "#ffffff",
+          "ratio": 1,
+          "readable": false,
+          "ink": "#737373",
+          "edge": true
+        },
+        "dark": {
+          "surface": "#121212",
+          "ratio": 18.7337,
+          "readable": true,
+          "ink": "#ffffff",
+          "edge": false
+        }
+      },
+      "chat": {
+        "light": {
+          "--brand": "#ffffff",
+          "--on-brand": "#111111",
+          "--brand-hover": "#ebebeb",
+          "--brand-ink": "#666666",
+          "--brand-soft": "rgb(255 255 255 / 0.12)",
+          "--brand-line": "rgb(102 102 102 / 0.4)",
+          "--brand-edge": "rgb(102 102 102 / 0.4)"
+        },
+        "dark": {
+          "--brand": "#ffffff",
+          "--on-brand": "#111111",
+          "--brand-hover": "#ebebeb",
+          "--brand-ink": "#ffffff",
+          "--brand-soft": "rgb(255 255 255 / 0.18)",
+          "--brand-line": "rgb(255 255 255 / 0.4)",
+          "--brand-edge": "transparent"
+        }
+      }
+    },
+    {
+      "name": "black",
+      "input": "#000000",
+      "rule": {
+        "color": "#000000",
+        "onColor": "#ffffff",
+        "onColorRatio": 21,
+        "tight": false,
+        "light": {
+          "surface": "#ffffff",
+          "ratio": 21,
+          "readable": true,
+          "ink": "#000000",
+          "edge": false
+        },
+        "dark": {
+          "surface": "#121212",
+          "ratio": 1.121,
+          "readable": false,
+          "ink": "#808080",
+          "edge": true
+        }
+      },
+      "chat": {
+        "light": {
+          "--brand": "#000000",
+          "--on-brand": "#ffffff",
+          "--brand-hover": "#000000",
+          "--brand-ink": "#000000",
+          "--brand-soft": "rgb(0 0 0 / 0.12)",
+          "--brand-line": "rgb(0 0 0 / 0.4)",
+          "--brand-edge": "transparent"
+        },
+        "dark": {
+          "--brand": "#000000",
+          "--on-brand": "#ffffff",
+          "--brand-hover": "#000000",
+          "--brand-ink": "#8c8c8c",
+          "--brand-soft": "rgb(0 0 0 / 0.18)",
+          "--brand-line": "rgb(140 140 140 / 0.4)",
+          "--brand-edge": "rgb(140 140 140 / 0.4)"
+        }
+      }
+    },
+    {
+      "name": "short hex",
+      "input": "#abc",
+      "rule": {
+        "color": "#aabbcc",
+        "onColor": "#111111",
+        "onColorRatio": 9.6117,
+        "tight": false,
+        "light": {
+          "surface": "#ffffff",
+          "ratio": 1.9646,
+          "readable": false,
+          "ink": "#66707a",
+          "edge": false
+        },
+        "dark": {
+          "surface": "#121212",
+          "ratio": 9.5357,
+          "readable": true,
+          "ink": "#aabbcc",
+          "edge": false
+        }
+      },
+      "chat": {
+        "light": {
+          "--brand": "#aabbcc",
+          "--on-brand": "#111111",
+          "--brand-hover": "#9cacbc",
+          "--brand-ink": "#5e6770",
+          "--brand-soft": "rgb(170 187 204 / 0.12)",
+          "--brand-line": "rgb(94 103 112 / 0.4)",
+          "--brand-edge": "transparent"
+        },
+        "dark": {
+          "--brand": "#aabbcc",
+          "--on-brand": "#111111",
+          "--brand-hover": "#9cacbc",
+          "--brand-ink": "#aabbcc",
+          "--brand-soft": "rgb(170 187 204 / 0.18)",
+          "--brand-line": "rgb(170 187 204 / 0.4)",
+          "--brand-edge": "transparent"
+        }
+      }
+    },
+    {
+      "name": "console fixture pale",
+      "input": "#f5e6a8",
+      "rule": {
+        "color": "#f5e6a8",
+        "onColor": "#111111",
+        "onColorRatio": 15.0765,
+        "tight": false,
+        "light": {
+          "surface": "#ffffff",
+          "ratio": 1.2525,
+          "readable": false,
+          "ink": "#7b7354",
+          "edge": true
+        },
+        "dark": {
+          "surface": "#121212",
+          "ratio": 14.9572,
+          "readable": true,
+          "ink": "#f5e6a8",
+          "edge": false
+        }
+      },
+      "chat": {
+        "light": {
+          "--brand": "#f5e6a8",
+          "--on-brand": "#111111",
+          "--brand-hover": "#e1d49b",
+          "--brand-ink": "#6e674c",
+          "--brand-soft": "rgb(245 230 168 / 0.12)",
+          "--brand-line": "rgb(110 103 76 / 0.4)",
+          "--brand-edge": "rgb(110 103 76 / 0.4)"
+        },
+        "dark": {
+          "--brand": "#f5e6a8",
+          "--on-brand": "#111111",
+          "--brand-hover": "#e1d49b",
+          "--brand-ink": "#f5e6a8",
+          "--brand-soft": "rgb(245 230 168 / 0.18)",
+          "--brand-line": "rgb(245 230 168 / 0.4)",
+          "--brand-edge": "transparent"
+        }
+      }
+    },
+    {
+      "name": "console fixture dark",
+      "input": "#1a1a2e",
+      "rule": {
+        "color": "#1a1a2e",
+        "onColor": "#ffffff",
+        "onColorRatio": 17.0575,
+        "tight": false,
+        "light": {
+          "surface": "#ffffff",
+          "ratio": 17.0575,
+          "readable": true,
+          "ink": "#1a1a2e",
+          "edge": false
+        },
+        "dark": {
+          "surface": "#121212",
+          "ratio": 1.0983,
+          "readable": false,
+          "ink": "#81818c",
+          "edge": true
+        }
+      },
+      "chat": {
+        "light": {
+          "--brand": "#1a1a2e",
+          "--on-brand": "#ffffff",
+          "--brand-hover": "#171729",
+          "--brand-ink": "#1a1a2e",
+          "--brand-soft": "rgb(26 26 46 / 0.12)",
+          "--brand-line": "rgb(26 26 46 / 0.4)",
+          "--brand-edge": "transparent"
+        },
+        "dark": {
+          "--brand": "#1a1a2e",
+          "--on-brand": "#ffffff",
+          "--brand-hover": "#171729",
+          "--brand-ink": "#8d8d97",
+          "--brand-soft": "rgb(26 26 46 / 0.18)",
+          "--brand-line": "rgb(141 141 151 / 0.4)",
+          "--brand-edge": "rgb(141 141 151 / 0.4)"
+        }
+      }
+    },
+    {
+      "name": "green",
+      "input": "#0b6e4f",
+      "rule": {
+        "color": "#0b6e4f",
+        "onColor": "#ffffff",
+        "onColorRatio": 6.2546,
+        "tight": false,
+        "light": {
+          "surface": "#ffffff",
+          "ratio": 6.2546,
+          "readable": true,
+          "ink": "#0b6e4f",
+          "edge": false
+        },
+        "dark": {
+          "surface": "#121212",
+          "ratio": 2.9952,
+          "readable": false,
+          "ink": "#3c8b72",
+          "edge": false
+        }
+      },
+      "chat": {
+        "light": {
+          "--brand": "#0b6e4f",
+          "--on-brand": "#ffffff",
+          "--brand-hover": "#0a6347",
+          "--brand-ink": "#0b6e4f",
+          "--brand-soft": "rgb(11 110 79 / 0.12)",
+          "--brand-line": "rgb(11 110 79 / 0.4)",
+          "--brand-edge": "transparent"
+        },
+        "dark": {
+          "--brand": "#0b6e4f",
+          "--on-brand": "#ffffff",
+          "--brand-hover": "#0a6347",
+          "--brand-ink": "#549a84",
+          "--brand-soft": "rgb(11 110 79 / 0.18)",
+          "--brand-line": "rgb(84 154 132 / 0.4)",
+          "--brand-edge": "transparent"
+        }
+      }
+    },
+    {
+      "name": "pure red",
+      "input": "#ff0000",
+      "rule": {
+        "color": "#ff0000",
+        "onColor": "#111111",
+        "onColorRatio": 4.7226,
+        "tight": false,
+        "light": {
+          "surface": "#ffffff",
+          "ratio": 3.9985,
+          "readable": false,
+          "ink": "#e60000",
+          "edge": false
+        },
+        "dark": {
+          "surface": "#121212",
+          "ratio": 4.6852,
+          "readable": true,
+          "ink": "#ff0000",
+          "edge": false
+        }
+      },
+      "chat": {
+        "light": {
+          "--brand": "#ff0000",
+          "--on-brand": "#111111",
+          "--brand-hover": "#ff1414",
+          "--brand-ink": "#cc0000",
+          "--brand-soft": "rgb(255 0 0 / 0.12)",
+          "--brand-line": "rgb(204 0 0 / 0.4)",
+          "--brand-edge": "transparent"
+        },
+        "dark": {
+          "--brand": "#ff0000",
+          "--on-brand": "#111111",
+          "--brand-hover": "#ff1414",
+          "--brand-ink": "#ff4040",
+          "--brand-soft": "rgb(255 0 0 / 0.18)",
+          "--brand-line": "rgb(255 64 64 / 0.4)",
+          "--brand-edge": "transparent"
+        }
+      }
+    },
+    {
+      "name": "pure green",
+      "input": "#00ff00",
+      "rule": {
+        "color": "#00ff00",
+        "onColor": "#111111",
+        "onColorRatio": 13.7613,
+        "tight": false,
+        "light": {
+          "surface": "#ffffff",
+          "ratio": 1.3722,
+          "readable": false,
+          "ink": "#008000",
+          "edge": true
+        },
+        "dark": {
+          "surface": "#121212",
+          "ratio": 13.6524,
+          "readable": true,
+          "ink": "#00ff00",
+          "edge": false
+        }
+      },
+      "chat": {
+        "light": {
+          "--brand": "#00ff00",
+          "--on-brand": "#111111",
+          "--brand-hover": "#00eb00",
+          "--brand-ink": "#007300",
+          "--brand-soft": "rgb(0 255 0 / 0.12)",
+          "--brand-line": "rgb(0 115 0 / 0.4)",
+          "--brand-edge": "rgb(0 115 0 / 0.4)"
+        },
+        "dark": {
+          "--brand": "#00ff00",
+          "--on-brand": "#111111",
+          "--brand-hover": "#00eb00",
+          "--brand-ink": "#00ff00",
+          "--brand-soft": "rgb(0 255 0 / 0.18)",
+          "--brand-line": "rgb(0 255 0 / 0.4)",
+          "--brand-edge": "transparent"
+        }
+      }
+    },
+    {
+      "name": "blue",
+      "input": "#3b82f6",
+      "rule": {
+        "color": "#3b82f6",
+        "onColor": "#111111",
+        "onColorRatio": 5.1342,
+        "tight": false,
+        "light": {
+          "surface": "#ffffff",
+          "ratio": 3.6779,
+          "readable": false,
+          "ink": "#326fd1",
+          "edge": false
+        },
+        "dark": {
+          "surface": "#121212",
+          "ratio": 5.0936,
+          "readable": true,
+          "ink": "#3b82f6",
+          "edge": false
+        }
+      },
+      "chat": {
+        "light": {
+          "--brand": "#3b82f6",
+          "--on-brand": "#111111",
+          "--brand-hover": "#4b8cf7",
+          "--brand-ink": "#2f68c5",
+          "--brand-soft": "rgb(59 130 246 / 0.12)",
+          "--brand-line": "rgb(47 104 197 / 0.4)",
+          "--brand-edge": "transparent"
+        },
+        "dark": {
+          "--brand": "#3b82f6",
+          "--on-brand": "#111111",
+          "--brand-hover": "#4b8cf7",
+          "--brand-ink": "#4e8ef6",
+          "--brand-soft": "rgb(59 130 246 / 0.18)",
+          "--brand-line": "rgb(78 142 246 / 0.4)",
+          "--brand-edge": "transparent"
+        }
+      }
+    },
+    {
+      "name": "not a colour",
+      "input": "red",
+      "rule": null,
+      "chat": {
+        "light": null,
+        "dark": null
+      }
+    },
+    {
+      "name": "empty",
+      "input": "",
+      "rule": null,
+      "chat": {
+        "light": null,
+        "dark": null
+      }
+    },
+    {
+      "name": "nothing",
+      "input": null,
+      "rule": null,
+      "chat": {
+        "light": null,
+        "dark": null
+      }
+    },
+    {
+      "name": "bad hex",
+      "input": "#GGGGGG",
+      "rule": null,
+      "chat": {
+        "light": null,
+        "dark": null
+      }
+    }
+  ]
+}

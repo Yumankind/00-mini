@@ -1,8 +1,7 @@
 /**
  * A BRAIN THAT BRINGS ITS OWN TOOLS — `ModelInfo.supportsTools: false`, respected by the loop.
  *
- * The peer this exists for is the agent on the person's own Mac (`RemoteBrainProvider` in
- * `@00/agent-models`, docs/HANDOFF-infinite-agent.md §8.4): a whole agent with a shell, a filesystem
+ * The peer this exists for is the agent on the person's own Mac: a whole agent with a shell, a filesystem
  * and a git of its own, reached over a relay that carries one string each way. Handing it this
  * browser's tool schemas invites it to call something that exists nowhere it can see, so the loop
  * withholds them — and says so under the answer, because "it did not use my tools" is a thing a

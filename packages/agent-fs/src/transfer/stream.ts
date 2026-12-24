@@ -1,6 +1,4 @@
 /**
- * The two ends of a live transfer, over any `TransferChannel` — docs/HANDOFF-infinite-agent.md §7.1.
- *
  * WHY BOTH ENDS LIVE IN ONE FILE, IN THIS PACKAGE. Three hosts run this code: the PWA sends and
  * receives, the 00 web UI inside the Mac's WKWebView receives, and a phone browser does both. A
  * sender and a receiver written twice drift on the first change — a renamed frame, a different order
@@ -139,9 +137,6 @@ export interface SendBundleResult {
 /**
  * Send one bundle and WAIT for the far side to say it landed.
  *
- * The order is: peer says ready (with its fingerprint) → hello → chunks → done → ack. Nothing about
- * the local copy changes here; the caller locks its agent only on the resolved result, which is
- * §7's one-live-residence rule expressed as control flow.
  */
 export async function sendBundle(channel: TransferChannel, opts: SendBundleOptions): Promise<SendBundleResult> {
   const control = new ControlWaiter(channel);

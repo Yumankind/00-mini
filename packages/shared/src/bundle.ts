@@ -4,7 +4,7 @@
  *
  * The engine's `apps/00d/src/burst-bundle.ts` is the reference implementation, and until now it was
  * also the only specification. That was fine while every producer was Node. It stops being fine the
- * moment a browser writes one (docs/HANDOFF-infinite-agent.md §3.2): a `.00agent` exported from OPFS
+ * moment a browser writes one: a `.00agent` exported from OPFS
  * has to be importable by the Mac engine unchanged, so the format belongs here, beside the types,
  * where both sides read it.
  *
@@ -27,10 +27,7 @@
  * THE MANIFEST, at `burst.json`: `BurstManifest` below, JSON, UTF-8. A browser-made FULL bundle
  * declares `version: 1` (the version every engine, including the oldest container one, imports) and
  * `host: "browser"`. Version 2 is session mode and carries the baseline; nothing browser-side writes
- * it yet. (docs/HANDOFF-infinite-agent.md §3.2 sketches the `.00agent` as "manifest version 2" —
- * that reads the version as a document revision, which it is not: the number says WHICH PAYLOAD
- * LAYOUT the reader must expect, and a full move's layout is 1. An engine will import a version-2
- * full bundle too, but writing one gains nothing and costs the oldest reader.)
+ * it yet.
  *
  * UNKNOWN FIELDS ARE TOLERATED, BY RULE. The reader parses this shape out of JSON and consults the
  * fields it knows; a field a newer host added is carried along and ignored. That is why `host` could

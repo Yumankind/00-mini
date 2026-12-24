@@ -15,6 +15,13 @@
  * serves it back with links, assets, `fetch`, forms and virtual ports all working, and every HTML page
  * it serves carries the inspector.
  *
+ * WHAT THE LIVE ROAD POSTS. The page's own folder, when the page HAS one of its own. A page at the
+ * top of the workspace does not: its folder is `docs/`, `uploads/`, every project and the agent's
+ * memory, which is both far more than the page needs and far more than anyone means to send to
+ * another origin by clicking Preview. Such a page is posted BY REFERENCE instead: itself, plus the
+ * local files it names, and nothing else (`buildPageSet`). A folder too big for the caps takes the
+ * same road rather than losing the live preview altogether, and the pane says which it did.
+ *
  * **Snapshot** (the fallback, and what the pane did before). The page and its assets are inlined into
  * one document and handed to an opaque `srcdoc` frame. Links do not navigate and `fetch` has no origin
  * to reach — the pane says so — but it needs nothing deployed, so it is what a build with no
@@ -26,9 +33,6 @@
  * frame's own `location.origin` is the string `"null"` and it would otherwise have to post to `"*"`.
  * Clicking an element in either road puts a chip in the composer.
  *
- * THE AGENT STILL DOES NOT DRIVE THIS. There is no `preview` tool: the person opens a page from the
- * Files pane, and the person decides what to send. A tool that made a pane appear and picked its own
- * elements would be the agent taking the screen, which is a decision §4.3 has not been asked.
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import type { AgentEvent } from "@00/agent-runtime";
@@ -37,8 +41,13 @@ import { buildPortPreview, buildPreview, type PreviewBuild } from "../power/prev
 import {
   PREVIEW_SANDBOX,
   buildFileSet,
+  buildPageSet,
   createPreviewHost,
+  fileOf,
+  folderOf,
+  isWholeWorkspace,
   reReadFile,
+  type FileSetResult,
   type PreviewHost,
 } from "../power/preview-host.js";
 import { isPreviewablePath } from "../lib/files-tree.js";
@@ -62,17 +71,21 @@ import {
   previewAddress,
   previewHost as hostState,
   previewNote,
+  previewServed,
   selection,
   selectionChip,
   setAddress,
   setHostState,
   setSelection,
+  setServed,
   toggleInspecting,
 } from "../state/preview.js";
 
 const build = ref<PreviewBuild | null>(null);
 const error = ref<string | null>(null);
 const loading = ref(false);
+/** True only while the live road is reading and posting, so the in-flight line says which road it is. */
+const posting = ref(false);
 const path = computed(() => (selectedPath.value && isPreviewablePath(selectedPath.value) ? selectedPath.value : null));
 /** Which port this pane is showing, or `null` for "show the selected file". */
 const openPort = ref<number | null>(null);
@@ -88,21 +101,31 @@ const siteId = ref(newSiteId());
 let host: PreviewHost | null = null;
 /** The folder currently posted to the host — what a `file_changed` is compared against. */
 let postedRoot: string | null = null;
+/**
+ * The exact workspace paths posted, when the post was BY REFERENCE (`buildPageSet`) rather than a
+ * folder. `null` means "a whole folder is on the host", and then everything under `postedRoot`
+ * belongs to the preview. See `onFileChanged`.
+ */
+let postedFiles: Set<string> | null = null;
 
-/** True while the pane is actually using the host. A failed handshake drops back to the snapshot. */
-const live = computed(() => liveAvailable.value && hostState.value !== "failed");
+/**
+ * Whether the LIVE ROAD IS OPEN: this build has a host and the handshake did not fail. It is not the
+ * same question as "is the live frame the thing to look at": see `live` below. `render()` asks this
+ * one, so a page that fell back to the snapshot once can still be posted live on the next attempt.
+ */
+const hostUsable = computed(() => liveAvailable.value && hostState.value !== "failed");
+
+/**
+ * WHETHER THE LIVE FRAME IS THE THING TO LOOK AT, which is true only once something has been posted
+ * to it. An empty host frame shows the host's own words ("Ready, waiting for the app to post a
+ * folder."), and for a while that sentence was what a person got whenever a post was refused, threw,
+ * or was still in flight: the app's snapshot, its error line and its notes were all behind
+ * `v-if="!live"` and so were never drawn. The frame the person sees now follows what was actually
+ * served, and everything the app has to say is shown whenever it is not.
+ */
+const live = computed(() => hostUsable.value && previewServed.value);
 
 const hostSrc = computed(() => (origin ? `${origin}/#o=${encodeURIComponent(location.origin)}` : ""));
-
-function folderOf(file: string): string {
-  const slash = file.lastIndexOf("/");
-  return slash < 0 ? "" : file.slice(0, slash);
-}
-
-function fileOf(file: string): string {
-  const slash = file.lastIndexOf("/");
-  return slash < 0 ? file : file.slice(slash + 1);
-}
 
 // ── Painting ─────────────────────────────────────────────────────────────────────────────────────
 
@@ -119,41 +142,73 @@ async function render(): Promise<void> {
   const port = openPort.value;
   error.value = null;
   noteLines.value = [];
+  // Nothing is on the live frame until this run puts it there. Every road out of here either posts
+  // and says so, or leaves the frame hidden and lets the app's own words through.
+  setServed(false);
   if (port === null && (!owned || !target)) {
     build.value = null;
     return;
   }
-  if (live.value && host && hostState.value === "live") {
+  if (hostUsable.value && host && hostState.value === "live") {
     try {
       if (port !== null) {
         setAddress(host.portUrl(siteId.value, port));
         host.navigate(host.portUrl(siteId.value, port));
         postedRoot = null;
+        postedFiles = null;
+        setServed(true);
         return;
       }
       loading.value = true;
+      posting.value = true;
       const root = folderOf(target!);
-      const set = await buildFileSet(owned!.fs, root, { entry: fileOf(target!) });
+      const notes: string[] = [];
+      /**
+       * WHICH SET GOES OVER. A page in its own folder posts the FOLDER, which is the whole point of
+       * the live road: the site's other pages, its assets and its links all work. A page sitting at
+       * the top of the workspace has no folder of its own: its "folder" is everything the person
+       * owns, so it posts ITSELF AND WHAT IT NAMES instead. A folder that is refused by the caps
+       * takes the same second road rather than dropping to the snapshot, because one page served
+       * live beats a whole folder not served at all.
+       */
+      let byReference = isWholeWorkspace(root);
+      let set: FileSetResult = byReference
+        ? await buildPageSet(owned!.fs, target!)
+        : await buildFileSet(owned!.fs, root, { entry: fileOf(target!) });
+      if (!byReference && set.plan.refusal) {
+        notes.push(set.plan.refusal);
+        byReference = true;
+        set = await buildPageSet(owned!.fs, target!);
+      }
+      if (byReference && !set.plan.refusal) {
+        notes.push(`Serving ${fileOf(target!)} and the files it names, not the whole folder.`);
+      }
       if (set.plan.refusal) {
         // Too big to post is not a reason to show nothing: the snapshot road still works, and the
         // pane says which limit was hit rather than leaving a blank frame.
-        noteLines.value = [set.plan.refusal];
+        noteLines.value = [...notes, set.plan.refusal];
         await renderSnapshot();
         return;
       }
       postedRoot = root;
+      postedFiles = byReference ? new Set(set.files.map((file) => file.source ?? "")) : null;
       host.send(set.files, siteId.value, set.entry);
       setAddress(host.siteUrl(siteId.value, set.entry));
+      setServed(true);
+      if (set.missing.length) notes.push(`Not found: ${set.missing.slice(0, 6).join(", ")}.`);
       if (set.plan.skipped.length) {
-        noteLines.value = [`Left out: ${set.plan.skipped.slice(0, 6).map((s) => s.path).join(", ")}.`];
+        notes.push(`Left out: ${set.plan.skipped.slice(0, 6).map((s) => s.path).join(", ")}.`);
       }
+      noteLines.value = notes;
       build.value = null;
       return;
     } catch (err) {
       error.value = err instanceof Error ? err.message : String(err);
+      setServed(false);
       return;
     } finally {
       loading.value = false;
+      posting.value = false;
     }
   }
   await renderSnapshot();
@@ -164,6 +219,7 @@ async function renderSnapshot(): Promise<void> {
   const target = path.value;
   const port = openPort.value;
   build.value = null;
+  posting.value = false;
   loading.value = true;
   try {
     const made = port === null ? await buildPreview(owned!.fs, target!) : await buildPortPreview(port);
@@ -278,9 +334,17 @@ let detachFiles: (() => void) | null = null;
  * The agent wrote a file; the preview follows. ONE file at a time rather than the whole folder,
  * because a re-post of twenty megabytes on every keystroke of an `edit` tool is a stutter the person
  * would blame on the page they are looking at.
+ *
+ * WHEN THE POST WAS BY REFERENCE, only what was posted is followed: `postedFiles` holds those exact
+ * paths (the entry page among them), and a write to anything else under the root is not this
+ * preview's business, because the root in that case is the whole workspace, and every note the agent saves
+ * would otherwise be pushed to another origin. A file the page starts referencing only NOW is picked
+ * up on the next full render (the Reload button, or selecting the page again), which is a smaller
+ * price than re-reading the page's references on every write.
  */
 function onFileChanged(event: AgentEvent): void {
   if (event.type !== "file_changed" || !host || postedRoot === null) return;
+  if (postedFiles && !postedFiles.has(event.path)) return;
   const owned = agent.value;
   if (!owned) return;
   void reReadFile(owned.fs, postedRoot, event.path).then((file) => {
@@ -461,11 +525,16 @@ async function sendSelection(): Promise<void> {
         title="Preview"
         class="w-full h-full border-0 bg-white"
       />
+      <!-- Everything the APP has to say, shown whenever the live frame is not what to look at. The
+           host's frame stays mounted behind this and hidden: its own "waiting for a folder" line is
+           the host talking to itself, never an answer to the person. -->
       <template v-if="!live">
-        <p v-if="!path && openPort === null" class="text-[12px] text-[var(--color-ink-dim)] p-4">
+        <p v-if="loading" class="text-[12px] text-[var(--color-ink-dim)] p-4 ia-pulse">
+          {{ posting ? "Posting the folder…" : "Reading the page…" }}
+        </p>
+        <p v-else-if="!path && openPort === null" class="text-[12px] text-[var(--color-ink-dim)] p-4">
           Pick an <span class="font-mono">.html</span> file in the tree to see it rendered.
         </p>
-        <p v-else-if="loading" class="text-[12px] text-[var(--color-ink-dim)] p-4 ia-pulse">Reading the page…</p>
         <p v-else-if="error" class="text-[12px] text-[var(--color-red)] p-4">{{ error }}</p>
         <iframe
           v-else-if="build"
@@ -476,12 +545,6 @@ async function sendSelection(): Promise<void> {
           class="w-full h-full border-0 bg-white"
         />
       </template>
-      <p
-        v-else-if="loading"
-        class="absolute left-0 top-0 px-3 py-1.5 text-[10px] text-[var(--color-ink-dim)] ia-pulse"
-      >
-        Posting the folder…
-      </p>
     </div>
   </div>
 </template>

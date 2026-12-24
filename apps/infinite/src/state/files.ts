@@ -1,13 +1,6 @@
 /**
  * The Files pane — a tree over `AgentFs`, a viewer, and (since the power shell, B7) writing.
  *
- * WHY IT IS NO LONGER READ-ONLY. The old rule here was that a second, silent write path into the
- * agent's folder would be a way to change files the agent had already read this turn, with nothing
- * in the session saying it happened. That reasoning was right about SILENT and wrong about the
- * SECOND path: the plan's §1 gives the owned agent a power shell with an editor and a file manager,
- * and §4.5 states the rule that settles it — in the owned agent the owner IS at the machine. So the
- * writes are here, and the objection is answered rather than avoided:
- *
  *   - every write goes through the SAME `AgentFs` the tools use, so the agent's next `read` sees it
  *     and the runtime's read-before-overwrite guard (`SeenFiles`) treats it as the change it is;
  *   - every write refreshes this tree, so the pane never shows a folder that is no longer true;
@@ -31,6 +24,7 @@ import {
   isMarkdownPath,
   isTextPath,
   joinPath,
+  treeIsStale,
   nameProblem,
   parentOf,
   removeNode,
@@ -47,15 +41,31 @@ const selected = ref<string | null>(null);
 const contents = ref<string | null>(null);
 const loading = ref(false);
 const error = ref<string | null>(null);
+/** Epoch ms of the last successful walk; 0 until one has happened. Read by `filesAreStale`. */
+const walkedAt = ref(0);
 
 export const fileTree = computed(() => tree.value);
+export const filesLoadedAt = computed(() => walkedAt.value);
+
+/**
+ * Whether a reader that does not DRAW the tree should ask for one first (⌘K, QA G2). The rule itself
+ * is `treeIsStale` in lib/files-tree.ts, where a test can hold it.
+ */
+export function filesAreStale(now = Date.now(), windowMs?: number): boolean {
+  return treeIsStale(tree.value.length, walkedAt.value, now, windowMs);
+}
+
+/** Walk only when the tree is empty or old, and never twice at once. Returns when the tree is usable. */
+export async function ensureFiles(now = Date.now()): Promise<void> {
+  if (loading.value || !filesAreStale(now)) return;
+  await refreshFiles();
+}
 export const openFolders = computed(() => expanded.value);
 export const selectedPath = computed(() => selected.value);
 export const fileText = computed(() => contents.value);
 export const filesLoading = computed(() => loading.value);
 export const filesError = computed(() => error.value);
 
-// ── The editor (§1's centre pane) ────────────────────────────────────────────────────────────────
 
 const draft = ref("");
 const savedText = ref("");
@@ -90,6 +100,7 @@ export async function refreshFiles(): Promise<void> {
   error.value = null;
   try {
     tree.value = buildTree(await walkAll(owned.fs));
+    walkedAt.value = Date.now();
   } catch (err) {
     error.value = err instanceof Error ? err.message : String(err);
     tree.value = [];
@@ -265,10 +276,6 @@ export async function deletePath(path: string): Promise<boolean> {
   return done;
 }
 
-/**
- * An upload is a write like any other — the bytes land in the agent's folder where the agent can
- * read them, not in a staging area it would have to be told about.
- */
 export async function uploadInto(dir: string, files: { name: string; bytes: Uint8Array }[]): Promise<number> {
   let written = 0;
   for (const file of files) {
@@ -363,6 +370,7 @@ export function nodeAt(path: string): TreeNode | null {
 }
 
 export function resetFiles(): void {
+  walkedAt.value = 0;
   tree.value = [];
   expanded.value = new Set(["workspace"]);
   detachFiles?.();

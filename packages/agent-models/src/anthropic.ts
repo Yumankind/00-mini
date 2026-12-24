@@ -27,11 +27,6 @@
  * way — `vision: true` sends, anything else does not, because the frozen `ModelInfo` says an absent
  * flag means text-only.
  *
- * `anthropic-dangerous-direct-browser-access: true` is what makes the call answerable from a page at
- * all: without it the API sends no CORS headers and the browser refuses the response before we see
- * it. The header's name is the vendor saying what it is — the person's own key, in the person's own
- * browser, sealed in the vault of §4.5 and never an embed's (§6.1 level 3 vs §6.2). Nothing in this
- * package ever puts a key on a page it does not own.
  */
 
 import { ProviderError, providerErrorFromResponse, providerErrorFromThrow, throwIfAborted } from "./errors.js";

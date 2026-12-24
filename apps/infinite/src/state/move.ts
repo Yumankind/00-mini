@@ -1,14 +1,4 @@
 /**
- * Move to my Mac, as state — docs/HANDOFF-infinite-agent.md §7.
- *
- * WHY THE STEPS ARE STATE AND NOT A WIZARD COMPONENT'S LOCALS. Half of this flow happens OUTSIDE the
- * tab: a file lands in Downloads, an OS prompt asks whether to open 00, an app the browser cannot see
- * either imports the agent or does not. The person comes back to this tab to say what happened, and
- * they may come back to it after a reload. So the step, the code and the file name live here, where
- * the shell can paint them from wherever the person left off, and the RECEIPT lives in IndexedDB
- * beside the connection settings, because §7's one-live-residence rule has to outlive a refresh or it
- * is not a rule.
- *
  * THE CODE IS NEVER LOGGED, NEVER PUT IN A URL AND NEVER PERSISTED. It is the bundle key. It exists
  * in this module's memory for as long as the flow is open and dies with the tab; the receipt that
  * survives carries the file name and the date, which are the two things a person needs later, and
@@ -46,8 +36,6 @@ const error = ref<string | null>(null);
 const receipt = ref<LiveMoveReceipt | null>(null);
 const restoring = ref(false);
 /**
- * §4.5's *carry my secrets*, for BOTH roads (gap audit A2).
- *
  * One flag, not two, because it is one decision the person makes about one move — and because the two
  * roads share `transferDeps` below, so a second flag would be a second thing to forget. It is memory
  * only and `resetMove()` clears it: a tick left standing from a move a week ago must not put a vault
@@ -57,20 +45,7 @@ const carry = ref(false);
 /** What the last received bundle actually brought, read off the files written on this side. */
 const arrivedVault = ref<boolean | null>(null);
 
-/**
- * §7 has two roads and one receipt. `via` says which road the agent left by — the file (the default,
- * and what a receipt written before this field existed means) or the live channel of §7.1. It is
- * additive on purpose: `moveReceiptReducer` in lib/move.ts spreads the state it is given, so a field
- * it has never heard of survives "brought back" and "unlock anyway" untouched, and every existing
- * reader keeps working.
- */
 export type MoveVia = "file" | "live";
-/**
- * `carried` is §4.5's tick as it was answered for THIS move (gap audit A2), additive for the same
- * reason `via` is: a receipt written before the field existed simply does not say, and the screen
- * then says nothing rather than guessing. It matters after the fact — "did my API keys leave this
- * browser" is a question a person asks the day after, not during the flow.
- */
 export type LiveMoveReceipt = MoveReceipt & { via?: MoveVia; carried?: boolean };
 
 export const moveStep = computed(() => step.value);
@@ -118,7 +93,7 @@ export function resetMove(): void {
   carry.value = false;
 }
 
-/** The tick, from either road's screen. Refused outright unless the vault can travel at all (§4.5). */
+/** The tick, from either road's screen. Refused outright unless the vault can travel at all. */
 export function setCarrySecrets(on: boolean, allowed = true): void {
   carry.value = on && allowed;
 }
@@ -212,7 +187,7 @@ export async function forgetMoveReceipt(): Promise<void> {
   await persist(moveReceiptReducer(receipt.value, { type: "cleared" }));
 }
 
-// ── The live road (§7.1): a room, a code, a confirmation, and bytes over a DataChannel ────────────
+// ── The live road: a room, a code, a confirmation, and bytes over a DataChannel ────────────
 //
 // WHY IT SHARES THIS STORE WITH THE FILE ROAD. There is one rule to keep — one live residence — and
 // one receipt that keeps it. Two stores would mean two places that can write that receipt, and the
@@ -306,7 +281,7 @@ function transferDeps(owned: OwnedAgent): TransferDeps {
       return landed;
     },
     profile: () => owned.profile,
-    // The PWA scaffolds an agent on first visit (§4.1), so there is always one here and replacing it
+    // The PWA scaffolds an agent on first visit, so there is always one here and replacing it
     // is always a decision.
     hasAgent: () => true,
     confirmReplace: () =>
@@ -322,10 +297,6 @@ function failLive(err: unknown): false {
   return false;
 }
 
-/**
- * Move live. Resolves `true` only when the far side acknowledged the import — and only then is the
- * receipt written, which is the whole of §7's rule as control flow.
- */
 export async function startLiveMove(overrides: Partial<TransferDeps> = {}): Promise<boolean> {
   const owned = agent.value;
   if (!owned) return false;
@@ -400,7 +371,7 @@ export function askForReceive(): void {
   wantsReceive.value = true;
 }
 
-// ── The QR road (§7, "bring it with you") ────────────────────────────────────────────────────────
+// ── The QR road ────────────────────────────────────────────────────────
 //
 // THE CODE RIDES IN THE FRAGMENT, AND THAT IS A DELIBERATE EXCEPTION. lib/move.ts says the code is
 // never in a URL, and the reason it gives is the right one: a URL is written to history, to the
@@ -410,8 +381,6 @@ export function askForReceive(): void {
 // phone scans carries `#code=…`, the app reads it once, and `history.replaceState` takes it out of
 // the URL and out of the history entry before anything else runs. What remains true is the older
 // rule's substance: the code never reaches a server, and it never survives being read.
-//
-// Recorded for the owner in docs/HANDOFF-infinite-agent.md, "For the owner's review", item 22.
 
 const prefilled = ref<string | null>(null);
 const requestedByLink = ref(false);
@@ -421,8 +390,7 @@ export const prefilledCode = computed(() => prefilled.value);
 /**
  * A LINK ASKED FOR THE RECEIVE SCREEN. The shell must read this at boot and open the Move pane —
  * `receiveWanted` alone cannot do it, because the only reader of that flag is MovePanel's own
- * `onMounted`, and MovePanel is not mounted until the pane is already open (see the note in
- * docs/HANDOFF-infinite-agent.md, "For the owner's review", item 22).
+ * `onMounted`, and MovePanel is not mounted until the pane is already open.
  */
 export const receiveRequested = computed(() => requestedByLink.value);
 

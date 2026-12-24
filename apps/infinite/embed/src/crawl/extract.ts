@@ -7,16 +7,12 @@
  * `HtmlExtractor` and never sees HTML itself; the browser gets `createDomExtractor()` on
  * `DOMParser`, and a test gets a twenty-line double that returns whatever the case needs.
  *
- * The extraction rule of §5.2.1: readability-style text with scripts, nav and footer stripped;
- * forms and their actions as LABELS only; interactive landmarks with their accessible names.
- * Nothing here reads a field's value, and nothing here executes: `DOMParser` builds an inert
- * document — no script runs, no image loads, no fetch fires.
  */
 
 export interface ExtractedLink {
   url: string;
   text: string;
-  /** `rel=nofollow` — recorded and honoured (§5.2.1). */
+  /** `rel=nofollow` — recorded and honoured. */
   nofollow: boolean;
 }
 
@@ -44,7 +40,7 @@ export interface ExtractedPage {
   landmarks: ExtractedLandmark[];
   /** `<meta name="robots">` on this page. */
   meta: { noindex: boolean; nofollow: boolean };
-  /** True when the page answered with a login form — recorded as `requiresAuth` (§5.2.1). */
+  /** True when the page answered with a login form — recorded as `requiresAuth`. */
   hasLoginForm: boolean;
   canonical?: string;
 }
@@ -116,7 +112,7 @@ export function createDomExtractor(): HtmlExtractor {
           const type = (el.getAttribute("type") ?? "text").toLowerCase();
           if (type === "hidden") continue;
           if (type === "password") hasPassword = true;
-          // LABELS ONLY. A value is never read, here or anywhere (§13).
+          // LABELS ONLY. A value is never read, here or anywhere.
           const label =
             el.getAttribute("aria-label") ||
             labelTextFor(doc, el.getAttribute("id")) ||

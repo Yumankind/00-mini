@@ -1,5 +1,3 @@
-// THE SIGNATURE THE ENGINE WILL VERIFY — §14.2, checked against a VERIFIER and not against itself.
-//
 // The trap this suite exists for: every part of a signing scheme is easy to get self-consistently
 // wrong. A canonical string with seconds instead of milliseconds, a fingerprint over the JWK instead
 // of the raw point, a DER signature where the verifier wants r‖s — each of those passes any test

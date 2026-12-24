@@ -2,8 +2,7 @@
  * Forty lines of Map, standing in for `@00/agent-fs`' `MemoryFs` — on the ONE path that needs an
  * `AgentFs` without needing the package.
  *
- * WHERE IT IS USED: the panel runs tools ITSELF on the no-brain path (§5.2.3 — level 0 has no model
- * and the search still answers), and `ToolContext` requires an `fs`. No tool in
+ * WHERE IT IS USED: the panel runs tools ITSELF on the no-brain path, and `ToolContext` requires an `fs`. No tool in
  * `embed/src/tools/index.ts` touches it — read the table: every one of them reads the site index,
  * the live page or the owner's knowledge files, and the only one that leaves the device posts a
  * message. But the type is the type, and a cast would be a lie that the next tool to arrive would
@@ -29,7 +28,10 @@ const clean = (path: string): string => {
   return parts.join("/");
 };
 
-export function scratchFs(now: () => number = Date.now): AgentFs {
+/** The scratch filesystem, plus the one thing "clear memory" needs of it (`embed/src/clear.ts`). */
+export type ScratchFs = AgentFs & { reset(): void };
+
+export function scratchFs(now: () => number = Date.now): ScratchFs {
   const files = new Map<string, { bytes: Uint8Array; mtime: number }>();
   const dirs = new Set<string>();
   const under = (dir: string): string[] => [...files.keys()].filter((p) => (dir ? p.startsWith(`${dir}/`) : true));
@@ -87,6 +89,10 @@ export function scratchFs(now: () => number = Date.now): AgentFs {
       if (!file) throw new Error(`no such file: ${from}`);
       files.delete(src);
       files.set(dst, file);
+    },
+    reset() {
+      files.clear();
+      dirs.clear();
     },
     async *walk(path, opts) {
       const max = opts?.maxEntries ?? Infinity;

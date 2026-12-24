@@ -2,7 +2,7 @@
 //
 // WHY THIS FILE EXISTS AT ALL. `00mc` is a symmetric scheme, and a symmetric scheme fails at exactly
 // one place: the bytes that get signed. There are now FOUR implementations of it — the engine
-// (`apps/00d/src/mobile-connect-wire.ts`), the worker (`moltworker/worker/src/social/…`), the Flutter
+// (`apps/00d/src/mobile-connect-wire.ts`), the worker, the Flutter
 // app (`flutter_app/lib/services/mobile_connect/mobile_connect_wire.dart`) and the browser runtime
 // (`apps/infinite/src/mac/wire.ts`) — and two of those four live in THIS repo. Two copies in one repo
 // is one copy too many: they drift, both look correct on review, and the only symptom is a signature
@@ -37,7 +37,36 @@ export const MOBILE_CONNECT_VERSION = "00mc/3";
  * signature. What v2 adds is one kind, `sessions.list`; v3 adds two, `skill-ui.list` and
  * `skill-ui.open` — an older sender never sends what its own version does not name.
  */
-export const SUPPORTED_VERSIONS: readonly string[] = ["00mc/1", "00mc/2", "00mc/3"];
+export const SUPPORTED_VERSIONS: readonly string[] = ["00mc/1", "00mc/2", "00mc/3", "00mc/4", "00mc/5", "00mc/6", "00mc/7", "00mc/8"];
+
+/** `00mc/4` adds two kinds, `files.list` and `files.get` (a paired phone browsing and fetching the
+ *  agent's files). A frame of those kinds is signed over `00mc/4`; every other kind keeps being signed
+ *  over the version before it, so a relay or phone that predates v4 is unaffected by anything else. */
+export const FILES_WIRE_VERSION = "00mc/4";
+/** `00mc/5` adds one kind, `stop`: the phone stops the agent's running turn, as the Mac's Stop button
+ *  does. Empty body. Signed over `00mc/5`, so a Mac that predates it refuses it by name and the phone
+ *  says the Mac needs updating, rather than the turn silently carrying on. */
+export const STOP_WIRE_VERSION = "00mc/5";
+/** `00mc/6` adds `live.open`: the phone asks the Mac to join the session's LIVE CHANNEL (the relay's
+ *  WebSocket room, `live-channel-wire.ts`) for one purpose — today only `terminal`. The Mac answers
+ *  with the room to dial, or refuses by name (`terminal-off` when the operator has not allowed it). */
+export const LIVE_WIRE_VERSION = "00mc/6";
+/** `00mc/7` adds the WORKING FOLDER from the phone: `folders.list` (where a new conversation may run:
+ *  workspace folders, outside folders this agent already worked in, remote folders on this Mac's
+ *  registered machines) and a read-only look at that folder's git — `git.status` and `git.diff`. The
+ *  prompt's `newSession` + `workingFolder` fields ride on a v3 `prompt`; a phone sends them only after
+ *  `folders.list` answered, so a Mac that predates v7 is never asked to honour a field it would ignore. */
+export const WORK_WIRE_VERSION = "00mc/7";
+/** `00mc/8` adds THE AGENT'S CONVERSATIONS from the phone (phone-comms.ts): `comms.list`, `comms.thread`,
+ *  `comms.send` and `comms.ask` (the agent drafts the reply, held for approval). Existing threads only. */
+export const COMMS_WIRE_VERSION = "00mc/8";
+export function wireVersionFor(kind: string): string {
+  if (kind.startsWith("comms.")) return COMMS_WIRE_VERSION;
+  if (kind === "folders.list" || kind === "git.status" || kind === "git.diff") return WORK_WIRE_VERSION;
+  if (kind === "live.open") return LIVE_WIRE_VERSION;
+  if (kind === "stop") return STOP_WIRE_VERSION;
+  return kind === "files.list" || kind === "files.get" ? FILES_WIRE_VERSION : MOBILE_CONNECT_VERSION;
+}
 
 /** How long a session lives, from the ENGINE's start. Never extended by activity — a session that
  *  renewed itself on use would quietly become the standing capability this deliberately is not. */
@@ -45,6 +74,70 @@ export const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
 
 /** How far a frame's timestamp may sit from now. Bounds replay to a window the cache can cover. */
 export const TS_WINDOW_MS = 120_000;
+
+// ── A FRAME THAT WAITED FOR A MAC THAT WAS AWAY ─────────────────────────────────────────────────
+//
+// The ±120 s window is a REPLAY bound, and it was quietly doing a second job it was never meant to:
+// deciding that a prompt sent to a sleeping Mac is dead. The relay stores a frame whose doorbell found
+// no socket and tells the phone `delivered: false`; the Mac drains it on wake — and then refused
+// everything older than two minutes as `stale`, while the phone had said it would run. A frame sent to
+// an absent Mac is old by construction, so its age alone proves nothing about replay.
+//
+// What replaces age, for that one case, is EVIDENCE — each piece bounded, none of it the relay's word
+// alone:
+//   1. THE MAC'S OWN RECORD THAT IT WAS AWAY. The host keeps when it last reached the relay; a drain
+//      that follows a gap longer than the window carries `awayFrom`/`awayUntil`. The frame must have
+//      been signed while the Mac was away (its window opened before `awayFrom` + window closed, and it
+//      was signed before `awayUntil`). A Mac that kept polling would have seen the frame fresh, so a
+//      stale frame reaching a Mac that never left is a relay holding it back — refused as before.
+//   2. THE RELAY'S RECEIPT, `receivedAt`, from the pending listing. Not signed, so it is only believed
+//      where it agrees with what is: the relay itself refused anything outside ±window at its door,
+//      so a receipt more than a window from the signed `ts` is a relay that is lying.
+//   3. A HARD AGE CAP, `QUEUED_MAX_AGE_MS`, and the session's own 24 hours after it (check 7).
+//   4. ONE KIND. Only `prompt` waits. A `stop` delivered an hour late stops a different turn, an
+//      `approve` decides a card nobody is looking at, and a read nobody is waiting for is just load.
+// Replay protection does not loosen with it: the host still refuses a (dev, dir, frameId) it has
+// answered, and it must keep that record ACROSS A RESTART for every frame that did something
+// (mobile-connect-client.ts keeps it on disk) — otherwise a longer window would be a longer replay.
+//
+// RECEIVER-LOCAL POLICY, NOT WIRE. Nothing here is signed or sent; no version moves. A phone of any
+// version, and a relay that does not list `receivedAt`, get exactly the old rule.
+
+/** The kinds a relay may hold for an absent Mac and still have run late. */
+export const QUEUEABLE_KINDS: readonly FrameKind[] = ["prompt"];
+
+/** The oldest a queued frame may be when it runs, by the relay's receipt. The session's 24 h end
+ *  (check 7) usually comes first; this bound holds even if a host got that wrong. */
+export const QUEUED_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+
+/** What lets a frame older than the window run. Built by the host, never read off the wire as one. */
+export interface QueuedEvidence {
+  /** When the relay says it stored the frame (its clock), from the pending listing. Unsigned. */
+  receivedAt: number;
+  /** This host's last contact with the relay BEFORE it went away (its clock). */
+  awayFrom: number;
+  /** The contact that ended the absence — the drain that listed the frame. */
+  awayUntil: number;
+}
+
+/**
+ * Check 4. Inside the window: fresh, as always. Outside it: fresh only with evidence that the frame
+ * waited for this Mac, every bound of which holds (see above). No evidence = the old rule exactly.
+ */
+export function frameFresh(frame: Frame, now: number, queued?: QueuedEvidence): boolean {
+  if (Math.abs(now - frame.ts) <= TS_WINDOW_MS) return true;
+  if (!queued) return false;
+  const { receivedAt, awayFrom, awayUntil } = queued;
+  if (![receivedAt, awayFrom, awayUntil].every(Number.isFinite)) return false;
+  if (!(QUEUEABLE_KINDS as readonly string[]).includes(frame.kind) || frame.dir !== "req") return false;
+  if (frame.ts > now + TS_WINDOW_MS) return false; // from the future is never "queued"
+  if (Math.abs(receivedAt - frame.ts) > TS_WINDOW_MS) return false; // a receipt the relay could not have issued
+  if (now - receivedAt > QUEUED_MAX_AGE_MS) return false;
+  if (awayUntil - awayFrom <= TS_WINDOW_MS || awayUntil > now + TS_WINDOW_MS) return false; // not an absence
+  if (awayFrom >= frame.ts + TS_WINDOW_MS) return false; // the Mac was still here while it was fresh
+  if (frame.ts > awayUntil + TS_WINDOW_MS) return false; // signed after the Mac came back
+  return true;
+}
 
 /**
  * The kinds a frame may carry. A closed set: adding one is a version bump, not a patch — which is
@@ -60,6 +153,20 @@ export const FRAME_KINDS = [
   "sessions.list",
   "skill-ui.list",
   "skill-ui.open",
+  "files.list",
+  "files.get",
+  "stop",
+  // `00mc/6`: join the session's live channel for one purpose (`{"purpose":"terminal"}`).
+  "live.open",
+  // `00mc/7`: the working folder from the phone, and a read-only look at its git.
+  "folders.list",
+  "git.status",
+  "git.diff",
+  // `00mc/8`: the agent's conversations with the outside world, read and answered from the phone.
+  "comms.list",
+  "comms.thread",
+  "comms.send",
+  "comms.ask",
 ] as const;
 export type FrameKind = (typeof FRAME_KINDS)[number];
 
@@ -220,6 +327,8 @@ export interface FrameStateChecks {
   /** Has (dev, dir, frameId) been seen? A repeat returns the first result; it never re-executes. */
   seen: boolean;
   session: { active: boolean; startedAt: number } | undefined;
+  /** Evidence that this frame waited for a Mac that was away. Absent = the ±window rule alone. */
+  queued?: QueuedEvidence;
 }
 
 /**
@@ -243,7 +352,7 @@ export function preSignatureFailure(frame: Frame, hasSenderKey: boolean): Verify
  * verifying a frame must re-verify with those bytes; that is the only way through.
  */
 export function postSignatureFailure(c: FrameStateChecks): VerifyFailure | null {
-  if (Math.abs(c.now - c.frame.ts) > TS_WINDOW_MS) return "stale";
+  if (!frameFresh(c.frame, c.now, c.queued)) return "stale";
   if (c.seen) return "replay";
   if (!c.session) return "session-gone";
   if (!c.session.active) return "session-gone";

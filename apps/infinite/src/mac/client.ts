@@ -1,12 +1,5 @@
 /**
- * THE BROWSER AS A MOBILE-CONNECT CLIENT — §8.4's first door: drive the Mac's agent from here.
- *
  * ── WHAT THIS IS, AND WHAT IT IS NOT ────────────────────────────────────────────────────────────
- *
- * It is the Flutter app's client half, in TypeScript, over the same relay and the same `00mc/3`
- * frames. The Mac cannot tell the difference and does not need to: to the engine this browser is a
- * `ph-…` device like any other, and `docs/HANDOFF-infinite-agent.md` §8.4 is explicit that the browser
- * is a SHARED DEVICE — it talks to an agent and never configures one.
  *
  * ── THERE IS NO "JOIN WITH A CODE", AND THAT IS THE DESIGN ──────────────────────────────────────
  *

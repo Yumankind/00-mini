@@ -21,12 +21,20 @@ import {
   sessionsLoading,
 } from "../state/sessions.js";
 import { currentSession } from "../state/conversation.js";
+import { websiteDevice } from "../state/website-thread.js";
 
 const emit = defineEmits<{ (e: "picked"): void }>();
 
 const query = ref("");
 const groups = computed(() => groupSessions(matchSessions(sessions.value, query.value)));
 const searchable = computed(() => sessions.value.length > 4);
+/**
+ * ONE HIGHLIGHTED ROW IN THE WHOLE SIDEBAR. While a website conversation has the thread column
+ *, the lit row is that conversation's in the "Your website" section — so the agent thread
+ * underneath, which is still loaded and is still where Back goes, stops claiming to be what is on
+ * screen. Two lit rows in one sidebar is a sidebar nobody can read.
+ */
+const lit = computed(() => (websiteDevice.value ? null : currentSession.value));
 
 onMounted(() => void refreshSessions());
 
@@ -76,7 +84,7 @@ async function pick(id: string): Promise<void> {
           type="button"
           class="w-full text-left rounded-lg px-2 py-1.5 transition-colors"
           :class="
-            currentSession === session.id
+            lit === session.id
               ? 'bg-[var(--color-panel-2)] text-[var(--color-ink)]'
               : 'text-[var(--color-ink-dim)] hover:bg-[var(--color-panel-2)] hover:text-[var(--color-ink)]'
           "
