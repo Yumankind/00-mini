@@ -232,10 +232,14 @@ export interface PanelDeps {
   ready?: () => Promise<unknown>;
   /** The visitor is reaching for the launcher (hover, focus, a press): the loader's prefetch, at the latest. */
   onWarm?: () => void;
+  /** The snippet's `data-pointer="off"`: this page has nothing to point at, so the composer draws no pointer. */
+  noPointer?: boolean;
 }
 
 /** The longest the loading state is held: past it the panel draws what it has, and the rest arrives in place. */
 export const READY_MS = 3000;
+/** The longest a sent line waits for a chat that is connecting: past it, whatever can answer does. */
+export const HOLD_MS = 20000;
 
 export interface PanelHandle {
   open(): void;
@@ -508,8 +512,9 @@ export function createPanel(deps: PanelDeps): PanelHandle {
   /**
    * IS A BRAIN ANSWERING, OR ABOUT TO (2026-10-15)? While the workspace is connecting a question is held for it
    * (`heldForConnection`), so the composer already says "Ask" rather than "Search this site" and then changing.
+   * After a failure too (2026-12-25): the next question tries the connection again before it goes anywhere (`ask`).
    */
-  const asking = (): boolean => !!brain || conn?.state() === "connecting";
+  const asking = (): boolean => !!brain || /^(connecting|failed)$/.test(conn?.state() ?? "");
   /** The first open's loading state is over (or there never was one): see `ready`. */
   let loaded = !deps.ready;
   const paintAsk = (): void => {
@@ -517,7 +522,7 @@ export function createPanel(deps: PanelDeps): PanelHandle {
     paintSend();
   };
   const paintSend = (): void => {
-    const shape = composerButton(stopRun !== null, !asking());
+    const shape = composerButton(stopRun !== null, loaded && !asking());
     // The magnifier is markup; the arrow and the square are characters.
     if (shape.kind === "search") sendBtn.innerHTML = shape.label;
     else sendBtn.textContent = shape.label;
@@ -925,7 +930,7 @@ export function createPanel(deps: PanelDeps): PanelHandle {
   const paintPresence = (): void => {
     const line = presenceLine(ownerOnline);
     presence.hidden = line === null;
-    presenceText.textContent = line ?? "";
+    presenceText.textContent = presence.title = line ?? "";
     presence.toggleAttribute("data-online", ownerOnline === true);
   };
 
@@ -1236,9 +1241,15 @@ export function createPanel(deps: PanelDeps): PanelHandle {
     input.value = "";
     fit();
     try {
+      // SENT BEFORE THE FIRST OPEN WAS READY (2026-12-25): the line is on screen, and goes when the chat is.
+      if (!loaded) {
+        reveal();
+        await firstOpen;
+      }
+      if (conn?.state() === "failed") conn.retry();
       // STILL CONNECTING (2026-09-27): the line waits for the workspace rather than going to level 0 in the
       // meantime, and goes either way — `false` is answered by whatever brain the panel has then.
-      await heldForConnection(conn);
+      await Promise.race([heldForConnection(conn), new Promise((r) => setTimeout(r, HOLD_MS))]);
       // A person has this conversation (§OB4): their words have already been said and reported, so
       // nothing is lost by not running a turn, and running one would be answering over somebody.
       const blocked = deps.answerBlocked?.() ?? null;
@@ -1263,7 +1274,8 @@ export function createPanel(deps: PanelDeps): PanelHandle {
       paintSend();
       // Not over what `leaving` parked: that is the transcript the next page draws (2026-10-01, the
       // visitor's question vanished when the agent opened /pricing).
-      if (!left) park(deps.ref, { open: true, transcript });
+      // As open as it is NOW (2026-12-25): said "open" to a chat closed while it answered, the next page opened it.
+      if (!left) park(deps.ref, { open, transcript });
       // The third face of trigger (c): the visitor did not ask the agent anything, they asked for a
       // PERSON. Read off their own words (`asksForPerson`, one keyed phrase list), after the answer
       // rather than instead of it — whatever the agent had to say, they still want the human.
@@ -1567,7 +1579,7 @@ export function createPanel(deps: PanelDeps): PanelHandle {
     input.setAttribute("aria-label", t("Ask about this site"));
     // The pointer: hidden until the owner has said yes, and repainted here rather than at construction
     // because the panel is built before `/i18n/<code>.json` has landed (see above).
-    pointBtn.hidden = !feedbackOn();
+    pointBtn.hidden = !!deps.noPointer || !feedbackOn();
     pointBtn.title = t("Point at something on the page");
     pointBtn.setAttribute("aria-label", pointBtn.title);
     // The pill's own label, unless a round is in flight and it is saying what to do instead.
@@ -1754,20 +1766,25 @@ export function createPanel(deps: PanelDeps): PanelHandle {
    * then everything that arrived meanwhile (the banner, the presence row, the history, the chips, the tools, the
    * brain) appears in ONE frame. When the gate has already settled (the loader's prefetch got there first) this
    * runs inside the same task as the open, and the skeleton is never painted at all.
+   *
+   * THE BOX IS OPEN FROM THE FIRST MOMENT (2026-12-25): it was disabled until the gate settled, which dropped every
+   * letter typed meanwhile, gave the keys to the page behind (a disabled field loses the focus) and closed a phone's
+   * keyboard as it was coming up. What is typed stays; what is sent is drawn at once and goes when the chat is ready.
    */
+  let firstOpen: Promise<void> | null = null;
+  const reveal = (): void => {
+    panel.removeAttribute("data-loading");
+    panel.removeAttribute("aria-busy");
+  };
   const hold = (gate: Promise<unknown>): void => {
     panel.setAttribute("data-loading", "");
     panel.setAttribute("aria-busy", "true");
-    input.disabled = sendBtn.disabled = true;
     paintAsk();
-    void Promise.race([gate.catch(() => undefined), new Promise((r) => setTimeout(r, READY_MS))]).then(() => {
+    firstOpen = Promise.race([gate.catch(() => undefined), new Promise((r) => setTimeout(r, READY_MS))]).then(() => {
       loaded = true;
-      panel.removeAttribute("data-loading");
-      panel.removeAttribute("aria-busy");
-      input.disabled = sendBtn.disabled = false;
+      reveal();
       paintAsk();
       down(1);
-      if (open) input.focus();
     });
   };
 
@@ -1834,6 +1851,18 @@ export function createPanel(deps: PanelDeps): PanelHandle {
   deps.shadow.addEventListener("keydown", (e) => {
     if ((e as KeyboardEvent).key === "Escape" && sheet.hidden) setOpen(false);
   });
+  /**
+   * A KEY PRESSED IN THE CHAT IS THE CHAT'S (2026-12-25). From outside a closed shadow root it looks like a key pressed
+   * on a plain div, so a page with one-letter shortcuts took it for its own: "Can I speak with a person" arrived as
+   * "Can I sea with a erson". ⌘ and Ctrl combinations still reach the page (nobody types with them; Ctrl with Alt is
+   * AltGr, which people do). On the root, so everything inside has heard the key first.
+   */
+  for (const type of ["keydown", "keypress", "keyup"]) {
+    deps.shadow.addEventListener(type, (e) => {
+      const key = e as KeyboardEvent;
+      if (!((key.metaKey || key.ctrlKey) && !key.altKey)) key.stopPropagation();
+    });
+  }
   window.addEventListener("click", () => deps.page.clearHighlights(), { capture: true });
 
   // Resume after a navigation the panel itself asked for.

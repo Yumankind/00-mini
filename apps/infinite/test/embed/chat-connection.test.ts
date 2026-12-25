@@ -160,6 +160,6 @@ describe("the failure as a transcript line", () => {
     expect(loader).toContain("if (!connectionDrawn) panel?.useBrain(fallbackBrain(), said);");
     expect(panel).toMatch(/connection\?\(c: Connection\): void;/);
     expect(panel).toMatch(/\n    connection: \(c\) => \{\n      conn = c;/);
-    expect(panel).toContain("await heldForConnection(conn);");
+    expect(panel).toContain("await Promise.race([heldForConnection(conn), new Promise((r) => setTimeout(r, HOLD_MS))]);");
   });
 });

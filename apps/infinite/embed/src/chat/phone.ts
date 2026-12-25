@@ -9,7 +9,8 @@
  *      that set `smooth` on its root would visibly glide back from the top.
  *   2. THE KEYBOARD. iOS and Android shrink the VISUAL viewport, not the layout one, so a 100dvh sheet
  *      keeps its composer under the keyboard. `visualViewport` says what is left and where it starts; the
- *      sheet is sized to that on every resize and scroll of it, and the input stays in sight.
+ *      sheet is sized to that on every resize and scroll of it, and the input stays in sight. Only while a
+ *      keyboard can be up: Safari's figures can stay at the keyboard's after it has gone (`sheetBox`).
  *   3. ANDROID'S BACK BUTTON closes the sheet rather than leaving the page: one history entry is pushed on
  *      open (the same URL, the page's own state spread into it, so a router that keeps its data in
  *      `history.state` finds it there), and a `popstate` that takes it away closes the panel. Closing with
@@ -104,9 +105,22 @@ export interface ViewportLike {
   offsetTop: number;
 }
 
-/** The sheet's box for what the keyboard leaves: its top where the visual viewport starts, its height what is visible. */
-export function sheetBox(vv: ViewportLike): { top: string; height: string } {
-  return { top: `${Math.max(0, Math.round(vv.offsetTop))}px`, height: `${Math.max(120, Math.round(vv.height))}px` };
+/** A keyboard takes more than this; a hardware keyboard's bar over the page takes less. */
+const KEYBOARD_PX = 120;
+
+/**
+ * The sheet's box for what the keyboard leaves: its top where the visual viewport starts, its height what is visible.
+ *
+ * ONLY WHILE A KEYBOARD CAN BE UP (2026-12-25). Safari can go on reporting the keyboard's offset after the keyboard has
+ * gone, and says nothing more until the page moves: the sheet then started halfway down the screen with its message box
+ * below the glass, and the page's own header stood above it. So the offset counts only when a field in the chat has the
+ * focus AND the visible part is a keyboard shorter than the page (`full`), and a small height with no field in use is
+ * left to the stylesheet's 100dvh ("" clears the inline value).
+ */
+export function sheetBox(vv: ViewportLike, full: number, typing: boolean): { top: string; height: string } {
+  const small = full - vv.height > KEYBOARD_PX;
+  if (small && !typing) return { top: "", height: "" };
+  return { top: small ? `${Math.max(0, Math.round(vv.offsetTop))}px` : "", height: `${Math.max(120, Math.round(vv.height))}px` };
 }
 
 /** Our history entry's mark. Spread into the page's own state, never instead of it. */
@@ -144,7 +158,10 @@ export function phoneSheet(win: Window, panel: HTMLElement, close: () => void, i
 
   const fit = (): void => {
     if (!active || !vv) return;
-    Object.assign(panel.style, sheetBox(vv));
+    // The page's height without the keyboard: iOS shrinks `innerHeight` with it, the root's own height it leaves.
+    const full = Math.max(win.document.documentElement.clientHeight, win.innerHeight);
+    const field = (panel.getRootNode() as ShadowRoot | Document).activeElement;
+    Object.assign(panel.style, sheetBox(vv, full, !!field && panel.contains(field) && /^(INPUT|TEXTAREA|SELECT)$/.test(field.tagName)));
   };
   const unfit = (): void => {
     panel.style.top = "";
@@ -152,6 +169,10 @@ export function phoneSheet(win: Window, panel: HTMLElement, close: () => void, i
   };
   vv?.addEventListener("resize", fit);
   vv?.addEventListener("scroll", fit);
+  // A field taken up or left: Safari may send no event of its own afterwards. Leaving waits for the keyboard to slide
+  // away, so a tap on Send does not move the button out from under the finger.
+  panel.addEventListener("focusin", fit);
+  panel.addEventListener("focusout", () => setTimeout(fit, 300));
   // The drag guard (see `scrollsFrom`). Mostly-sideways drags are left alone: a row of cards or chips
   // that scrolls across must keep scrolling across.
   let lastX = 0;

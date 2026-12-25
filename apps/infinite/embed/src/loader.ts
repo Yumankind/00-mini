@@ -281,6 +281,14 @@ export async function start(): Promise<EmbedHandle | null> {
     return { ref, carrier: resolved.carrier, open: () => {}, identify: () => {}, watchCrawl: () => {} };
   }
 
+  /**
+   * THE PAGE'S OWN WORDS FOR THIS COPY (2026-12-25), opt-in and off everywhere else: `data-title` names the chat on this
+   * page, and `data-pointer="off"` leaves the pointer out where there is nothing to point at. The app's saved settings
+   * stay as they are, and "Report a problem", which shares the pointer's setting, stays too.
+   */
+  const pageTitle = script.getAttribute("data-title")?.trim().slice(0, 60);
+  if (pageTitle) config = { ...config, intro: { ...config.intro, name: pageTitle } };
+
   // ── the language ─────────────────────────────────────────────────────────────────────────
   /**
    * WHAT THE PANEL SPEAKS, decided here and fetched from the PRODUCT's origin — never from the
@@ -669,10 +677,17 @@ export async function start(): Promise<EmbedHandle | null> {
   // The read is one promise however many ask (the prefetch, the open, the loading state's gate); a failure clears
   // it, so the next open reads again.
   let cardP: Promise<boolean> | null = null;
+  /** The card is being read: the connection's state is that read's to settle. */
+  let reading = false;
   const refreshCard = (): Promise<boolean> => {
     const appId = registry.state().appId;
     if (!appId) return Promise.resolve(false);
+    // The card on its way is the chat connecting (2026-12-25): on a slow line the loading state ended before it came,
+    // and the send button was a magnifier on a chat whose agent was about to answer.
+    if (!cardP && connection.state() !== "ready") connection.set("connecting");
+    reading = !cardP || reading;
     return (cardP ??= registry.getApp(appId).then((card) => {
+      reading = false;
       if (!card.ok) {
         // Read again on the next open; a Retry that could not even read the card says so.
         cardP = null;
@@ -718,6 +733,13 @@ export async function start(): Promise<EmbedHandle | null> {
   let workspaceOpened = false;
   /** The reply poll's first look, owed to the first open when a prefetch opened the workspace (`warm`). */
   let peekDue = false;
+  /**
+   * A read a prefetch left for the open to make: the page's generated questions are a model call, never made for a
+   * closed panel. DECLARED BEFORE THE PANEL IS BUILT, like everything `onOpenChange` reads: a panel left open opens
+   * itself inside `build()`, and a `let` further down threw there (15 October to 25 December 2026), so after a reload
+   * with the chat open the loader stopped halfway: no `window.InfiniteAgent`, no workspace, no agent behind the chat.
+   */
+  let startersDue = false;
   /** Public pages the refresh found changed, waiting for an open workspace's `hint` (2026-09-28). */
   const changedPages: Parameters<typeof index.merge>[0] = [];
   const sendHints = (): void => {
@@ -773,7 +795,12 @@ export async function start(): Promise<EmbedHandle | null> {
    * link does none of it.
    */
   const openWorkspace = async (): Promise<void> => {
-    if (workspaceOpened || !workspaceWanted(overblast, capabilities)) return workspaceSettled();
+    if (workspaceOpened) return workspaceSettled();
+    if (!workspaceWanted(overblast, capabilities)) {
+      // No workspace behind this site: nothing is connecting, and the site search is what answers.
+      if (connection.state() === "connecting") connection.set("idle");
+      return workspaceSettled();
+    }
     workspaceOpened = true;
     try {
       await openWorkspaceNow();
@@ -1101,6 +1128,7 @@ export async function start(): Promise<EmbedHandle | null> {
           }
         : {}),
       onWarm: () => warm(),
+      noPointer: script.getAttribute("data-pointer") === "off",
       // A turn cut by a load waits for the workspace brain like a deep-linked question does, a little longer.
       settled: () => Promise.race([workspaceReady, new Promise((r) => setTimeout(r, 8000))]),
       onOpenChange: (open) => {
@@ -1224,7 +1252,7 @@ export async function start(): Promise<EmbedHandle | null> {
         const fresh = !registry.state().deviceId;
         if (fresh && connection.state() === "idle") connection.set("connecting");
         void registry.prewarm(prewarmOpts()).then((r) => {
-          if (!fresh || workspaceOpened || connection.state() !== "connecting") return;
+          if (!fresh || reading || workspaceOpened || connection.state() !== "connecting") return;
           if (r.ok) connection.set("idle");
           else connectionFailed(r);
         });
@@ -1322,8 +1350,6 @@ export async function start(): Promise<EmbedHandle | null> {
    * panel drew from somewhere else (the business card's) are only replaced by something, never by nothing.
    */
   let pageStarters = false;
-  /** A read a prefetch left for the open to make: the generated set is a model call, never made for a closed panel. */
-  let startersDue = false;
   const openStarters = (): void => {
     const pending = refreshStarters(location.pathname);
     panel?.awaitStarters?.(pending);

@@ -266,7 +266,7 @@ describe("the resume note (panel/resume.ts)", () => {
     expect(leaving).toContain("left = true;\n      setTimeout(() => (left = false), 5000);");
     expect(leaving.indexOf("left = true;")).toBeLessThan(leaving.indexOf("park(deps.ref"));
     expect(panelSource).toContain("if (failed && !left) keepUnsent(mine, question, pic, failed);");
-    expect(panelSource).toContain("if (!left) park(deps.ref, { open: true, transcript });");
+    expect(panelSource).toContain("if (!left) park(deps.ref, { open, transcript });");
     expect(panelSource).not.toMatch(/\n\s+if \(failed\) keepUnsent\(/);
   });
 

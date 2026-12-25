@@ -591,6 +591,8 @@ export const MINI_CORE_CSS = `
     border: 0; border-radius: 0;
     padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
   }
+  /* One line under the header, whatever the language: the sentence ends in dots when it is longer. */
+  .mini-presence:not(.mini-offline) > span:last-child { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   /* The end of the transcript is the end: a flick past it does not scroll the page underneath. */
   .mini-body { overscroll-behavior: contain; }
 }

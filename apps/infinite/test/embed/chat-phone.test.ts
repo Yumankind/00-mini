@@ -1,6 +1,7 @@
 /**
  * THE PHONE SHEET'S LOCK (`embed/src/chat/phone.ts`): the page behind holds still, and comes back exactly.
  */
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { ENTRY_KEY, createScrollLock, isOurEntry, lockStyles, scrollsFrom, sheetBox, type LockWindow } from "../../embed/src/chat/phone.js";
 
@@ -54,8 +55,25 @@ describe("createScrollLock", () => {
 
 describe("the keyboard and the back button", () => {
   it("sizes the sheet to what the keyboard leaves", () => {
-    expect(sheetBox({ height: 412.4, offsetTop: 38.6 })).toEqual({ top: "39px", height: "412px" });
-    expect(sheetBox({ height: 20, offsetTop: -5 })).toEqual({ top: "0px", height: "120px" });
+    expect(sheetBox({ height: 412.4, offsetTop: 38.6 }, 760, true)).toEqual({ top: "39px", height: "412px" });
+    expect(sheetBox({ height: 20, offsetTop: -5 }, 760, true)).toEqual({ top: "0px", height: "120px" });
+  });
+
+  it("starts at the top of the screen when no keyboard is up, whatever offset Safari still reports", () => {
+    expect(sheetBox({ height: 716, offsetTop: 389 }, 716, false)).toEqual({ top: "", height: "716px" });
+    // The cursor put in the box by the page, with no keyboard for it.
+    expect(sheetBox({ height: 716, offsetTop: 389 }, 716, true).top).toBe("");
+    // The keyboard's height left behind too: the stylesheet's full height, not half a sheet.
+    expect(sheetBox({ height: 380, offsetTop: 300 }, 716, false)).toEqual({ top: "", height: "" });
+    // A hardware keyboard's bar only: the sheet stands on it, from the top.
+    expect(sheetBox({ height: 661, offsetTop: 20 }, 716, true)).toEqual({ top: "", height: "661px" });
+  });
+
+  it("looks again when a field is taken up or left, and leaves the page's height out of the keyboard's hands", () => {
+    const src = readFileSync(new URL("../../embed/src/chat/phone.ts", import.meta.url), "utf8");
+    expect(src).toContain('panel.addEventListener("focusin", fit);');
+    expect(src).toContain('panel.addEventListener("focusout", () => setTimeout(fit, 300));');
+    expect(src).toContain("Math.max(win.document.documentElement.clientHeight, win.innerHeight)");
   });
 
   it("knows its own history entry and nobody else's", () => {

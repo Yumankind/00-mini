@@ -157,7 +157,7 @@ describe("the open, prepared before the click, and one loading state", () => {
 
   it("holds the first open behind the skeleton until the chat module, the card, the workspace and the visitor are in", () => {
     expect(panel).toContain("if (!loaded) hold(Promise.all([mounted, deps.ready?.()]));");
-    expect(panel).toContain("void Promise.race([gate.catch(() => undefined), new Promise((r) => setTimeout(r, READY_MS))])");
+    expect(panel).toContain("firstOpen = Promise.race([gate.catch(() => undefined), new Promise((r) => setTimeout(r, READY_MS))])");
     expect(panel).toContain('panel.setAttribute("aria-busy", "true");');
     expect(loader).toContain(".then(() => visitor?.ready?.())");
     // The page's questions are not waited for: their places are kept in the transcript until they land.
@@ -166,7 +166,7 @@ describe("the open, prepared before the click, and one loading state", () => {
   });
 
   it("never says \"Search this site\" and then changes: neutral while loading, Ask while connecting", () => {
-    expect(panel).toContain('const asking = (): boolean => !!brain || conn?.state() === "connecting";');
+    expect(panel).toContain('const asking = (): boolean => !!brain || /^(connecting|failed)$/.test(conn?.state() ?? "");');
     expect(panel).toContain('input.placeholder = !loaded ? t("Connecting securely…") : asking() ? t("Ask about this site") : t("Search this site");');
     expect(panel).toContain("c.subscribe(paintAsk);");
   });
