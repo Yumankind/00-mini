@@ -33,6 +33,7 @@ import {
   localWhen,
   unavailableSentence,
   moneyMinorUnits,
+  menuItemPricing,
   estimateSentence,
   firstMissing,
   formFields,
@@ -73,8 +74,9 @@ import { clampTile, tileFromScroll, tileIndicator, tileKey, tileRestore } from "
 import { FOCUSABLE, trapTarget } from "./a11y.js";
 import { brandFor } from "./brand.js";
 import { wearBrand } from "../panel/brand-wear.js";
-import { mountMenu, type MenuHandle } from "./menu-view.js";
-import { plainQuantity } from "./menu.js";
+import { markDot, mountMenu, photoStage, type MenuHandle } from "./menu-view.js";
+import { photosOf, plainQuantity } from "./menu.js";
+import { wholePrice } from "../price-per.js";
 import { receiptOf, receiptText, type Receipt } from "./receipt.js";
 import { mountSigning } from "./signing-view.js";
 import { cleanEmail, emailedLine, redeemLine, RECOVER_MODULE, takeRecoverToken } from "./recover-model.js";
@@ -286,6 +288,11 @@ export const VISITOR_CSS = `
 /* The words over the picture, on a scrim dark enough to read in either theme: a photo is a photo in both. */
 .mm-scrim { position: absolute; inset: auto 0 0 0; padding: 64px 14px 14px; display: flex; flex-direction: column; gap: 3px; color: #ffffff; background: linear-gradient(to top, rgba(10,10,12,.88) 55%, transparent); }
 .mm-scrim h4 { margin: 0; font: 700 19px/1.2 var(--mini-font); }
+/* An item's page from a card in the conversation: the pictures on top, then the words on the page's own ground. */
+.mm-stage { position: relative; flex: none; aspect-ratio: 4 / 3; max-height: 46vh; border-radius: var(--mini-r-md); overflow: hidden; background: #1c1c21; }
+.mm-stage > .mm-dots { position: absolute; inset: auto 0 10px 0; margin: 0; justify-content: center; pointer-events: none; }
+.mm-item-price { margin: 0; font: 700 17px/1.3 var(--mini-font); color: var(--mini-ink); }
+.mm-item-desc { margin: 0; font-size: 13.5px; line-height: 1.5; color: var(--mini-ink); white-space: pre-line; overflow-wrap: anywhere; }
 .mm-price { margin: 0; font: 600 14px/1.3 var(--mini-font); }
 .mm-desc { margin: 0; font-size: 13px; line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .mm-dots { display: flex; gap: 5px; margin-bottom: 4px; }
@@ -903,6 +910,7 @@ export function mountVisitor(o: MountVisitorOptions): VisitorHandle {
       // choice resolved against the card's branding by the same rule. `branding.lockup` no longer drives it.
       const business = (info.business ?? {}) as { name?: unknown; branding?: { fontFamily?: unknown } };
       surface.identity(fromWorker ?? resolveHeader(o.config.header?.identity, { logoUrl: logoOf(info), name: business.name }), wordmarkFont(business.branding?.fontFamily));
+      if (typeof business.name === "string") surface.business(business.name);
       paintBrand();
     }
     if (m && ok(m)) {
@@ -1653,13 +1661,26 @@ export function mountVisitor(o: MountVisitorOptions): VisitorHandle {
 
   const itemPrice = (item: MenuItem): string => {
     const priced = listPrice(item, menu.currency);
-    if (priced) return formatMoney(priced.amount, priced.currency, locale) + (priced.exact ? "" : item.pricingNote ? ` · ${item.pricingNote}` : "");
-    return item.pricingNote ?? "";
+    if (!priced) return item.pricingNote ?? "";
+    const pricing = menuItemPricing(item);
+    // A pack sold only whole ("12 eggs") is its own total; anything else is said part by part.
+    const pack = pricing.per_unit?.manualQuantity === false && (pricing.per_unit.quantity ?? 0) > 1;
+    const money = (m: unknown): string => {
+      const minor = moneyMinorUnits(m, priced.currency);
+      return minor === null ? "" : formatMoney(minor, priced.currency, locale);
+    };
+    const said = (pack ? "" : wholePrice({ pricing, price: item.price, pricingType: item.pricingType }, money, locale)) || formatMoney(priced.amount, priced.currency, locale);
+    return said + (item.pricingNote ? ` · ${item.pricingNote}` : "");
   };
 
   /** The visual menu on screen (`menu-view.ts`), and the slide it was on when an options sheet took over. */
   let menuView: MenuHandle | null = null;
   let menuAt = 0;
+  const photoWords = {
+    photo: (name: string, k: number, n: number) => t("{name}, photo {k} of {n}", { name, k: String(k), n: String(n) }),
+    photosOf: (name: string) => t("Photos of {name}", { name }),
+  };
+
   const openMenu = (): void => {
     const sheet = openSheet(surface, catalogWord, () => {
       menuView?.destroy();
@@ -1671,7 +1692,7 @@ export function mountVisitor(o: MountVisitorOptions): VisitorHandle {
     const totalLine = el("span", { className: "mv-grow" });
     // THE BASKET BAR, ALWAYS IN REACH: outside the scroller, so no slide ever scrolls it away.
     const paintFoot = (): void => {
-      const count = cart.reduce((n, l) => n + l.quantity, 0);
+      const count = menu.ordering ? cart.reduce((n, l) => n + l.quantity, 0) : 0;
       sheet.foot.hidden = count === 0;
       whenEstimated((e) => (totalLine.textContent = e ? estimateSentence(e, locale) : ""));
       basketBtn.textContent = `${basketWord} · ${count}`;
@@ -1692,6 +1713,7 @@ export function mountVisitor(o: MountVisitorOptions): VisitorHandle {
       items: menu.items,
       fallbackSection: catalogWord,
       price: itemPrice,
+      canOrder: menu.ordering,
       notes: (item) => itemNotes(item, menu.currency, locale),
       qty: (item) => plainQuantity(cart, item.id),
       step,
@@ -1712,8 +1734,7 @@ export function mountVisitor(o: MountVisitorOptions): VisitorHandle {
         oneFewer: (name) => t("One fewer {name}", { name }),
         chooseFor: (name) => t("Choose options for {name}", { name }),
         inBasket: (n) => t("{n} in the basket", { n: String(n) }),
-        photo: (name, k, n) => t("{name}, photo {k} of {n}", { name, k: String(k), n: String(n) }),
-        photosOf: (name) => t("Photos of {name}", { name }),
+        ...photoWords,
       },
       reduced: reducedMotion,
     });
@@ -1724,13 +1745,36 @@ export function mountVisitor(o: MountVisitorOptions): VisitorHandle {
     paintFoot();
   };
 
-  const openOptions = (item: MenuItem, after: () => void): void => {
+  /**
+   * AN ITEM'S OWN PAGE. From the menu it asks for the options and goes back there; from a card in the conversation
+   * it is the whole item (pictures, price, what it is) and Add shows the basket. Where
+   * the business takes no orders in the chat it is a page to read.
+   */
+  const openOptions = (item: MenuItem, after: () => void, fromChat = false): void => {
     const picks = new Map<string, Set<string>>();
-    const sheet = openSheet(surface, item.name, { back: openMenu });
+    const sheet = openSheet(surface, item.name, fromChat ? {} : { back: openMenu });
     const error = errorSlot();
+    if (fromChat) {
+      const photos = photosOf(item);
+      if (photos.length) {
+        const { stage, dots } = photoStage(photos, item.name, photoWords, true);
+        const frame = el("div", { className: "mm-stage" }, [stage, ...(dots ? [dots] : [])]);
+        if (dots) stage.addEventListener("scroll", () => markDot(stage, dots), { passive: true });
+        sheet.body.append(frame);
+        for (const v of stage.querySelectorAll("video")) v.controls = true;
+      }
+      const price = itemPrice(item);
+      if (price) sheet.body.append(el("p", { className: "mm-item-price", textContent: price }));
+      if (item.description) {
+        const about = el("p", { className: "mm-item-desc", textContent: item.description });
+        about.dir = "auto";
+        sheet.body.append(about);
+      }
+    }
     // Its window while closed, its minimum and its automatic extras: said, never offered as a pick.
     for (const n of itemNotes(item, menu.currency, locale)) sheet.body.append(el("p", { className: "mm-note", textContent: n }));
     for (const group of item.modifierGroups ?? []) {
+      if (!menu.ordering) break;
       const chosen = new Set(group.options.filter((opt) => opt.isDefault).map((opt) => opt.id));
       picks.set(group.id, chosen);
       // A closed group asks nothing (its minimum does not bind), and says so.
@@ -1754,6 +1798,7 @@ export function mountVisitor(o: MountVisitorOptions): VisitorHandle {
       }
       sheet.body.append(box);
     }
+    if (!menu.ordering) return;
     const add = el("button", { className: "mv-btn mv-primary", type: "button", textContent: item.availableNow === false ? t("Not available now") : t("Add"), disabled: item.availableNow === false });
     sheet.foot.hidden = false;
     sheet.foot.append(error, el("span", { className: "mv-grow" }), add);
@@ -1771,9 +1816,22 @@ export function mountVisitor(o: MountVisitorOptions): VisitorHandle {
       cart = addToCart(cart, { catalogItemId: item.id, quantity: 1, options });
       saveCart();
       after();
+      if (fromChat) return openBasket();
       sheet.back(); // added: back to the menu it was chosen from
     });
   };
+
+  // A CARD IN THE CONVERSATION ASKS FOR AN ITEM'S PAGE, or for the whole list (`chat/mount.ts::opener`, the other
+  // bundle). `look` only asks whether it can be shown; answering is `preventDefault`.
+  surface.shadow.addEventListener("mini-item", (ev) => {
+    const { id, look } = ((ev as CustomEvent).detail ?? {}) as { id?: string; look?: boolean };
+    const item = id === undefined ? undefined : menu.items.find((i) => i.id === id);
+    if (!tasksAllowed || !menu.items.length || (id !== undefined && !item)) return;
+    ev.preventDefault();
+    if (look) return;
+    if (item) openOptions(item, paintTools, true);
+    else openMenu();
+  });
 
   /** Pay (an https link the visitor presses) with its sentence, and Pay later. */
   const payActs = (p: { text: string; url: string; label: string }): HTMLElement => {

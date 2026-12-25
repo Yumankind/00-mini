@@ -6,7 +6,10 @@
  * the worker's own body, as JSON) into that one shape. Drawing is `chat/cards.ts`; this file is pure, so
  * every shape is a test.
  *
- * WHAT A CARD NEVER DOES: press anything, or carry a link that is not `https:` or a same-origin page. A card is the answer made easier to read; the agent's own
+ * AN ITEM OF THE PRICE LIST OPENS: its row carries the item's id, and pressing it shows
+ * the item's own page in the visitor's screens (`visitor/ui.ts::openItem`): pictures, options, Add.
+ *
+ * WHAT A CARD NEVER DOES: press anything by itself, or carry a link that is not `https:` or a same-origin page. A card is the answer made easier to read; the agent's own
  * words still come underneath it, and nothing is remembered in the parked transcript but those words.
  *
  * A shape it does not recognise is NO CARD, never a guess: an answer the model is about to describe in
@@ -15,10 +18,22 @@
 
 import { t } from "../../../src/i18n/i18n.js";
 import { taxName, moneyNumber } from "../tax-name.js";
+import { pickItems } from "./items-pick.js";
+import { wholePrice } from "../price-per.js";
 
 export interface CardRow {
   label: string;
   value?: string;
+  /** An item of the price list: what the card opens, its picture (`https:` only) and a line about it. */
+  id?: string;
+  photo?: string;
+  text?: string;
+}
+
+/** The turn a card belongs to: what was asked, and the answer once it is whole. */
+export interface Said {
+  question: string;
+  answer: string;
 }
 
 export interface CardLink {
@@ -80,13 +95,6 @@ export function priceText(money: unknown, fallbackCurrency: string, locale?: str
   } catch {
     return `${value.toFixed(dec)} ${cur}`;
   }
-}
-
-function shownPrice(i: Rec): unknown {
-  const p = rec(i.pricing);
-  if (!p) return i.price;
-  if (p.quote === true) return i.pricingType === "from" ? i.price : null;
-  return rec(p.fixed)?.amount ?? rec(p.per_unit)?.unitPrice ?? rec(p.per_distance)?.unitPrice ?? rec(p.per_time)?.unitPrice ?? null;
 }
 
 /** A date and time, short, in the visitor's locale ("Fri, Oct 3, 10:00"). */
@@ -185,16 +193,32 @@ function filedHeading(task: Rec, body: Rec, order: boolean): string {
  * THE CARD FOR ONE FINISHED TOOL CALL, or null. `args` are the call's own arguments (from `tool_started`),
  * `output` is what the tool answered the model.
  */
-export function cardFor(name: string, args: Rec, output: string, locale?: string): Card | null {
+export function cardFor(name: string, args: Rec, output: string, locale?: string, said?: Said): Card | null {
   const body = parseOutput(output);
   if (!body) return null;
   switch (name) {
     case "list_menu_items": {
       const currency = str(body.currency) || "EUR";
-      const rows = list(body.items)
+      const named = list(body.items)
         .filter((i) => str(i.name))
-        .map((i) => ({ label: str(i.name), value: priceText(shownPrice(i), currency, locale) || str(i.pricingNote) || undefined }));
-      return capped("items", t("Price list"), rows);
+        .map((i) => ({ name: str(i.name), i }));
+      const { items, about } = pickItems(named, said?.question ?? "", said?.answer ?? "");
+      const rows = items.map(({ name: label, i }) => {
+        const photo = list(i.media).find((m) => m.type === "image" && /^https:\/\//.test(str(m.url)));
+        const price = wholePrice(i, (m) => priceText(m, currency, locale), locale);
+        const note = str(i.pricingNote);
+        // "plus VAT" is part of the price: it stands before what the item is.
+        const text = i.availableNow === false ? t("Not available now") : [price ? note : "", str(i.description)].filter(Boolean).join(" · ");
+        return {
+          label,
+          value: price || note || undefined,
+          ...(str(i.id) ? { id: str(i.id) } : {}),
+          ...(photo ? { photo: str(photo.url) } : {}),
+          ...(text ? { text } : {}),
+        };
+      });
+      // The items that were asked about need no title over them; the list from its top says what it is.
+      return capped("items", about ? "" : t("Price list"), rows);
     }
     case "find_available_slots": {
       const rows = list(body.slots)

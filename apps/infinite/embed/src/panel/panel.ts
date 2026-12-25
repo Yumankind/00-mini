@@ -42,7 +42,6 @@ import type { PickHandle } from "../feedback/pick.js";
 import type { ElementDescriptor } from "../feedback/element.js";
 import { POINTER_SVG } from "./pointer-icon.js";
 import type { CrawlProgress } from "../crawl/crawler.js";
-import { MINI_NAME } from "../../../src/mini/brand.js";
 import { subscribe, t, tn, translations, currentLanguage } from "../../../src/i18n/i18n.js";
 import { languageDirection } from "../../../src/i18n/languages.js";
 import { mountFace, type FaceHandle } from "./avatar-seam.js";
@@ -393,6 +392,8 @@ export interface VisitorSurface {
    * caller's), a first choice the embed never loads.
    */
   identity(header: ResolvedHeader, font?: string | null): void;
+  /** The business's own name: the chat's title where the owner gave it none. */
+  business(name: string): void;
   /** × on any screen over the chat: the whole chat closes, as the header's own ✕ does. */
   closePanel(): void;
   /** The footer's "Clear memory", from the About sheet: the same clear, and the chat starts over. */
@@ -514,7 +515,20 @@ export function createPanel(deps: PanelDeps): PanelHandle {
   wearChrome(deps.config);
   const panel = el("div", { className: "mini-panel" });
   panel.setAttribute("role", "dialog");
-  panel.setAttribute("aria-label", deps.config.intro.name || MINI_NAME);
+  const nameKey = `infinite-agent:name:${deps.config.appId ?? deps.config.ref ?? ""}`;
+  let businessName = "";
+  try {
+    businessName = sessionStorage.getItem(nameKey) ?? "";
+  } catch {
+    // No storage: the visitor module says it again.
+  }
+  const chatName = (config: SiteConfig): string => {
+    const own = config.intro.name.trim();
+    if (own && !/^00( mini)?$/i.test(own)) return own;
+    const site = document.querySelector<HTMLMetaElement>('meta[property="og:site_name"], meta[name="application-name"]')?.content?.trim();
+    return businessName || site?.slice(0, 64) || t("Chat");
+  };
+  panel.setAttribute("aria-label", chatName(deps.config));
 
   const body = el("div", { className: "mini-body" });
   // A TEXTAREA THAT GROWS: one line tall, level with the send button; taller with every
@@ -559,7 +573,7 @@ export function createPanel(deps: PanelDeps): PanelHandle {
     size: 26,
     paper: "var(--mini-card)",
     productHost: deps.productHost,
-    label: deps.config.intro.name || MINI_NAME,
+    label: chatName(deps.config),
   });
   /**
    * THE MOOD, AND THE TWO FACES THAT WEAR IT (2026-09-12).
@@ -614,7 +628,7 @@ export function createPanel(deps: PanelDeps): PanelHandle {
     panelSubline({ line: liveConfig.intro.line, pages: deps.index.size(), warning });
 
   const title = el("div", { className: "mini-heading" }, [
-    el("div", { className: "mini-title", textContent: deps.config.intro.name || MINI_NAME }),
+    el("div", { className: "mini-title", textContent: chatName(deps.config) }),
     el("div", { className: "mini-sub", textContent: subText() }),
   ]);
   const paintSub = (): void => {
@@ -774,7 +788,7 @@ export function createPanel(deps: PanelDeps): PanelHandle {
     productHost: deps.productHost,
   });
   const launcherText = (config: SiteConfig): string =>
-    config.appearance.launcherLabel || config.intro.name || MINI_NAME;
+    config.appearance.launcherLabel || chatName(config);
   /** The round launcher shows no words at all, and a dot says nothing to somebody who cannot see it. */
   const nameLauncher = (): void =>
     launcher.setAttribute("aria-label", launcherText(liveConfig) + (launcher.dataset.reply ? `: ${t("New reply")}` : ""));
@@ -1679,6 +1693,14 @@ export function createPanel(deps: PanelDeps): PanelHandle {
    */
   /** Set when the "no settings" row was written; see where it is said. */
   let setupRow: HTMLElement | null = null;
+  /** The title, the panel's and the launcher's words: said again when the name or the language changes. */
+  function paintName(config = liveConfig): void {
+    const name = chatName(config);
+    title.querySelector(".mini-title")!.textContent = name;
+    panel.setAttribute("aria-label", name);
+    if (!launcher.hasAttribute("data-picking")) launcher.lastElementChild!.textContent = launcherText(config);
+    nameLauncher();
+  }
   const paintStrings = (): void => {
     /**
      * RIGHT-TO-LEFT, AND ONLY INSIDE THE SHADOW ROOT. `wrap` is `.mini`, the one element the panel
@@ -1699,7 +1721,7 @@ export function createPanel(deps: PanelDeps): PanelHandle {
     pointBtn.hidden = !!deps.noPointer || !feedbackOn();
     name(pointBtn, t("Point at something on the page"));
     // The pill's own label, unless a round is in flight and it is saying what to do instead.
-    if (!launcher.hasAttribute("data-picking")) launcher.lastElementChild!.textContent = launcherText(liveConfig);
+    paintName();
     name(gear, t("Owner setup"));
     name(close, t("Close"));
     name(nudgeShut, close.title);
@@ -1869,14 +1891,11 @@ export function createPanel(deps: PanelDeps): PanelHandle {
    * thing the next wizard reads back.
    */
   const relabel = (next: SiteConfig): void => {
-    const name = next.intro.name || MINI_NAME;
-    title.querySelector(".mini-title")!.textContent = name;
     paintSub();
     // Not while the pill is saying "Click anything on the page": the wizard can only be reached from an
     // open panel, but `relabel` is also called on Discard and on close, and a hint overwritten by a
     // label would leave a visitor in pick mode with nothing telling them how to get out.
-    if (!launcher.hasAttribute("data-picking")) launcher.lastElementChild!.textContent = launcherText(next);
-    panel.setAttribute("aria-label", name);
+    paintName(next);
     face.set(next.appearance.avatar);
     launcherFace.set(next.appearance.avatar);
     wearChrome(next);
@@ -2264,6 +2283,17 @@ export function createPanel(deps: PanelDeps): PanelHandle {
       composer: form,
       logo,
       identity: (h, font) => paintIdentity(h, font),
+      business: (name) => {
+        const next = name.trim().slice(0, 64);
+        if (!next || next === businessName) return;
+        businessName = next;
+        try {
+          sessionStorage.setItem(nameKey, next);
+        } catch {
+          // No storage: the name is read again on the next page.
+        }
+        paintName();
+      },
       closePanel: () => setOpen(false),
       clearMemory: () => clearAll(),
       forgetMe: (said) => forgetAll(said),

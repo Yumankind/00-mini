@@ -209,6 +209,8 @@ export const MINI_CORE_CSS = `
 
 /* ── the panel ────────────────────────────────────────────────────────────────────────────────── */
 .mini-panel {
+  /* The screens over the chat (.mini-sheet) are held in this box, and take its corners. */
+  position: relative;
   display: none; flex-direction: column; width: var(--mini-panel-w); max-width: calc(100vw - 32px);
   height: 640px; max-height: calc(100vh - 32px);
   background: var(--mini-void); border: 1px solid var(--mini-line); border-radius: var(--mini-r-lg);

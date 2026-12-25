@@ -916,7 +916,7 @@ export function summarise(answers: WizardAnswers, ref: string): SummaryLine[] {
 
   return [
     // The name and the language are typed on Looks now, so that is where "Change" goes.
-    { label: t("Name"), value: config.intro.name || "00 Mini", step: "looks" },
+    { label: t("Name"), value: config.intro.name || t("Chat"), step: "looks" },
     { label: t("One line"), value: config.intro.line || "—", step: "intro" },
     { label: t("Language"), value: language, step: "looks" },
     { label: t("Reads"), value: answers.origin, step: "intro" },
@@ -961,7 +961,7 @@ export function summarise(answers: WizardAnswers, ref: string): SummaryLine[] {
     },
     {
       label: t("Launcher label"),
-      value: config.appearance.launcherLabel || config.intro.name || "00 Mini",
+      value: config.appearance.launcherLabel || config.intro.name || t("Chat"),
       step: "looks",
     },
     // WHERE IT SITS, in three lines rather than ten: an owner checking their settings wants the

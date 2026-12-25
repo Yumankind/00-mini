@@ -269,7 +269,7 @@ export function toolsBlock(v: unknown, notes: string[]): SiteTools | undefined {
  * `launcherLabel` overrides what the pill says. `intro.name` is what the PANEL is called and it is
  * usually the same word, but a launcher is four words of screen furniture at the bottom of a page
  * ("Ask us", "Help") while the panel's title is the agent's name, and an owner who wants them
- * different should not have to choose. Blank falls back to `intro.name`, then to "00 Mini".
+ * different should not have to choose. Blank falls back to `intro.name`, then to the business's name, the website's, "Chat".
  */
 /**
  * EVERY ONE OF THESE IS OPTIONAL IN THE DOCUMENT AND COMPLETE IN THE OUTPUT, the rule `capabilities`

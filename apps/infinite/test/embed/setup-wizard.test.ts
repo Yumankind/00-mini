@@ -405,7 +405,7 @@ describe("the review", () => {
 
   it("says what a blank answer will mean rather than leaving a gap", () => {
     const by = Object.fromEntries(summarise(defaultWizardAnswers(ORIGIN), REF).map((l) => [l.label, l.value]));
-    expect(by["Name"]).toBe("00 Mini");
+    expect(by["Name"]).toBe("Chat");
     expect(by["Only these paths"]).toBe("all of them");
     expect(by["Never these paths"]).toContain("built-in guard");
     expect(by["Persona file"]).toBe("none");

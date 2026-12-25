@@ -24,6 +24,8 @@ export interface MenuViewContext {
   price(item: MenuItem): string;
   /** The lines under the price: its window while it is closed, its minimum, its automatic extras (`itemNotes`). */
   notes(item: MenuItem): string[];
+  /** False where the business takes no orders in the chat: the list is to read, with no control on it. */
+  canOrder: boolean;
   /** How many are in the basket with no options (the stepper's count). */
   qty(item: MenuItem): number;
   /** +1 or −1 of an item with no options. The view repaints that control. */
@@ -68,6 +70,7 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLEl
 function control(item: MenuItem, ctx: MenuViewContext): HTMLElement {
   const box = el("div", { className: "mm-ctl" });
   box.dataset.ctl = item.id;
+  if (!ctx.canOrder) return box;
   // OUTSIDE ITS WINDOW: on the menu, and not added. One already in a restored basket
   // keeps its stepper, so it can be taken out.
   if (item.availableNow === false && !ctx.qty(item)) {
@@ -104,6 +107,29 @@ function control(item: MenuItem, ctx: MenuViewContext): HTMLElement {
   return box;
 }
 
+/** An item's pictures as a snap gallery, or the one picture; `dots` is the row of dots for more than one. */
+export function photoStage(photos: MenuPhoto[], name: string, words: Pick<MenuViewContext["words"], "photo" | "photosOf">, eager: boolean): { stage: HTMLElement; dots: HTMLElement | null } {
+  const alt = (k: number): string => (photos.length > 1 ? words.photo(name, k + 1, photos.length) : name);
+  if (photos.length === 1) return { stage: el("div", { className: "mm-wrap" }, [media(photos[0]!, alt(0), eager)]), dots: null };
+  // MORE THAN ONE PHOTO: a horizontal snap gallery inside the vertical slide (native nested snap).
+  const gallery = el("div", { className: "mm-gallery", tabIndex: 0 });
+  gallery.setAttribute("role", "group");
+  gallery.setAttribute("aria-roledescription", "gallery");
+  gallery.setAttribute("aria-label", words.photosOf(name));
+  gallery.dataset.gallery = "1";
+  photos.forEach((p, k) => gallery.append(el("div", { className: "mm-frame" }, [media(p, alt(k), eager && k === 0)])));
+  const dots = el("div", { className: "mm-dots" });
+  dots.setAttribute("aria-hidden", "true");
+  photos.forEach((_, k) => dots.append(el("span", { className: k ? "" : "on" })));
+  return { stage: gallery, dots };
+}
+
+/** The dot of the picture on screen. */
+export function markDot(gallery: HTMLElement, dots: Element | null | undefined): void {
+  const at = galleryIndex(gallery.scrollLeft, gallery.clientWidth, gallery.childElementCount);
+  dots?.querySelectorAll("span").forEach((d, k) => ((d as HTMLElement).className = k === at ? "on" : ""));
+}
+
 function media(photo: MenuPhoto, alt: string, eager: boolean): HTMLElement {
   const node =
     photo.type === "video"
@@ -123,27 +149,10 @@ function slideNode(slide: MenuSlide, index: number, model: MenuModel, ctx: MenuV
   art.setAttribute("aria-labelledby", h);
   if (slide.kind === "item") {
     const it = slide.item;
-    const photos = slide.photos;
-    const alt = (k: number): string => (photos.length > 1 ? ctx.words.photo(it.name, k + 1, photos.length) : it.name);
-    if (photos.length > 1) {
-      // MORE THAN ONE PHOTO: a horizontal snap gallery inside the vertical slide (native nested snap).
-      const gallery = el("div", { className: "mm-gallery", tabIndex: 0 });
-      gallery.setAttribute("role", "group");
-      gallery.setAttribute("aria-roledescription", "gallery");
-      gallery.setAttribute("aria-label", ctx.words.photosOf(it.name));
-      gallery.dataset.gallery = "1";
-      photos.forEach((p, k) => gallery.append(el("div", { className: "mm-frame" }, [media(p, alt(k), index === 0 && k === 0)])));
-      art.append(gallery);
-    } else {
-      art.append(el("div", { className: "mm-wrap" }, [media(photos[0]!, alt(0), index === 0)]));
-    }
+    const { stage, dots } = photoStage(slide.photos, it.name, ctx.words, index === 0);
+    art.append(stage);
     const scrim = el("div", { className: "mm-scrim" });
-    if (photos.length > 1) {
-      const dots = el("div", { className: "mm-dots" });
-      dots.setAttribute("aria-hidden", "true");
-      photos.forEach((_, k) => dots.append(el("span", { className: k ? "" : "on" })));
-      scrim.append(dots);
-    }
+    if (dots) scrim.append(dots);
     const title = el("h4", { id: h, textContent: it.name });
     title.dir = "auto";
     scrim.append(title);
@@ -252,8 +261,7 @@ export function mountMenu(host: HTMLElement, ctx: MenuViewContext): MenuHandle {
   const onGallery = (ev: Event): void => {
     const g = ev.target as HTMLElement;
     if (!g?.dataset?.gallery) return;
-    const at = galleryIndex(g.scrollLeft, g.clientWidth, g.childElementCount);
-    g.parentElement?.querySelectorAll(".mm-dots span").forEach((d, k) => ((d as HTMLElement).className = k === at ? "on" : ""));
+    markDot(g, g.parentElement?.querySelector(".mm-dots"));
   };
   const onKey = (ev: KeyboardEvent): void => {
     const target = ev.target as HTMLElement;

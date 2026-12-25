@@ -120,6 +120,9 @@ export function workspaceRefusalLine(code: string): string | null {
     case "human_check_failed":
     case "device_unverified":
       return t("The workspace answers once this browser has passed a quick check. Until then I am answering from this site's own pages.");
+    // THE OWNER'S HOURS FOR THE ASSISTANT (agent settings `activeHours`): the same silence WhatsApp keeps, said.
+    case "outside_active_hours":
+      return t("The assistant does not answer at this hour. Leave a message, and the team will get back to you.");
     case "link_revoked":
       return t("This site is no longer connected to a workspace, so I am answering from its own pages.");
     case "too_large":

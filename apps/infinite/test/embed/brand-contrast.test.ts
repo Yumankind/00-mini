@@ -116,7 +116,7 @@ describe("the embed paints by it", () => {
     expect(paint).toContain("const brand = brandFor(o.config.appearance, business.branding);");
     expect(paint).toContain("wearBrand(surface.shadow, brand, o.config.appearance.theme);");
     expect(paint).toContain("o.keepBrand?.(brand);");
-    expect(ui).toMatch(/surface\.identity\([^\n]+\n\s+paintBrand\(\);/);
+    expect(ui).toMatch(/surface\.identity\([^\n]+\n[^\n]*surface\.business\(business\.name\);\n\s+paintBrand\(\);/);
     const panel = readFileSync(new URL("../../embed/src/panel/panel.ts", import.meta.url), "utf8");
     expect(ui.match(/fontFamily/g)?.length).toBe(2);
     expect(ui).toContain("wordmarkFont(business.branding?.fontFamily)"); // checked here, in the lazy module

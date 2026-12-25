@@ -729,7 +729,7 @@ export function renderSetup(container: HTMLElement, opts: SetupOptions): SetupHa
 
     /** The one word on the pill. Its own function because a keystroke must not rebuild six faces. */
     const paintPillLabel = (): void => {
-      pillLabel.textContent = answers.launcherLabel.trim() || answers.introName.trim() || MINI_NAME;
+      pillLabel.textContent = answers.launcherLabel.trim() || answers.introName.trim() || t("Chat");
     };
 
     const paint = (): void => {
@@ -902,7 +902,7 @@ export function renderSetup(container: HTMLElement, opts: SetupOptions): SetupHa
       paintPillLabel();
     });
 
-    const label = el("input", { type: "text", maxLength: 32, placeholder: MINI_NAME, value: answers.launcherLabel });
+    const label = el("input", { type: "text", maxLength: 32, placeholder: t("Chat"), value: answers.launcherLabel });
     label.addEventListener("input", () => {
       answers.launcherLabel = label.value;
       paintPillLabel();

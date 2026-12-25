@@ -64,7 +64,7 @@ describe("the screens (source pins)", () => {
     expect(ui).toContain("{ back: openForms, draft: `form:${templateId}` }");
   });
   it("the parents: an item back to the menu, a form back to the list, the basket back to the menu it came from", () => {
-    expect(ui).toContain("openSheet(surface, item.name, { back: openMenu })");
+    expect(ui).toContain("openSheet(surface, item.name, fromChat ? {} : { back: openMenu })");
     expect(ui).toContain('basketBtn.addEventListener("click", () => openBasket(openMenu));');
   });
   it("thumb-sized Back and × on a phone, like the chat's own ✕", () => {

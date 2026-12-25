@@ -67,10 +67,10 @@ export const CHAT_CSS = `${MD_CSS}
   [dir="rtl"] .mini-row.me[data-in] { transform-origin: 0 100%; }
   .mini-tcard[data-in] { animation: mini-card .3s cubic-bezier(.2, 1.1, .3, 1); }
   .mini-tcard-done[data-in] .mini-tcard-head::before { animation: mini-tick .42s .12s cubic-bezier(.2, 1.6, .4, 1) backwards; }
-  .mini-tcard[data-in] .mini-tcard-row { animation: mini-say .24s ease-out backwards; }
-  .mini-tcard[data-in] .mini-tcard-row:nth-child(2) { animation-delay: .04s; }
-  .mini-tcard[data-in] .mini-tcard-row:nth-child(3) { animation-delay: .08s; }
-  .mini-tcard[data-in] .mini-tcard-row:nth-child(n+4) { animation-delay: .12s; }
+  .mini-tcard[data-in] :is(.mini-tcard-row, .mini-titem) { animation: mini-say .24s ease-out backwards; }
+  .mini-tcard[data-in] :is(.mini-tcard-row, .mini-titem):nth-child(2) { animation-delay: .04s; }
+  .mini-tcard[data-in] :is(.mini-tcard-row, .mini-titem):nth-child(3) { animation-delay: .08s; }
+  .mini-tcard[data-in] :is(.mini-tcard-row, .mini-titem):nth-child(n+4) { animation-delay: .12s; }
   .mini button, .mini-tcard-link, .mini-promo-go { transition: transform .1s ease-out, background-color .12s ease-out, opacity .12s ease-out; }
   .mini button:not(:disabled):active, .mini-tcard-link:active, .mini-promo-go:active { transform: scale(.96); }
 }
@@ -86,6 +86,25 @@ export const CHAT_CSS = `${MD_CSS}
 .mini-tcard-row:first-child { border-top: 0; }
 .mini-tcard-label { min-width: 0; overflow-wrap: anywhere; }
 .mini-tcard-value { flex: 0 1 auto; max-width: 62%; text-align: end; font-variant-numeric: tabular-nums; color: var(--mini-ink); font-weight: 600; }
+/* AN ITEM OF THE PRICE LIST: the row is the button. One item alone wears its picture wide. */
+.mini-titem + .mini-titem { border-top: 1px solid var(--mini-line); }
+.mini .mini-titem-hit { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; margin: 0; padding: 7px 0; border: 0; border-radius: var(--mini-r-md); background: none; box-shadow: none; color: inherit; font: 400 13px/1.35 var(--mini-font); text-align: start; }
+.mini button.mini-titem-hit { cursor: pointer; }
+.mini button.mini-titem-hit:not(:disabled):active { transform: scale(.985); }
+.mini .mini-titem-hit:focus-visible, .mini button.mini-tcard-more:focus-visible { outline: 2px solid var(--mini-accent); outline-offset: 2px; }
+.mini-titem-pic { flex: none; width: 48px; height: 48px; border-radius: 8px; overflow: hidden; background: var(--mini-line); }
+.mini-titem-pic img { display: block; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity .25s ease; }
+.mini-titem-pic img[data-on] { opacity: 1; }
+.mini-titem-words { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.mini-titem-words .mini-tcard-label { font-weight: 600; }
+.mini-titem-text { font-size: 12px; color: var(--mini-dim); display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; }
+.mini-titem-go { flex: none; width: 7px; height: 7px; margin-inline-end: 2px; border: solid var(--mini-dim); border-width: 1.5px 1.5px 0 0; transform: rotate(45deg); }
+[dir="rtl"] .mini-titem-go { transform: rotate(-135deg); }
+.mini-titem:only-child .mini-titem-hit { flex-wrap: wrap; }
+.mini-titem:only-child .mini-titem-pic { flex: 0 0 100%; height: 150px; border-radius: 10px; }
+.mini-titem:only-child .mini-titem-pic:empty { display: none; }
+.mini-titem:only-child .mini-titem-text { -webkit-line-clamp: 2; }
+.mini button.mini-tcard-more { align-self: flex-start; min-height: 36px; padding: 0 2px; border: 0; background: none; box-shadow: none; color: var(--mini-ink); font: 600 12px/1.2 var(--mini-font); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 .mini-tcard-more, .mini-tcard-note { margin: 0; font-size: 11.5px; color: var(--mini-dim); }
 .mini-tcard-link {
   align-self: flex-start; margin-top: 2px; padding: 7px 14px; border-radius: var(--mini-pill);

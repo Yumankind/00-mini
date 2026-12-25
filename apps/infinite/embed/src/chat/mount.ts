@@ -13,7 +13,7 @@
 import type { AgentEvent } from "@00/agent-runtime";
 import { applyTranslations, currentLanguage, t } from "../../../src/i18n/i18n.js";
 import type { ChatHandle, ChatHost } from "../panel/chat-seam.js";
-import { cardFor } from "./cards-model.js";
+import { cardFor, type Card } from "./cards-model.js";
 import { renderCard } from "./cards.js";
 import { bindConnection } from "./connection-view.js";
 import { copyButtons, siteLinks } from "./copy.js";
@@ -121,6 +121,24 @@ export function mountChat(host: ChatHost): ChatHandle {
   /** The bubble being answered into, and since when: a long wait's answer is felt (`feel.ts`). */
   let waiting: HTMLElement | null = null;
   let since = 0;
+  /**
+   * THE PRICE LIST WAITS FOR THE ANSWER (2026-12-25). Which items the card shows is what the answer names, so it is
+   * drawn under the answer once that is whole. A turn that filed something shows what was filed instead.
+   */
+  let priceList: ((answer: string) => Card | null) | null = null;
+  /** An item's page and the whole list are the visitor module's (another bundle): asked for over the shadow root. */
+  const opener = (id?: string): (() => void) | null => {
+    const tell = (look: boolean): boolean => !host.body.dispatchEvent(new CustomEvent("mini-item", { bubbles: true, cancelable: true, detail: { id, look } }));
+    return tell(true) ? () => void tell(false) : null;
+  };
+  const showItems = (live: HTMLElement, answer: string): void => {
+    const card = priceList?.(answer);
+    priceList = null;
+    if (!card || !live.isConnected) return;
+    live.after(renderCard(doc, card, opener));
+    host.down();
+  };
+  const asked = (): string => [...host.body.querySelectorAll(".mini-row.me")].at(-1)?.textContent ?? "";
 
   return {
     // After "Clear memory" the transcript is the empty panel again, so the banner is offered again on the
@@ -139,6 +157,7 @@ export function mountChat(host: ChatHost): ChatHandle {
       speak();
       if (live !== waiting) {
         waiting = live;
+        priceList = null;
         since = Date.now();
       }
       switch (event.type) {
@@ -150,7 +169,14 @@ export function mountChat(host: ChatHost): ChatHandle {
           live.dataset.wait = t("Thinking…");
           const call = calls.get(event.callId);
           calls.delete(event.callId);
-          const card = cardFor(event.name, call?.args ?? {}, event.output, currentLanguage() ?? undefined);
+          const locale = currentLanguage() ?? undefined;
+          if (event.name === "list_menu_items") {
+            const output = event.output;
+            priceList = (answer) => cardFor("list_menu_items", {}, output, locale, { question: asked(), answer });
+            break;
+          }
+          const card = cardFor(event.name, call?.args ?? {}, event.output, locale);
+          if (card && isDone(event.name)) priceList = null;
           if (card && live.isConnected) {
             live.before(renderCard(doc, card));
             host.down();
@@ -167,9 +193,11 @@ export function mountChat(host: ChatHost): ChatHandle {
           break;
         case "agent_message":
           if (Date.now() - since > LOOKED_AWAY_MS) feel("answer", win);
+          showItems(live, event.text);
           break;
         case "error":
           feel("problem", win);
+          showItems(live, "");
           break;
         default:
           break;
