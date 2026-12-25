@@ -154,3 +154,6 @@ export function reportPromptLine(caps: FeedbackCapabilities): string {
     "When they describe something broken, offer it with report_problem; nothing is sent until they press Send."
   );
 }
+
+/** A report being written, kept for this tab and app until it is sent, let go or cleared (`clear.ts` has the same words). */
+export const reportDraftKey = (appId: string): string => `infinite-agent:report:${appId}`;

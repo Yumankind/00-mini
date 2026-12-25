@@ -843,6 +843,53 @@ export interface StripRow {
   viewable: boolean;
   /** Done or cancelled: a card of the "Show previous" history, drawn marked. */
   done: boolean;
+  /** The short number the visitor quotes; null for an older request. */
+  reference: string | null;
+  /** What it costs, as stored on the request; `tax` is the part inside the total. Null until it has a price. */
+  price: { total: string; tax: string | null } | null;
+  /** The team shares this one as it happens: time and distance so far, and where they are now. */
+  live: { time: string | null; distance: string | null; at: { lat: number; lng: number } | null } | null;
+}
+
+/** "1 hr, 21 min" and "4.2 km": the browser's own words, so nothing here waits for a translation. */
+function amountOf(n: number, unit: string, locale?: string, digits = 0): string {
+  try {
+    return new Intl.NumberFormat(locale, { style: "unit", unit, maximumFractionDigits: digits }).format(n);
+  } catch {
+    return `${n.toFixed(digits)} ${unit}`;
+  }
+}
+export function timeText(seconds: number, locale?: string): string {
+  const m = Math.floor(seconds / 60);
+  if (m < 60) return amountOf(Math.max(1, m), "minute", locale);
+  return [amountOf(Math.floor(m / 60), "hour", locale), ...(m % 60 ? [amountOf(m % 60, "minute", locale)] : [])].join(" ");
+}
+export const distanceText = (meters: number, locale?: string): string =>
+  meters < 1000 ? amountOf(Math.round(meters), "meter", locale) : amountOf(meters / 1000, "kilometer", locale, 1);
+
+/** The stored price, or null while a person still has to quote it. */
+function priceOf(raw: unknown, locale?: string): StripRow["price"] {
+  const p = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : null;
+  if (!p || p.needsQuote === true) return null;
+  const currency = (typeof p.currency === "string" && p.currency) || (p.total as { currency?: string } | null)?.currency || "";
+  const total = moneyMinorUnits(p.total, currency);
+  if (total == null || !currency) return null;
+  const tax = moneyMinorUnits(p.taxAmount, currency);
+  return { total: formatMoney(total, currency, locale), tax: tax ? formatMoney(tax, currency, locale) : null };
+}
+
+/** What is shared live, only while it IS: a stopped tracking is history, not news. */
+function liveOf(c: Record<string, unknown>, locale?: string): StripRow["live"] {
+  const pin = c.liveLocation && typeof c.liveLocation === "object" ? (c.liveLocation as Record<string, unknown>) : null;
+  if (!pin && c.isTrackingDistance !== true && c.isTrackingTime !== true) return null;
+  const n = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
+  const lat = n(pin?.lat), lng = n(pin?.lng);
+  const secs = n(c.trackedDurationSeconds), meters = n(c.trackedDistanceMeters);
+  return {
+    time: secs && secs > 0 ? timeText(secs, locale) : null,
+    distance: meters && meters > 0 ? distanceText(meters, locale) : null,
+    at: lat !== null && lng !== null && Math.abs(lat) <= 90 && Math.abs(lng) <= 180 ? { lat, lng } : null,
+  };
 }
 
 /** The statuses the strip reads as finished — the worker's `closed` list (`VISITOR_CLOSED_STATUSES`). */
@@ -902,6 +949,7 @@ export function stripRows(tasks: unknown, locale?: string, viewer: string | null
     const progress = c.progress && typeof c.progress === "object" ? (c.progress as { content?: unknown }).content : null;
     const p = c.payment && typeof c.payment === "object" ? (c.payment as Record<string, unknown>) : null;
     const pay = p ? payRow(p, locale) : null;
+    const done = typeof c.status === "string" && DONE_STATUSES.has(c.status);
     out.push({
       id: c.id,
       title: typeof c.title === "string" && c.title ? c.title : "…",
@@ -914,7 +962,10 @@ export function stripRows(tasks: unknown, locale?: string, viewer: string | null
       progress: typeof progress === "string" && progress.trim() ? progress.trim() : null,
       pay,
       viewable: c.viewable !== false,
-      done: typeof c.status === "string" && DONE_STATUSES.has(c.status),
+      done,
+      reference: typeof c.reference === "string" && c.reference ? c.reference : null,
+      price: priceOf(c.pricing, locale),
+      live: done ? null : liveOf(c, locale),
     });
   }
   return out;
@@ -948,7 +999,7 @@ export function weekRows(hours: unknown, locale?: string): Array<{ day: string; 
 
 // ── a public form, as fields to draw ───────────────────────────────────────────────────────────
 
-export type FieldKind = "text" | "textarea" | "email" | "tel" | "url" | "number" | "date" | "time" | "datetime" | "range" | "place" | "select" | "multi" | "toggle" | "upload" | "note" | "fixed";
+export type FieldKind = "text" | "textarea" | "email" | "tel" | "url" | "number" | "date" | "time" | "datetime" | "range" | "place" | "select" | "multi" | "toggle" | "upload" | "note" | "fixed" | "duration" | "repeat" | "measure" | "color" | "code" | "group";
 
 export interface FormField {
   id: string;
@@ -967,12 +1018,39 @@ export interface FormField {
   suffix?: string;
   /** The question can become required (`requiredIf`), so it is never tucked under "More details". */
   requiredIf?: boolean;
+  /** A `measure`: how many sides (1 to 3), and the units allowed (none named: any word). */
+  dims?: number;
+  units?: string[];
+  /** A `color` picked from the business's own list. */
+  palette?: string[];
+  /** A `group`'s fewest and most entries, and the questions asked for each. */
+  min?: number;
+  max?: number;
+  fields?: FormField[];
   /** The template's `advanced` as it said it, true or false; absent when it said nothing. */
   advanced?: boolean;
 }
 
 const REFERENCE_TYPES = new Set(["team_member", "team_group", "asset", "catalog_item"]);
 const UPLOADABLE = new Set(["image", "file"]);
+/** One question, two spellings: the worker's `FIELD_TYPE_ALIASES` (`task-template-types.ts`), as stored forms still say them. */
+export const FIELD_ALIASES: Record<string, string> = {
+  select: "options",
+  dropdown: "options",
+  radio: "options",
+  multiselect: "multi_options",
+  multi_select: "multi_options",
+  checkboxes: "multi_options",
+  rich_text: "textarea",
+  pdf: "file",
+  qr: "barcode",
+  rating: "scale",
+  table: "repeatable_group",
+  address: "location",
+  datetime_range: "date_range",
+};
+/** What this panel can never take an answer for: the team asks. Any other name it has not heard of is a text box, as on the chat link. */
+const ASKED_LATER = new Set(["video", "audio", "signature", "contact", "task_ref"]);
 const KIND_OF: Record<string, FieldKind> = {
   text: "text",
   textarea: "textarea",
@@ -993,61 +1071,74 @@ const KIND_OF: Record<string, FieldKind> = {
   toggle: "toggle",
   // A place: the address, "Use my location" and coordinates (`fields-view.ts`), answered as `{address?, lat?, lng?}`.
   location: "place",
-  address: "place",
+  duration: "duration",
+  recurrence: "repeat",
+  measurement: "measure",
+  color: "color",
+  barcode: "code",
+  repeatable_group: "group",
 };
 
 /**
- * The public view of a template (`publicTemplateView` at the worker) as fields to draw. A type this
- * panel cannot take an answer for honestly — a signature, a video, a nested table, a colour — is the
- * "the team will ask you for this" note, never a guessed input; an image or file question is a picture
- * picker where the owner allows pictures, and the note where not.
+ * The public view of a template (`publicTemplateView` at the worker) as fields to draw, each question by its canonical
+ * name. What cannot be answered here (a signature, a video, a group inside a group) is the "the team will ask you for
+ * this" note, never a guessed input; a picture question is a picker where the owner allows pictures, and the note where not.
  */
 export function formFields(template: unknown, uploads: boolean): FormField[] {
-  const tpl = template as { sections?: Array<{ fields?: Array<Record<string, unknown>> }> } | null;
+  const tpl = template as { sections?: Array<{ fields?: unknown[] }> } | null;
+  return (tpl?.sections ?? []).flatMap((section) => fieldsOf(section.fields, uploads, false));
+}
+
+function fieldsOf(raw: unknown, uploads: boolean, nested: boolean): FormField[] {
   const out: FormField[] = [];
-  for (const section of tpl?.sections ?? []) {
-    for (const f of section.fields ?? []) {
-      if (typeof f.id !== "string" || typeof f.label !== "string") continue;
-      const type = typeof f.type === "string" ? f.type : "text";
-      const options = Array.isArray(f.options)
-        ? (f.options as Array<Record<string, unknown>>)
-            .filter((o) => typeof o?.value === "string")
-            .map((o) => ({ value: o.value as string, label: typeof o.label === "string" ? o.label : (o.value as string) }))
-        : undefined;
-      const base = {
-        id: f.id,
-        label: f.label,
-        type,
-        required: f.required === true && f.provideLater !== true,
-        ...(typeof f.help === "string" ? { help: f.help } : {}),
-        ...(typeof f.placeholder === "string" ? { placeholder: f.placeholder } : {}),
-      };
-      // A date range: two days, or two dates with times. `datetime_range` is the Overblast app's word for
-      // the second, which the worker keeps as `date_range` with `withTime`.
-      const range = type.trim().toLowerCase() === "date_range" || type.trim().toLowerCase() === "datetime_range";
-      const withTime = range && (f.withTime === true || type.trim().toLowerCase() === "datetime_range");
-      let kind: FieldKind;
-      if (f.readOnly === true || (f.bind as { mode?: unknown } | undefined)?.mode === "fixed") kind = "fixed";
-      else if (range && f.provideLater !== true) kind = "range";
-      else if (UPLOADABLE.has(type)) kind = uploads ? "upload" : "note";
-      else if (f.provideLater === true) kind = "note";
-      else if (REFERENCE_TYPES.has(type)) kind = options?.length ? "select" : "note";
-      else kind = KIND_OF[type] ?? "note";
-      // The unit inside a number's box: a currency's code (the field's `currency`, or `format` as the chat
-      // link reads it), or `%`.
-      const code = type === "currency" ? [f.currency, f.format].find((x): x is string => typeof x === "string" && !!x.trim()) : undefined;
-      const suffix = type === "percentage" ? "%" : code?.trim().toUpperCase();
-      out.push({
-        ...base,
-        kind,
-        ...(options ? { options } : {}),
-        ...(f.default !== undefined ? { value: f.default } : {}),
-        ...(withTime ? { withTime } : {}),
-        ...(suffix && kind === "number" ? { suffix } : {}),
-        ...(f.requiredIf ? { requiredIf: true } : {}),
-        ...(typeof f.advanced === "boolean" ? { advanced: f.advanced } : {}),
-      });
-    }
+  for (const f of (Array.isArray(raw) ? raw : []) as Array<Record<string, unknown>>) {
+    if (!f || typeof f.id !== "string" || typeof f.label !== "string") continue;
+    const stored = (typeof f.type === "string" ? f.type : "text").trim().toLowerCase();
+    const type = FIELD_ALIASES[stored] ?? stored;
+    const options = Array.isArray(f.options)
+      ? (f.options as Array<Record<string, unknown>>)
+          .filter((o) => typeof o?.value === "string")
+          .map((o) => ({ value: o.value as string, label: typeof o.label === "string" ? o.label : (o.value as string) }))
+      : undefined;
+    // A date range: two days, or two dates with times. `datetime_range` is the Overblast app's word for
+    // the second, which the worker keeps as `date_range` with `withTime`.
+    const range = type === "date_range";
+    const withTime = range && (f.withTime === true || stored === "datetime_range");
+    const words = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && !!x) : []);
+    const inner = type === "repeatable_group" && !nested ? fieldsOf(f.fields, uploads, true) : [];
+    let kind: FieldKind;
+    if (f.readOnly === true || (f.bind as { mode?: unknown } | undefined)?.mode === "fixed") kind = "fixed";
+    else if (range && f.provideLater !== true) kind = "range";
+    else if (UPLOADABLE.has(type)) kind = uploads ? "upload" : "note";
+    else if (f.provideLater === true || ASKED_LATER.has(type)) kind = "note";
+    else if (REFERENCE_TYPES.has(type)) kind = options?.length ? "select" : "note";
+    else if (type === "repeatable_group") kind = inner.length ? "group" : "note";
+    else kind = KIND_OF[type] ?? "text";
+    // The unit inside a number's box: a currency's code (the field's `currency`, or `format` as the chat
+    // link reads it), or `%`.
+    const code = type === "currency" ? [f.currency, f.format].find((x): x is string => typeof x === "string" && !!x.trim()) : undefined;
+    const suffix = type === "percentage" ? "%" : code?.trim().toUpperCase();
+    const dims = typeof f.dims === "number" && f.dims >= 1 && f.dims <= 3 ? Math.trunc(f.dims) : 1;
+    out.push({
+      id: f.id,
+      label: f.label,
+      type,
+      kind,
+      required: f.required === true && f.provideLater !== true,
+      ...(typeof f.help === "string" ? { help: f.help } : {}),
+      ...(typeof f.placeholder === "string" ? { placeholder: f.placeholder } : {}),
+      ...(options ? { options } : {}),
+      ...(f.default !== undefined ? { value: f.default } : {}),
+      ...(withTime ? { withTime } : {}),
+      ...(suffix && kind === "number" ? { suffix } : {}),
+      ...(kind === "measure" ? { dims, units: words(f.units) } : {}),
+      ...(kind === "color" ? { palette: words(f.palette) } : {}),
+      ...(kind === "group" ? { fields: inner } : {}),
+      ...(kind === "group" && typeof f.min === "number" ? { min: f.min } : {}),
+      ...(kind === "group" && typeof f.max === "number" ? { max: f.max } : {}),
+      ...(f.requiredIf ? { requiredIf: true } : {}),
+      ...(typeof f.advanced === "boolean" ? { advanced: f.advanced } : {}),
+    });
   }
   return out;
 }
@@ -1095,10 +1186,10 @@ export function tuckedFields(fields: Array<{ id: string; required?: boolean; req
   return out.length > 1 ? out : [];
 }
 
-/** The first required question left empty, as its label, or null. */
+/** The first required question left empty, as its label, or null. A yes/no question is never empty: left alone, it is a no. */
 export function firstMissing(fields: FormField[], answers: Record<string, unknown>): string | null {
   for (const f of fields) {
-    if (!f.required || f.kind === "note" || f.kind === "fixed") continue;
+    if (!f.required || f.kind === "note" || f.kind === "fixed" || f.kind === "toggle") continue;
     const v = answers[f.id];
     const empty = v === undefined || v === null || v === "" || (Array.isArray(v) && v.length === 0);
     if (empty) return f.label;
@@ -1117,6 +1208,59 @@ export function slotResource(fields: FormField[], answers: Record<string, unknow
     if (f.type === "team_member") return { memberId: id };
   }
   return null;
+}
+
+export interface FormBooking {
+  unit: "minutes" | "days" | "nights";
+  value: number;
+}
+export function bookingOf(template: unknown): FormBooking | null {
+  const l = (template as { booking?: { length?: { unit?: unknown; value?: unknown } } } | null)?.booking?.length;
+  if (!l || (l.unit !== "minutes" && l.unit !== "days" && l.unit !== "nights")) return null;
+  return { unit: l.unit, value: typeof l.value === "number" && l.value > 0 ? l.value : 1 };
+}
+
+/**
+ * What a free-time search asks. A form that books needs nobody to name a thing: the people, the length and the chosen one
+ * travel when they are answered (`which` also as `assetId`, the name every worker reads; "any" is no choice). Any other form
+ * needs its one resource, or there is nothing to ask: null. `missing` is a question to answer first.
+ */
+export function slotQuery(fields: FormField[], answers: Record<string, unknown>, booking: FormBooking | null): { query: Record<string, string> } | { missing: string } | null {
+  const one = slotResource(fields, answers);
+  if (!booking) return one ? { query: one as Record<string, string> } : null;
+  const given = (id: string): string => {
+    const v = answers[id];
+    return v === undefined || v === null ? "" : String(v);
+  };
+  const query: Record<string, string> = { ...(one as Record<string, string> | null) };
+  for (const id of ["people", "length"]) {
+    const f = fields.find((x) => x.id === id);
+    if (!f) continue;
+    const v = given(id);
+    if (!v && f.required) return { missing: f.label };
+    if (v) query[id] = v;
+  }
+  if (booking.unit === "minutes") query.durationMinutes = query.length ?? String(booking.value);
+  const which = given("which");
+  if (which && which !== "any") {
+    query.which = which;
+    query.assetId ??= which;
+  }
+  return { query };
+}
+
+/** Can this form look up free times at all? A date question, and either a form that books or a resource question. */
+export const asksForTimes = (fields: FormField[], booking: FormBooking | null): boolean =>
+  !!slotField(fields) && (!!booking || fields.some((f) => (f.type === "asset" || f.type === "team_group" || f.type === "team_member") && f.kind !== "note" && (f.kind !== "fixed" || !!f.value)));
+
+/** What a create answer means to the visitor: the sentence, and the number to quote. */
+export function filedSentence(body: Record<string, unknown>): { state: "draft" | "booked" | "sent"; text: string; reference: string | null } {
+  const todo = (body.todo && typeof body.todo === "object" ? body.todo : {}) as { status?: unknown; reference?: unknown };
+  const ref = typeof body.reference === "string" && body.reference ? body.reference : todo.reference;
+  const reference = typeof ref === "string" && ref ? ref : null;
+  if (todo.status === "draft") return { state: "draft", text: t("Kept as a draft. The team will ask you for the rest."), reference };
+  if (body.booked === true) return { state: "booked", text: body.payment ? t("Your time is reserved. Pay to keep it.") : t("It is booked."), reference };
+  return { state: "sent", text: t("Sent. The team will pick it up shortly."), reference };
 }
 
 /** The question a chosen free time fills: the first date-and-time one, else the first date one. */
@@ -1271,3 +1415,6 @@ export function taskViewUrl(value: unknown): string | null {
     return null;
   }
 }
+
+/** A question's label inside a sentence: "How many people?" ends the sentence once, not twice. */
+export const inSentence = (label: string): string => label.replace(/[\s?？؟:：.*]+$/u, "") || label;

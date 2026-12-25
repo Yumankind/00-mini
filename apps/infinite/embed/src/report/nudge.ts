@@ -40,6 +40,7 @@ export const NUDGE_CSS = `
 .mini-report-entry:hover { border-color: var(--mini-accent); }
 .mini-report-nudge { border-inline-start: 3px solid var(--mini-brand, var(--mini-accent)); }
 .mini-report-nudge > button:first-child { flex: 1; border: 0; padding: 0; background: transparent; color: var(--mini-ink); font: inherit; text-align: start; cursor: pointer; }
+@media (pointer: coarse) { .mini-report-entry { min-height: 40px; padding: 5px 14px; } }
 @media (prefers-reduced-motion: no-preference) {
   .mini-report-nudge { animation: mini-rise .16s ease-out; }
 }

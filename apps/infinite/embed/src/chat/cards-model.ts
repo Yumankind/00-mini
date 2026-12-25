@@ -14,6 +14,7 @@
  */
 
 import { t } from "../../../src/i18n/i18n.js";
+import { taxName, moneyNumber } from "../tax-name.js";
 
 export interface CardRow {
   label: string;
@@ -35,6 +36,8 @@ export interface Card {
   /** How many rows were left out. */
   more: number;
   link?: CardLink;
+  /** It really is with the business: the card wears the small tick. */
+  done?: true;
 }
 
 /** The most rows a card shows. A card is a glance; the whole list is the agent's to read out, or a sheet's. */
@@ -87,14 +90,14 @@ function shownPrice(i: Rec): unknown {
 }
 
 /** A date and time, short, in the visitor's locale ("Fri, Oct 3, 10:00"). */
-export function whenText(iso: unknown, locale?: string): string {
+export function whenText(iso: unknown, locale?: string, timeZone?: string): string {
   if (typeof iso !== "string" || !iso) return "";
   const at = new Date(iso);
   if (Number.isNaN(at.getTime())) return "";
   try {
-    return new Intl.DateTimeFormat(locale, { weekday: "short", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }).format(at);
+    return new Intl.DateTimeFormat(locale, { weekday: "short", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", ...(timeZone ? { timeZone } : {}) }).format(at);
   } catch {
-    return at.toISOString();
+    return timeZone ? whenText(iso, locale) : at.toISOString();
   }
 }
 
@@ -123,15 +126,59 @@ function capped(kind: Card["kind"], heading: string, rows: CardRow[], extra: Par
   return { kind, heading, rows: rows.slice(0, MAX_ROWS), more: Math.max(0, rows.length - MAX_ROWS), ...extra };
 }
 
-/** One request (a todo) as the card's title, its date and what it costs now. */
-function requestCard(heading: string, task: Rec, payment: unknown, locale?: string): Card | null {
+/** The words for a request's state: the strip's own ("Your requests"), so the two never disagree. */
+export function statusText(status: string): string {
+  if (status === "canceled" || status === "cancelled") return t("Cancelled");
+  if (status === "completed" || status === "done") return t("Done");
+  if (status === "in_progress") return t("In progress");
+  if (status === "draft") return t("Draft");
+  return status ? t("Received") : "";
+}
+
+/** A bill: its lines, the tax and the total. A price that waits for a person says so instead of a figure. */
+function priceRows(pricing: unknown, locale?: string): { items: CardRow[]; sums: CardRow[] } {
+  const p = rec(pricing);
+  if (!p) return { items: [], sums: [] };
+  const currency = str(p.currency) || "EUR";
+  const items = list(p.items)
+    .filter((i) => str(i.catalogItemName))
+    .map((i) => {
+      const n = typeof i.quantity === "number" && i.quantity > 0 ? i.quantity : 1;
+      return { label: `${n} × ${str(i.catalogItemName)}`, value: (i.status === "pending_quote" ? "" : priceText(i.totalPrice, currency, locale)) || undefined };
+    });
+  const total = priceText(p.total, currency, locale);
+  if (p.needsQuote === true) return { items, sums: [{ label: t("The team will confirm the price.") }] };
+  const tax = rec(p.taxAmount);
+  const taxed = tax && Number(tax.amount ?? tax.units ?? 0) > 0 ? priceText(tax, currency, locale) : "";
+  return { items, sums: total ? [...(taxed ? [{ label: taxName(list(p.items).map((i) => moneyNumber(i.totalPrice)), moneyNumber(p.total)), value: taxed }] : []), { label: t("Total"), value: total }] : [] };
+}
+
+/** One request (a todo) as the card's title, its date, what was ordered, what it costs and its reference. */
+function requestCard(heading: string, task: Rec, body: Rec, locale?: string): Card | null {
   const title = str(task.title);
   if (!title) return null;
-  const rows: CardRow[] = [];
-  const due = whenText(task.dueAt ?? task.due_at ?? task.startAt, locale);
-  if (due) rows.push({ label: t("When"), value: due });
-  const link = paymentLink(payment ?? task.payment);
+  const zone = str(task.timeZone) || undefined;
+  // The filing answers `dateTime`; the visitor's own list answers `dueAt`.
+  const due = whenText(task.dateTime ?? task.dueAt ?? task.due_at ?? task.startAt, locale, zone);
+  const { items, sums } = priceRows(task.taskPricing ?? task.pricing, locale);
+  const reference = str(body.reference) || str(task.reference);
+  const shown = items.slice(0, MAX_ROWS);
+  const rows: CardRow[] = [
+    ...(due ? [{ label: t("When"), value: due }] : []),
+    ...shown,
+    ...(items.length > shown.length ? [{ label: t("+{n} more", { n: items.length - shown.length }) }] : []),
+    ...sums,
+    ...(reference ? [{ label: t("Reference"), value: reference }] : []),
+  ];
+  const link = paymentLink(body.payment ?? task.payment);
   return { kind: "request", heading, title, rows, more: 0, ...(link ? { link } : {}) };
+}
+
+/** What just happened to a filing: booked for sure, kept unfinished, or with the team. */
+function filedHeading(task: Rec, body: Rec, order: boolean): string {
+  if (str(task.status) === "draft") return t("Kept as a draft, not finished yet");
+  if (body.booked === true) return t("Booked");
+  return order ? t("Order sent") : t("Request sent");
 }
 
 /**
@@ -159,18 +206,24 @@ export function cardFor(name: string, args: Rec, output: string, locale?: string
     case "create_todo": {
       const task = rec(body.todo) ?? rec(body.task);
       const order = Array.isArray(args.pricing_items) && args.pricing_items.length > 0;
-      return task ? requestCard(order ? t("Order sent") : t("Request sent"), task, body.payment, locale) : null;
+      const card = task ? requestCard(filedHeading(task, body, order), task, body, locale) : null;
+      return card && str(task!.status) !== "draft" ? { ...card, done: true } : card;
     }
     case "get_task":
     case "edit_task":
     case "request_task_edit": {
       const task = rec(body.task) ?? rec(body.todo);
-      return task ? requestCard(name === "get_task" ? t("Your request") : t("Request updated"), task, body.payment, locale) : null;
+      // Asked, not done: the team looks at it first (`review`), so the card never says "updated".
+      if (!task && body.review === true) {
+        const cancel = str(body.action) === "cancel";
+        return capped("request", cancel ? t("Asked the team to cancel") : t("Change sent to the team"), [], { title: t("The team will look at it and answer you.") });
+      }
+      return task ? requestCard(name === "get_task" ? t("Your request") : t("Request updated"), task, body, locale) : null;
     }
     case "get_tasks": {
       const rows = list(body.tasks)
         .filter((c) => str(c.title))
-        .map((c) => ({ label: str(c.title), value: whenText(c.dueAt, locale) || undefined }));
+        .map((c) => ({ label: str(c.title), value: [statusText(str(c.status)), whenText(c.dueAt, locale, str(c.timeZone) || undefined)].filter(Boolean).join(" · ") || undefined }));
       return capped("requests", t("Your requests"), rows);
     }
     case "list_task_templates": {

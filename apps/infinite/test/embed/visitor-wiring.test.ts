@@ -165,7 +165,7 @@ describe("what the DOM-bound halves must keep doing (source pins)", () => {
 
   it("puts the strip under the header, above the transcript — pinned, never in the scrolling thread", () => {
     // `skel` is the first open's loading state (2026-10-15), drawn only while the panel carries `data-loading`.
-    expect(panel).toContain("panel.append(header, presence, offlineBar, strip, crawl, skel, body, tools, waitHint, form, footer, sheet);");
+    expect(panel).toContain("panel.append(header, presence, offlineBar, strip, crawl, skel, body, tools, waitHint, form, footer, sheet, voice);");
   });
 
   it("loads m/visitor.js only for a linked site whose worker serves the door", () => {
@@ -175,7 +175,9 @@ describe("what the DOM-bound halves must keep doing (source pins)", () => {
   });
 
   it("draws a team line once, whether the poll or the history drew it first", () => {
-    expect(loader).toContain("if (teamShown.has(key)) return;");
+    expect(loader).toContain("const drawn = teamShown.has(key);");
+    // …and a line the history drew first is given its files, never a second row (2026-12-25).
+    expect(loader).toContain("if (!drawn || reply.draw) panel?.ownerMessage(reply.text, reply.draw, drawn ? key : undefined);");
     expect(ui).toContain("const added = newHistory(merged.added, o.teamShown);");
     expect(ui).toContain("const lines = newHistory(cached.lines, o.teamShown);");
   });
@@ -253,7 +255,7 @@ describe("what the DOM-bound halves must keep doing (source pins)", () => {
     expect(panel).toContain("pics(mine, [{ url: pic.url, type: \"image\" }]);");
     expect(panel).toContain("const failed = await answerWithBrain(pic ? `${question}\\n\\n${pic.note}`.trim() : question, used);");
     // A line that did not go keeps its picture for the retry (`send-state.ts`).
-    expect(panel).toContain("if (failed && !left) keepUnsent(mine, question, pic, failed);"); // a load-cut turn is not unsent (page-open.test.ts)
+    expect(panel).toContain("if (failed && !left) {\n          keepUnsent(mine, question, pic, failed);"); // a load-cut turn is not unsent (page-open.test.ts)
     expect(panel).toContain('if (!repeat) deps.onChat?.("visitor", question, pic ? [pic] : undefined);');
     expect(panel).toContain("pics(node, line.attachments);");
     expect(loader).toContain("workspace.turns.visitor(text, pictures?.map((p) => p.url));");

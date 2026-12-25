@@ -52,6 +52,11 @@ export interface BrainOptions {
   page?: PageBridge;
   config?: Pick<SiteConfig, "tools">;
   /**
+   * The conversation as the panel shows it, the question being asked included (`history.ts`): what this brain
+   * remembers. Absent, every question is a first question.
+   */
+  history?: () => readonly { who: "me" | "them" | "status"; text: string }[];
+  /**
    * The site map and the owner's intro, appended to the light agent's rules. Every piece of it
    * the site's pages wrote (the map, the page's title, the journey, the pointed element) is passed
    * through `data`, which the brain supplies: `brain-guard.ts` puts it in a DATA block with the brain's
@@ -79,7 +84,7 @@ export interface Brain {
    * opened for which question, with the conversation so far (`recap`), because this brain is new on
    * this page. The panel draws no visitor line for it; the prompt is in this brain's history all the same.
    */
-  resume(question: string, path: string, recap: string): Promise<RunResult>;
+  resume(question: string, path: string, recap: string, moved?: boolean): Promise<RunResult>;
   abort(): void;
   /**
    * Throw away this brain's thread folder and its sessions — "clear memory", reaching the one part

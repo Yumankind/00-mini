@@ -16,13 +16,14 @@ const panel = read("panel/panel.ts");
 const sheet = ui.slice(ui.indexOf("function openSheet("), ui.indexOf("export function mountVisitor("));
 
 describe("the rule", () => {
+  // × dropped the draft until 2026-12-25: a visitor who closed the chat to look at the page lost a half-filled form.
   it("Back goes up exactly one level and keeps what was typed", () => {
     expect(navStep("back", true)).toEqual({ to: "parent", draft: "keep" });
     expect(navStep("back", false)).toEqual({ to: "chat", draft: "keep" });
   });
   it("× always closes the whole chat and asks nothing", () => {
-    expect(navStep("dismiss", true)).toEqual({ to: "closed", draft: "drop" });
-    expect(navStep("dismiss", false)).toEqual({ to: "closed", draft: "drop" });
+    expect(navStep("dismiss", true)).toEqual({ to: "closed", draft: "keep" });
+    expect(navStep("dismiss", false)).toEqual({ to: "closed", draft: "keep" });
   });
   it("a finished screen returns to the chat, not its parent, and forgets its draft", () => {
     expect(navStep("done", true)).toEqual({ to: "chat", draft: "drop" });
@@ -56,7 +57,7 @@ describe("the screens (source pins)", () => {
     expect(sheet).toContain("if (me.replaced) return;");
     expect(sheet).toContain("if (previous) previous.replaced = true;");
   });
-  it("Back keeps the draft (fields that arrive later included), × and done drop it", () => {
+  it("Back and × keep the draft (fields that arrive later included), done drops it", () => {
     expect(sheet).toContain('if (step.draft === "keep") drafts.set(opts.draft, snapshotDraft(body));');
     expect(sheet).toContain("watcher = new MutationObserver(() => restoreDraft(body, kept, restored));");
     expect(ui).toContain('{ back: openForms, draft: "simple" }');

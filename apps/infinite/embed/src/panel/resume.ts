@@ -21,7 +21,7 @@
 
 export interface ResumeNote {
   at: number;
-  /** The absolute URL the navigation went to. */
+  /** The absolute URL the agent opened; empty when the visitor went by themselves, to any page of the site. */
   url: string;
   /** The visitor's last question, the one the turn was answering. */
   question: string;
@@ -51,7 +51,7 @@ export function takeResume(ref: string, path: string, store?: Store, now = Date.
     s.removeItem(resumeKey(ref));
     const note = JSON.parse(raw) as ResumeNote;
     const age = now - note.at;
-    return age >= 0 && age < RESUME_MAX_AGE_MS && new URL(note.url).pathname === path ? note : null;
+    return age >= 0 && age < RESUME_MAX_AGE_MS && (!note.url || new URL(note.url).pathname === path) ? note : null;
   } catch {
     return null;
   }
@@ -64,7 +64,10 @@ export function takeResume(ref: string, path: string, store?: Store, now = Date.
  * Built by the brain (`brain-impl.ts::resume`), so the sentence is `m/brain.js`'s bytes and not `e.js`'s:
  * the core only imports the note half of this file, and the bundler leaves this function out of it.
  */
-export function continuation(question: string, path: string, recap: string): string {
+export function continuation(question: string, path: string, recap: string, moved = false): string {
+  if (moved) {
+    return `${recap ? `The conversation so far:\n${recap}\n\n` : ""}(The visitor went to ${path} before you had answered: "${question}". Answer that now. A request you were sending or changing may already have gone through: look at their requests before you send or change it again.)`;
+  }
   return `${recap ? `The conversation so far:\n${recap}\n\n` : ""}(You opened ${path} to continue the visitor's request: "${question}". Read this page with page_current and carry on: fill or point at what they need. Do not repeat what you already said.)`;
 }
 

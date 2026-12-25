@@ -12,7 +12,7 @@
 // `/light`, never the package index: the index re-exports the owned agent's whole tool set, and this
 // module is the embed's brain (`@00/agent-runtime/src/light.ts`; test/embed/runtime-import-graph.test.ts).
 import { createAgentRuntime, lightTools } from "@00/agent-runtime/light";
-import type { Tool } from "@00/agent-runtime/light";
+import type { ChatMessage, RunResult, Tool } from "@00/agent-runtime/light";
 import { MemoryFs } from "@00/agent-fs";
 import type { Brain, BrainOptions } from "./brain.js";
 import { DEFAULT_CAPABILITIES, type SiteCapabilities, type SiteConfig } from "./site-config.js";
@@ -21,8 +21,10 @@ import { allowEmbedTools } from "./tools/allowlist.js";
 import { withPageFill } from "./tools/page-fill.js";
 import type { PageBridge } from "./page/bridge.js";
 import { continuation } from "./panel/resume.js";
+import { HISTORY_CHARS, HISTORY_CHARS_LOCAL, historyOf } from "./history.js";
 import { REPORT_TOOL, reportLine, reportTools } from "./report/meet.js";
 import { askWorkspaceCall, isWorkspaceConfirmTool } from "./overblast/confirm.js";
+import type { WorkspaceTool } from "./overblast/tools.js";
 import { currentLanguage } from "../../src/i18n/i18n.js";
 import { brainPreamble, dataBlock, fallbackAnswer, frameDataTools, guardEvents, answerLeaks, newBrainSecurity } from "./brain-guard.js";
 
@@ -106,7 +108,7 @@ export function createBrain(opts: BrainOptions): Brain {
       req.name === REPORT_TOOL
         ? Promise.resolve({ allowed: true })
         : isWorkspaceConfirmTool(req.name)
-          ? askWorkspaceCall(req, opts.confirm, currentLanguage() ?? undefined)
+          ? askWorkspaceCall(req, opts.confirm, currentLanguage() ?? undefined, (opts.tools.find((tool) => tool.schema.name === req.name) as WorkspaceTool | undefined)?.about)
           : opts.askPermission(req),
     trust: "light",
     origin: opts.origin,
@@ -126,13 +128,22 @@ export function createBrain(opts: BrainOptions): Brain {
     runtime.setExtraTools(frameDataTools(allowEmbedTools(reportTools()), sec));
   };
 
-  const ask: Brain["ask"] = async (prompt, signal) => {
+  /** The conversation so far, as the panel shows it (`history.ts`): the runtime starts a new session every run. */
+  const remembered = async (): Promise<ChatMessage[]> => {
+    const rows = opts.history?.();
+    if (!rows?.length) return [];
+    const local = await Promise.resolve(opts.provider.models()).then((m) => m.some((row) => row.local), () => true);
+    return historyOf(rows, local ? HISTORY_CHARS_LOCAL : HISTORY_CHARS);
+  };
+
+  const run = async (prompt: string, history: ChatMessage[], signal?: AbortSignal): Promise<RunResult> => {
     syncPageTools();
     context.extra = withRules();
-    const result = await runtime.run(signal ? { prompt, signal } : { prompt });
+    const result = await runtime.run({ prompt, history, ...(signal ? { signal } : {}) });
     // The receipt says what the visitor was shown: the fallback, when the answer leaked.
     return answerLeaks(result.text, sec) ? { ...result, text: fallbackAnswer() } : result;
   };
+  const ask: Brain["ask"] = async (prompt, signal) => run(prompt, await remembered(), signal);
 
   return {
     async readiness() {
@@ -144,8 +155,8 @@ export function createBrain(opts: BrainOptions): Brain {
       }
     },
     ask,
-    // The continuation is an ordinary run, so its prompt is in this brain's history for the turns after it.
-    resume: (question, path, recap) => ask(continuation(question, path, recap)),
+    // The continuation carries the conversation in its own words (`recap`), so it is given no history as well.
+    resume: (question, path, recap, moved) => run(continuation(question, path, recap, moved), []),
     abort: () => runtime.abort(),
     /**
      * Empty the thread folder — the sessions this brain wrote, and anything `documents`/`memory`

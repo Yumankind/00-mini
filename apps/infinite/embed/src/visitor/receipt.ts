@@ -5,6 +5,7 @@
  * the menu's items all say which (`localTaxBasis`), because that is what it is.
  */
 import { t } from "../../../src/i18n/i18n.js";
+import { taxName } from "../tax-name.js";
 import { cartLineAmount, estimateLabel, formatMoney, localEstimate, paymentSentence, type BasketEstimate, type CartLine, type MenuItem } from "./model.js";
 
 export interface Receipt {
@@ -16,6 +17,8 @@ export interface Receipt {
   total: { label: string; amount: string };
   /** The Pay button, when the business asks for money now: the sentence, the https link and its label. */
   pay: { text: string; url: string; label: string } | null;
+  /** "Reference: R-7C11-RTDE", what the visitor quotes later; null from a worker that sends none. */
+  reference: string | null;
 }
 
 /** An item's price as a line reads it: exact money, or the business's own note, or nothing. */
@@ -32,6 +35,7 @@ export function receiptOf(input: {
   locale?: string;
   businessName?: string | null;
   payment?: unknown;
+  reference?: string | null;
   /** The worker's estimate for this basket. Absent: the local sum, labelled with what is known of its tax. */
   estimate?: BasketEstimate | null;
 }): Receipt {
@@ -58,9 +62,10 @@ export function receiptOf(input: {
     title: name ? t("Order sent to {name}", { name }) : t("Order sent"),
     sub: t("The team confirms the final price."),
     lines,
-    tax: estimate.tax ? { label: t("Tax"), amount: formatMoney(estimate.tax, estimate.currency, input.locale) } : null,
+    tax: estimate.tax ? { label: taxName(estimate.lines.map((l) => l.amount), estimate.total), amount: formatMoney(estimate.tax, estimate.currency, input.locale) } : null,
     total: { label: estimateLabel(estimate), amount: anyPriced ? formatMoney(estimate.total, estimate.currency, input.locale) : "" },
     pay: paymentSentence(input.payment),
+    reference: input.reference ? `${t("Reference")}: ${input.reference}` : null,
   };
 }
 
@@ -68,6 +73,7 @@ export function receiptOf(input: {
 export function receiptText(r: Receipt): string {
   return [
     r.title,
+    ...(r.reference ? [r.reference] : []),
     ...r.lines.map((l) => `${l.label}${l.amount ? ` · ${l.amount}` : ""}`),
     ...(r.tax ? [`${r.tax.label}: ${r.tax.amount}`] : []),
     r.total.amount ? `${r.total.label}: ${r.total.amount}` : r.total.label,

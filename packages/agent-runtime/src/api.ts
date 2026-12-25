@@ -170,6 +170,12 @@ export interface RunOptions {
   tools?: string[];
   maxSteps?: number;
   sessionId?: string;
+  /**
+   * The conversation before this prompt, for a caller that keeps its own (the website chat's transcript,
+   * 2026-12-25). Read by the model, never written to the session, and ignored when `sessionId` resumes one:
+   * a session already has its own past.
+   */
+  history?: ChatMessage[];
   signal?: AbortSignal;
 }
 

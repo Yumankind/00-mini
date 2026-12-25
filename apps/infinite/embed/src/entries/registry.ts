@@ -19,11 +19,5 @@
 export { createRegistryClient } from "../registry/client.js";
 export type { RegistryClient, ClientOptions } from "../registry/client.js";
 
-/**
- * AND THE LEAD FORM, for the same reason. `registry/lead-form.ts`'s header argues it:
- * the form is three inputs and four validation sentences that only a site WITH a registry can ever
- * show, and by the time one is wanted this module is usually already in the browser — the message
- * that triggered it went through the client above. `panel/lead-seam.ts` is the door.
- */
-export { renderLeadForm } from "../registry/lead-form.js";
-export type { LeadFormOptions } from "../registry/lead-form.js";
+/** The language, handed over by the loader (`modules.ts`). */
+export { applyTranslations as speak } from "../../../src/i18n/i18n.js";

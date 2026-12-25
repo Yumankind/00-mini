@@ -30,6 +30,7 @@ import { bundleKey, claimUrlFor, readCachedBundle, type CachedBundle } from "./l
 import { deviceKeyKey, devicePublicJwk, ensureDeviceKey, signedHeaders, toBase64Url } from "./device.js";
 import { assertFeedbackCanonical, feedbackSignError } from "../report/sign.js";
 import { solveChallenge } from "./pow.js";
+import { drawTeamFiles, filesLine, teamFiles } from "./team-files.js";
 import { isBot } from "../bot.js";
 import {
   createRegistryState,
@@ -242,9 +243,12 @@ export interface VisitorMessage {
  */
 export interface TeamReply {
   id: string;
+  /** What they wrote; the files' names where they wrote nothing. */
   text: string;
   createdAt: string | null;
   by: string | null;
+  /** Its files, put into the row that shows it (`team-files.ts`); absent when there are none. */
+  draw?: (row: HTMLElement, drawn?: boolean) => void;
 }
 
 export interface WorkspacePoll {
@@ -872,6 +876,8 @@ export function createRegistryClient(opts: ClientOptions): RegistryClient {
     }
     // `forgotten` for the rest of the page: the feedback page API lends no device after this (`report/api.ts`).
     await state.write({ deviceId: null, forgotten: true });
+    // The background registration's answer was about that device: a later call must not be handed it again.
+    prewarmed = null;
     return recorded;
   };
 
@@ -946,9 +952,8 @@ export function createRegistryClient(opts: ClientOptions): RegistryClient {
   /**
    * The workspace block of a poll answer (§OB4), re-typed, or null where there was none.
    *
-   * A row with no text is dropped rather than shown as an empty bubble: an outgoing message on that
-   * conversation can carry an attachment and no words, and a blank line from "the team" is a worse
-   * answer than no line at all.
+   * A row with neither words nor files is dropped rather than shown as an empty bubble. Files alone are a line
+   * (2026-12-25), and say their names; a server that sends none answers exactly what it did.
    */
   const toWorkspacePoll = (value: unknown): WorkspacePoll | null => {
     if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
@@ -958,10 +963,13 @@ export function createRegistryClient(opts: ClientOptions): RegistryClient {
     for (const item of rows) {
       const row = (typeof item === "object" && item !== null ? item : {}) as Record<string, unknown>;
       const text = typeof row.text === "string" ? row.text : "";
-      if (!text.trim()) continue;
+      const wordless = !text.trim();
+      const files = teamFiles(row.files);
+      if (wordless && !files.length) continue;
       team.push({
         id: typeof row.id === "string" ? row.id : "",
-        text,
+        text: wordless ? filesLine(files) : text,
+        ...(files.length ? { draw: (node, drawn) => drawTeamFiles(node, files, wordless, drawn) } : {}),
         createdAt: typeof row.createdAt === "string" ? row.createdAt : null,
         by: typeof row.by === "string" ? row.by : null,
       });
@@ -982,6 +990,13 @@ export function createRegistryClient(opts: ClientOptions): RegistryClient {
    * moment to spend it is a person reaching for the agent, which is the caller's business to know.
    */
   const signFor = async (input: { method: string; url: string; body: string }): Promise<Record<string, string> | null> => {
+    /**
+     * AFTER "FORGET ME" THE CHAT GOES ON, AS SOMEBODY NEW (2026-12-25). The device is gone, so every question was
+     * refused before it left the browser and the chat was dead until a reload. What the visitor DOES next (a
+     * question, a request: a POST) registers a new device with a new key. A background read never does, and nor does
+     * the team's copy of what was said (`/transcript`) or the site's word on who they are: that is what they left behind.
+     */
+    if (state.current().forgotten && !state.current().deviceId && input.method !== "GET" && !/\/(transcript|visitor\/identity)$/.test(input.url)) await registerDevice();
     const known = state.current();
     if (!known.appId || !known.deviceId) return null;
     return signedHeaders({

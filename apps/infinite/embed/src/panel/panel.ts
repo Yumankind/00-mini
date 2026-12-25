@@ -65,6 +65,7 @@ import {
   waitLine,
   type HeardRefusal,
   type SendFailure,
+  filedWell,
 } from "./send-state.js";
 import { atBottom } from "./stick.js";
 import { loadChatModule, type ChatHandle } from "./chat-seam.js";
@@ -252,8 +253,10 @@ export interface PanelHandle {
    * with the question's own words above it — never on a timeout, never by default.
    */
   confirm(question: string, detail?: string): Promise<boolean>;
+  /** How the message to the owner the visitor said yes to ended: the card's "Sending…" becomes that. */
+  settled?(ok: boolean): void;
   /** A reply the owner sent, shown as what it is: a person, not the agent. */
-  ownerMessage(text: string): void;
+  ownerMessage(text: string, draw?: (row: HTMLElement, drawn?: boolean) => void, drawnId?: string): void;
   crawlProgress(progress: CrawlProgress): void;
   /**
    * Something about this site's READING the visitor has to be told — today, an include list that
@@ -276,6 +279,8 @@ export interface PanelHandle {
   ownerMessageSent(): void;
   /** The conversation so far, rendered and clipped for the inbox (`registry/leads.ts`). */
   transcriptFor(cap: number): { text: string; clipped: boolean };
+  /** The same conversation, line by line: what the brain remembers of it (`history.ts`). */
+  transcript: readonly { who: "me" | "them" | "status"; text: string }[];
   /**
    * A TRIGGER'S OPENING LINE (`journey/triggers.ts`, `then.say`) — the owner's own words, in an agent
    * row, with NO MODEL CALL.
@@ -429,6 +434,11 @@ export interface VisitorSurface {
 interface ParkedState {
   open: boolean;
   transcript: { who: "me" | "them" | "status"; text: string }[];
+  /** What was typed and not sent, and whether the cursor was in the box, when the page went (2026-12-25). */
+  draft?: string;
+  typing?: boolean;
+  /** The team answered while it was closed and nobody has looked yet: the dot goes along. */
+  reply?: boolean;
 }
 
 const el = <K extends keyof HTMLElementTagNameMap>(
@@ -440,6 +450,12 @@ const el = <K extends keyof HTMLElementTagNameMap>(
   Object.assign(node, props);
   for (const c of children) node.append(c);
   return node;
+};
+
+/** A control's name, for the pointer (`title`) and for a screen reader, which would otherwise say "multiplication x". */
+const name = (node: HTMLElement, words: string): void => {
+  node.title = words;
+  node.setAttribute("aria-label", words);
 };
 
 export function stateKey(ref: string): string {
@@ -472,6 +488,10 @@ export function createPanel(deps: PanelDeps): PanelHandle {
   let brain = deps.brain;
   let open = false;
   let busy = false;
+  /** A finger: nothing here raises a phone's keyboard that the visitor did not ask for. */
+  const touch = (): boolean => !!window.matchMedia?.("(pointer: coarse)").matches;
+  /** The state being put back, while it is: the window is simply there again, and takes no cursor it did not have. */
+  let restoring: ParkedState | null = null;
   /** A real page load is under way (`leaving`): the park it wrote is the one the next page reads. */
   let left = false;
   /** The turn in flight reported an error event (a failed send, read by `turnFailure`). */
@@ -526,8 +546,7 @@ export function createPanel(deps: PanelDeps): PanelHandle {
     // The magnifier is markup; the arrow and the square are characters.
     if (shape.kind === "search") sendBtn.innerHTML = shape.label;
     else sendBtn.textContent = shape.label;
-    sendBtn.title = shape.title;
-    sendBtn.setAttribute("aria-label", shape.title);
+    name(sendBtn, shape.title);
     sendBtn.className = shape.kind === "stop" ? "mini-stop" : "mini-send";
   };
 
@@ -668,7 +687,8 @@ export function createPanel(deps: PanelDeps): PanelHandle {
   const crawlProgress = (progress: CrawlProgress): void => {
     const state = crawlBarState(progress);
     if (crawlHide) clearTimeout(crawlHide);
-    crawl.hidden = !state.visible;
+    // A workspace answers: how many pages this browser has read is furniture to its visitor (2026-12-25).
+    crawl.hidden = !state.visible || asking();
     crawlLine.textContent = state.line;
     crawlFill.style.width = `${state.percent}%`;
     crawl.toggleAttribute("data-done", state.finished);
@@ -699,7 +719,9 @@ export function createPanel(deps: PanelDeps): PanelHandle {
   presence.hidden = true;
   presence.setAttribute("role", "status");
   const presenceDot = el("span", { className: "mini-presence-dot" });
-  const presenceText = el("span", {});
+  // THE ROW IS THE WAY IN (2026-12-25): it said "Leave your details" on a first open with nowhere to leave them.
+  const presenceText = el("button", { type: "button" });
+  presenceText.addEventListener("click", () => showLead("away", true));
   presence.append(presenceDot, presenceText);
 
   /**
@@ -733,7 +755,14 @@ export function createPanel(deps: PanelDeps): PanelHandle {
    */
   const skel = el("div", { className: "mini-skel" }, [el("i"), el("p", {}, [el("span"), el("span"), el("span")])]);
   skel.setAttribute("aria-hidden", "true");
-  panel.append(header, presence, offlineBar, strip, crawl, skel, body, tools, waitHint, form, footer, sheet);
+  /**
+   * WHAT A SCREEN READER HEARS (2026-12-25): each finished line once. The transcript itself is not a live region,
+   * because an answer is rewritten with every word that arrives.
+   */
+  const voice = el("div", { className: "mini-sr" });
+  voice.setAttribute("aria-live", "polite");
+  const announce = (text: string | null): void => void (restoring || (voice.textContent = text));
+  panel.append(header, presence, offlineBar, strip, crawl, skel, body, tools, waitHint, form, footer, sheet, voice);
   /**
    * The launcher: the same face, smaller, and the label the owner chose for the PILL — which is
    * `appearance.launcherLabel` where they gave one and the agent's own name where they did not.
@@ -746,6 +775,9 @@ export function createPanel(deps: PanelDeps): PanelHandle {
   });
   const launcherText = (config: SiteConfig): string =>
     config.appearance.launcherLabel || config.intro.name || MINI_NAME;
+  /** The round launcher shows no words at all, and a dot says nothing to somebody who cannot see it. */
+  const nameLauncher = (): void =>
+    launcher.setAttribute("aria-label", launcherText(liveConfig) + (launcher.dataset.reply ? `: ${t("New reply")}` : ""));
   const launcher = el("button", { className: "mini-launcher", type: "button" }, [
     launcherFaceHost,
     el("span", { textContent: launcherText(deps.config) }),
@@ -852,6 +884,9 @@ export function createPanel(deps: PanelDeps): PanelHandle {
     if (force) pinned = true;
     if (pinned) body.scrollTop = body.scrollHeight;
   };
+  // …and when the ROOM changes (2026-12-25): the footer coming back after typing, or a phone's keyboard, cut the
+  // buttons off the card at the bottom.
+  if (typeof ResizeObserver === "function") new ResizeObserver(() => down()).observe(body);
   /** The chat's extras (`m/chat.js`), once the first open has fetched them. Null before, and on a failure. */
   let chat: ChatHandle | null = null;
   let chatAsked = false;
@@ -871,6 +906,7 @@ export function createPanel(deps: PanelDeps): PanelHandle {
     body.append(node);
     down(who === "me");
     if (remember) transcript.push({ who, text });
+    if (remember && who !== "me") announce(node.textContent);
     // An agent row that is REMEMBERED is a thing the agent said, so it is one more entry in the
     // timeline (`journey/journey.ts`). A row written with `remember: false` is furniture — the waiting
     // bubble, a "looking…" line — and the brain path reports its own finished answer instead.
@@ -891,25 +927,52 @@ export function createPanel(deps: PanelDeps): PanelHandle {
    * NO `window.confirm`: a native dialog on somebody else's website is the host page's furniture,
    * it blocks their whole tab, and it cannot show the text that is about to be sent. This is a
    * bubble with the message in it and two buttons, and nothing leaves until one is pressed.
+   *
+   * "SENT" IS SAID WHEN IT WAS (2026-12-25). A yes is one quiet row, "Sending…", above the answer; how the post ended
+   * turns it into what happened (`settleAsk`). A filing the chat module draws a card for just loses the row.
    */
+  /** The yes being carried out, and the question still waiting for one: Stop, or a clear, is a no to it. */
+  let sending: HTMLElement | null = null;
+  let refuse: (() => void) | null = null;
+  const note = (box: HTMLElement, text: string): void => {
+    box.replaceChildren(el("p", { className: "mini-note", textContent: text }));
+    announce(text);
+  };
+  const settleAsk = (ok: boolean, drawn = false): void => {
+    if (ok && drawn) sending?.remove();
+    else if (sending) note(sending, ok ? t("Sent to the site owner.") : t("Not sent"));
+    sending = null;
+  };
   const confirmAsk = (question: string, detail?: string): Promise<boolean> =>
     new Promise<boolean>((resolve) => {
       const box = el("div", { className: "mini-ask" }, [el("p", { textContent: question })]);
-      if (detail) box.append(el("p", { className: "mini-note", textContent: detail }));
+      if (detail) box.append(el("p", { className: "mini-note mini-detail", dir: "auto", tabIndex: 0, textContent: detail }));
+      const bubble = live;
       const yes = el("button", { className: "yes", type: "button", textContent: t("Send") });
       const no = el("button", { type: "button", textContent: t("Not now") });
       const answer = (value: boolean): void => {
-        box.replaceChildren(
-          el("p", { className: "mini-note", textContent: value ? t("Sent to the site owner.") : t("Nothing was sent.") }),
-        );
+        refuse = null;
+        const mine = deps.shadow.activeElement === yes || deps.shadow.activeElement === no;
+        note(box, value ? t("Sending…") : t("Nothing was sent."));
+        if (value) sending = box;
+        // The answer is written under what it answers, and "Thinking…" was not said while it was the visitor's turn.
+        if (bubble?.isConnected) {
+          bubble.hidden = false;
+          box.after(bubble);
+        }
+        if (mine && !touch()) input.focus();
         resolve(value);
       };
+      refuse = () => answer(false);
       yes.addEventListener("click", () => answer(true));
       no.addEventListener("click", () => answer(false));
       box.append(yes, no);
+      if (bubble && !textOf.get(bubble)) bubble.hidden = true;
       body.append(box);
+      announce(question);
       down(1);
-      yes.focus();
+      // Never under somebody's fingers: the next space of a sentence being typed would press Send.
+      if (!input.value) yes.focus();
     });
 
   // ── the lead form: how to reach this visitor, when nothing else can ──────────────
@@ -927,8 +990,12 @@ export function createPanel(deps: PanelDeps): PanelHandle {
   /** Has the visitor written anything at all? The `noChat` trigger condition, answered here. */
   let chatted = false;
 
+  const leadsOn = (): boolean => !!deps.leads && liveConfig.capabilities.messages && liveConfig.capabilities.leads;
+
   const paintPresence = (): void => {
-    const line = presenceLine(ownerOnline);
+    const canLeave = leadsOn() && !leadCaptured;
+    const line = presenceLine(ownerOnline, canLeave);
+    presenceText.disabled = !canLeave;
     presence.hidden = line === null;
     presenceText.textContent = presence.title = line ?? "";
     presence.toggleAttribute("data-online", ownerOnline === true);
@@ -940,14 +1007,15 @@ export function createPanel(deps: PanelDeps): PanelHandle {
    * Ask `leadPrompt`, and show the form if it says so. The panel holds the facts; the rule is pure
    * (`registry/leads.ts`), which is the only reason a three-minute trigger is a test.
    */
-  const maybeLead = (agentStuck = false): void => {
+  const maybeLead = (agentStuck = false, person = false): void => {
     const reason = leadPrompt({
-      allowed: !!deps.leads && liveConfig.capabilities.messages && liveConfig.capabilities.leads,
+      allowed: leadsOn(),
       asked: leadAsked,
       captured: leadCaptured,
       ownerOnline,
       waitedMs: waitingSince === null ? null : Date.now() - waitingSince,
       agentStuck,
+      person,
     });
     if (reason) showLead(reason);
   };
@@ -956,17 +1024,29 @@ export function createPanel(deps: PanelDeps): PanelHandle {
    * Put one up. The FORM is `m/registry.js` (`panel/lead-seam.ts` says why); `leadAsked` is set
    * before the fetch so two triggers a second apart cannot draw two forms, and un-set if the module
    * never comes — nobody pressed anything, so an offer that cannot be drawn was not made.
+   *
+   * ONE FORM AT A TIME: asked for again (`leadPrompt` decides who may), the one still open comes into view. `pressed`
+   * is the visitor reaching for it, the only time the cursor goes into it.
    */
-  function showLead(reason: LeadReason): void {
+  let leadBox: HTMLElement | null = null;
+  let leadLoading = false;
+  function showLead(reason: LeadReason, pressed = false): void {
     const wire = deps.leads;
-    if (!wire || leadAsked) return;
-    leadAsked = true;
+    if (!wire || leadLoading) return;
+    const field = (): HTMLElement | null | undefined => leadBox?.isConnected ? leadBox.querySelector("input") : null;
+    if (field()) {
+      leadBox!.scrollIntoView({ block: "nearest" });
+      if (pressed) field()!.focus();
+      return;
+    }
+    leadLoading = leadAsked = true;
     void loadLeadForm(deps.productHost).then((mod) => {
+      leadLoading = false;
       if (!mod) {
         leadAsked = false;
         return;
       }
-      const host = el("div");
+      const host = (leadBox = el("div"));
       body.append(host);
       mod.renderLeadForm(host, {
         reason,
@@ -976,17 +1056,32 @@ export function createPanel(deps: PanelDeps): PanelHandle {
         submit: (input) => wire.submit(input),
         onCaptured: () => {
           leadCaptured = true;
+          paintPresence();
         },
         // Its own bundle, its own empty table: hand over the one this panel already speaks rather
         // than making it fetch the same file a second time (the same rule as `m/setup.js`).
         language: currentLanguage(),
         translations: translations(),
       });
-      down();
+      announce(host.querySelector("p")!.textContent);
+      down(pressed);
+      if (pressed) field()?.focus();
     });
   }
 
-  const ownerMessage = (text: string): void => {
+  /** The team's lines the last page drew, each good for one: a new page's FIRST look at the replies answers them all again. */
+  const redrawn: [string, HTMLElement][] = [];
+  let redrawnAt = 0;
+  const ownerMessage = (text: string, draw?: (row: HTMLElement, drawn?: boolean) => void, drawnId?: string): void => {
+    // The history drew it: its row gets the files, and nothing is said twice.
+    if (drawnId) {
+      for (const n of body.querySelectorAll<HTMLElement>("[data-history]")) if (n.dataset.history === drawnId) draw?.(n, true);
+      return;
+    }
+    const line = t("From the site owner: {text}", { text });
+    const seen = Date.now() - redrawnAt < 60_000 ? redrawn.findIndex((r) => r[0] === line) : -1;
+    // The page before drew it, in words alone: the files go back into that row.
+    if (seen >= 0) return void draw?.(redrawn.splice(seen, 1)[0]![1]);
     // A PERSON ANSWERED. The corner dot goes on and stays on until the panel is opened, which is the
     // one mood with no clock — a reply that arrived while the widget was shut is news until it has
     // been read, and `setOpen` is what reads it.
@@ -1001,17 +1096,18 @@ export function createPanel(deps: PanelDeps): PanelHandle {
     ]);
     setText(node, text);
     textOf.set(node, text);
+    draw?.(node);
     body.append(node);
     down();
-    transcript.push({ who: "them", text: t("From the site owner: {text}", { text }) });
+    transcript.push({ who: "them", text: line });
+    announce(line);
     park(deps.ref, { open, transcript });
     /**
-     * THE REPLY DOT (`appearance.replyDot`). The poll runs while the panel is open and never
-     * otherwise (`registry/poll.ts`), so this is the answer that was in flight when the visitor shut
-     * the panel — and a dot on the pill is the only way they would ever learn it landed. Nothing is
-     * started to make it happen: a background poll for a coloured dot is a call a visitor pays for.
+     * THE REPLY DOT (`appearance.replyDot`): an answer that was in flight when the visitor shut the panel, or one the
+     * slow look found while it was shut (`loader.ts`, 2026-12-25: only for somebody who has written to a workspace).
      */
     if (replyDotShows({ enabled: liveConfig.appearance.replyDot, open })) launcher.dataset.reply = "1";
+    nameLauncher();
   };
 
   const suggest = (hits: { url: string; title: string; heading: string; passage: string }[]): void => {
@@ -1041,6 +1137,16 @@ export function createPanel(deps: PanelDeps): PanelHandle {
   };
 
   // ── the two answer paths ───────────────────────────────────────────────────────────────────
+  /** The turn's own refusal has been said in a sentence (`useBrain`'s note), so it needs no second one. */
+  let told = false;
+  /**
+   * AN ANSWER THAT BROKE (2026-12-25): what had been said stays, and the visitor has one Retry. It used to be painted over
+   * with "Try again", which lost the half answer and offered nothing to press.
+   */
+  const failedTurn = (known: SendFailure | null, failed: boolean, bubble: HTMLElement): SendFailure | null => {
+    const f: SendFailure | null = known ?? (failed && !told ? { kind: "failed", wait: 0 } : null);
+    return f && textOf.get(bubble) ? { ...f, half: bubble } : f;
+  };
   /** `run` is the turn itself: the question asked, unless it is a hidden continuation (`Brain.resume`). */
   const answerWithBrain = async (question: string, active: Brain, run = () => active.ask(question)): Promise<SendFailure | null> => {
     const startedAt = Date.now();
@@ -1051,7 +1157,7 @@ export function createPanel(deps: PanelDeps): PanelHandle {
     if (!ready.ready && ready.reason === "offline") return { kind: "offline", wait: 0 };
     const bubble = say("them", "", false);
     bubble.dataset.wait = t("Thinking…");
-    errored = false;
+    errored = told = false;
     live = bubble;
     drawFace(true);
     /** Pressed Stop. The half-answer stays and the bubble ends on the word (`panel/composer.ts`). */
@@ -1059,6 +1165,7 @@ export function createPanel(deps: PanelDeps): PanelHandle {
     stopRun = () => {
       stopped = true;
       active.abort();
+      refuse?.();
     };
     paintSend();
     const soFar = (): string => textOf.get(bubble) ?? "";
@@ -1072,40 +1179,33 @@ export function createPanel(deps: PanelDeps): PanelHandle {
       }
       /** The run produced nothing of its own — trigger (c): the agent could not answer. */
       const empty = !result.text && !soFar();
-      const failure = stopped ? null : heard(errored || empty);
-      if (failure) {
-        bubble.remove();
-        return failure;
-      }
+      const failure = stopped ? null : failedTurn(heard(errored || empty), errored && !result.text, bubble);
+      if (failure || (errored && !stopped && !result.text)) return failure;
       const said = stopped
         ? stoppedText(result.text || soFar())
         : result.text || (empty ? t("I could not find that on this site.") : soFar());
       rewrite(bubble, said);
       transcript.push({ who: "them", text: said });
+      announce(bubble.textContent);
       deps.onChat?.("agent", said);
       if (!stopped && empty) maybeLead(true);
-    } catch (err) {
+    } catch {
       if (brain !== active) {
         bubble.remove();
         return null;
       }
-      const failure = stopped ? null : heard(true);
-      if (failure) {
-        bubble.remove();
-        return failure;
-      }
+      if (!stopped) return failedTurn(heard(true), true, bubble);
       // An abort surfaces as a rejection on some providers and as a short answer on others; both
       // mean the same thing to the person who pressed the button.
-      const said = stopped
-        ? stoppedText(soFar())
-        : t("That did not work ({error}). The site search still does.", { error: String(err) });
+      const said = stoppedText(soFar());
       rewrite(bubble, said);
-      if (stopped) transcript.push({ who: "them", text: said });
-      // A run that ERRORED is trigger (c) at its plainest. A run the visitor STOPPED is not: they
-      // ended it themselves, and a form in answer to that reads as not taking no for an answer.
-      else maybeLead(true);
+      transcript.push({ who: "them", text: said });
     } finally {
       delete bubble.dataset.wait;
+      // Nothing was said in it: a turn that failed before its first word leaves its question and Retry, not a gap.
+      if (!soFar()) bubble.remove();
+      // A yes whose errand never came back is not left "Sending…" over a turn that is done.
+      if (sending) settleAsk(false);
       stopRun = null;
       paintSend();
       live = null;
@@ -1145,7 +1245,7 @@ export function createPanel(deps: PanelDeps): PanelHandle {
       const target = matchLandmark(plan.subject, here.tree.map((n) => ({ name: n.name, ref: n.ref })));
       if (target) {
         deps.page.highlight(target.target, target.name);
-        say("them", t('It is on this page: "{name}" — I have outlined it.', { name: target.name }));
+        say("them", t('It is on this page: "{name}". I have outlined it.', { name: target.name }));
       } else {
         say("them", t("Here is where {subject} lives on this site:", { subject: plan.subject }));
       }
@@ -1161,7 +1261,7 @@ export function createPanel(deps: PanelDeps): PanelHandle {
 
   // ── a line that did not go (`send-state.ts`) ──────────────────────────────────────────────
   /** The visitor's lines kept as not sent, oldest first: the words, the picture, and their two rows. */
-  const unsent: { q: string; pic: VisitorPicture | null; row: HTMLElement; line: HTMLElement; kind: SendFailure["kind"] }[] = [];
+  const unsent: { q: string; pic: VisitorPicture | null; row: HTMLElement; line: HTMLElement; kind: SendFailure["kind"]; half?: HTMLElement }[] = [];
   /** A 429's end, as `Date.now()`; Send and Retry are off until then. */
   let waitUntil = 0;
   let waitTimer: ReturnType<typeof setInterval> | undefined;
@@ -1179,13 +1279,19 @@ export function createPanel(deps: PanelDeps): PanelHandle {
   };
   const keepUnsent = (row: HTMLElement, q: string, pic: VisitorPicture | null, f: SendFailure): void => {
     // Out of the remembered transcript: it was not said to anybody, and a parked panel must not redraw it as if it were.
+    // A half answer was: the question and what was said of it stay remembered until Retry takes them back.
     const at = transcript.map((l) => l.who + l.text).lastIndexOf(`me${q}`);
-    if (at >= 0) transcript.splice(at, 1);
+    const { half } = f;
+    if (half) transcript.push({ who: "them", text: textOf.get(half)! });
+    else if (at >= 0) transcript.splice(at, 1);
     const retry = el("button", { type: "button", textContent: t("Retry") });
-    const line = el("div", { className: "mini-row status mini-unsent" }, [notSentLine(f.kind), retry]);
-    row.dataset.unsent = f.kind;
-    row.after(line);
-    const entry = { q, pic, row, line, kind: f.kind };
+    const line = el("div", { className: "mini-row status mini-unsent" }, [half ? t("The answer stopped early.") : notSentLine(f.kind), retry]);
+    if (half) line.style.justifyContent = "start";
+    else row.dataset.unsent = f.kind;
+    (half ?? row).after(line);
+    down();
+    announce(line.firstChild!.textContent);
+    const entry = { q, pic, row, line, kind: f.kind, ...(half ? { half } : {}) };
     unsent.push(entry);
     retry.addEventListener("click", () => void resend(entry));
     if (f.kind === "offline") showOffline(true);
@@ -1200,6 +1306,11 @@ export function createPanel(deps: PanelDeps): PanelHandle {
   const resend = async (entry: (typeof unsent)[number]): Promise<void> => {
     if (busy || Date.now() < waitUntil || !unsent.includes(entry)) return;
     unsent.splice(unsent.indexOf(entry), 1);
+    if (entry.half) {
+      const at = transcript.map((l) => l.who + l.text).lastIndexOf(`me${entry.q}`);
+      if (at >= 0) transcript.splice(at, 2);
+      entry.half.remove();
+    }
     entry.row.remove();
     entry.line.remove();
     picture = entry.pic;
@@ -1209,7 +1320,7 @@ export function createPanel(deps: PanelDeps): PanelHandle {
   window.addEventListener("online", async () => {
     showOffline(false);
     // What could not go while offline goes now, oldest first, one turn at a time.
-    for (const entry of unsent.filter((u) => u.kind !== "rate")) await resend(entry);
+    for (const entry of unsent.filter((u) => /^(off|net)/.test(u.kind))) await resend(entry);
   });
 
   const ask = async (question: string, pointed?: ElementDescriptor | null, retry = false): Promise<void> => {
@@ -1235,6 +1346,8 @@ export function createPanel(deps: PanelDeps): PanelHandle {
     const repeat = retry && lastQuestion === question;
     lastQuestion = question;
     chatted = true;
+    // Kept from the moment it is asked: a page that goes before the answer does not take the question along.
+    if (!left) park(deps.ref, { open, transcript });
     // Reported when it is ASKED, not when it is answered, so the timeline reads in the order it
     // happened — and so a `noChat` trigger stops being true the moment somebody writes.
     if (!repeat) deps.onChat?.("visitor", question, pic ? [pic] : undefined);
@@ -1260,7 +1373,11 @@ export function createPanel(deps: PanelDeps): PanelHandle {
         const failed = await answerWithBrain(pic ? `${question}\n\n${pic.note}`.trim() : question, used);
         // A turn the page load cut is not a failed send: the request died with the page, and the next page
         // carries the turn on (`leaving`). Marking it unsent took the question OUT of the transcript.
-        if (failed && !left) keepUnsent(mine, question, pic, failed);
+        if (failed && !left) {
+          keepUnsent(mine, question, pic, failed);
+          // Tried twice and failed twice is trigger (c): the agent has nothing left to offer.
+          if (retry && failed.kind === "failed") maybeLead(true);
+        }
         // Swapped mid-question: the SAME question goes to what answers now, so falling back to the search
         // is something the visitor sees happen, not a dead end they have to retype into.
         else if (brain !== used) {
@@ -1279,7 +1396,7 @@ export function createPanel(deps: PanelDeps): PanelHandle {
       // The third face of trigger (c): the visitor did not ask the agent anything, they asked for a
       // PERSON. Read off their own words (`asksForPerson`, one keyed phrase list), after the answer
       // rather than instead of it — whatever the agent had to say, they still want the human.
-      if (asksForPerson(question)) maybeLead(true);
+      if (asksForPerson(question)) maybeLead(false, true);
     }
   };
 
@@ -1580,12 +1697,13 @@ export function createPanel(deps: PanelDeps): PanelHandle {
     // The pointer: hidden until the owner has said yes, and repainted here rather than at construction
     // because the panel is built before `/i18n/<code>.json` has landed (see above).
     pointBtn.hidden = !!deps.noPointer || !feedbackOn();
-    pointBtn.title = t("Point at something on the page");
-    pointBtn.setAttribute("aria-label", pointBtn.title);
+    name(pointBtn, t("Point at something on the page"));
     // The pill's own label, unless a round is in flight and it is saying what to do instead.
     if (!launcher.hasAttribute("data-picking")) launcher.lastElementChild!.textContent = launcherText(liveConfig);
-    gear.title = t("Owner setup");
-    close.title = t("Close");
+    name(gear, t("Owner setup"));
+    name(close, t("Close"));
+    name(nudgeShut, close.title);
+    nameLauncher();
     // The credit, repainted like every other piece of furniture: the panel is built before
     // `/i18n/<code>.json` lands, so this line is English for a moment and the owner's language after.
     // A workspace's website chat (no owner gear: its settings live in the workspace) credits Overblast (D8).
@@ -1607,7 +1725,7 @@ export function createPanel(deps: PanelDeps): PanelHandle {
     paintPresence();
     if (offerLine) {
       offerLine.textContent = t(
-        "Answers here come from this site's own pages. A small AI can talk them through — it downloads to this device only.",
+        "Answers here come from this site's own pages. A small AI can talk you through them. It downloads to this device only.",
       );
     }
     if (restrictionsLink) restrictionsLink.textContent = t("use restrictions");
@@ -1631,9 +1749,12 @@ export function createPanel(deps: PanelDeps): PanelHandle {
     // goes, and nothing half-written is posted.
     pick?.stop();
     pick = null;
+    stopRun?.();
     return deps
       .clearMemory()
-      .then((cleared) => {
+      .then(async (cleared) => {
+        // The turn just stopped writes its last line first, or it would be the first line of the new conversation.
+        for (let i = 0; busy && i < 40; i++) await new Promise((r) => setTimeout(r, 50));
         transcript.length = 0;
         // A line waiting on Retry was part of the conversation too: going back online must not send it.
         unsent.length = 0;
@@ -1663,6 +1784,8 @@ export function createPanel(deps: PanelDeps): PanelHandle {
   const forgetAll = async (said: string): Promise<void> => {
     await deps.forgetMe?.().catch(() => false);
     await clearAll(said);
+    strip.hidden = true;
+    strip.replaceChildren();
   };
 
   /**
@@ -1793,15 +1916,20 @@ export function createPanel(deps: PanelDeps): PanelHandle {
     // previous page and a trigger's `then.open`. See `hiddenHere`.
     if (next && hiddenHere) return;
     const changed = next !== open;
+    // Whoever closed it from inside is put back on what opens it (2026-12-25), not at the top of the page.
+    const inside = !next && panel.contains(deps.shadow.activeElement);
     open = next;
     panel.dataset.open = next ? "1" : "0";
     launcher.style.display = next ? "none" : "";
+    if (inside) launcher.focus({ preventScroll: true });
+    if (!next) delete panel.dataset.still;
     park(deps.ref, { open: next, transcript });
     if (next) {
       // Opening IS reading: the dot goes, and so does the invitation to open the thing that is open.
       delete launcher.dataset.reply;
+      nameLauncher();
       dismissNudge();
-      input.focus();
+      if (!restoring || restoring.typing !== false) input.focus();
       // A parked conversation was drawn while the panel was shut, where nothing can be scrolled: this is
       // where it lands on its LAST line rather than its first (`panel/stick.ts`).
       down(1);
@@ -1867,17 +1995,64 @@ export function createPanel(deps: PanelDeps): PanelHandle {
 
   // Resume after a navigation the panel itself asked for.
   const parked = readParked(deps.ref);
+  const restore = (from: ParkedState): void => {
+    redrawn.length = 0;
+    for (const line of from.transcript) {
+      const node = say(line.who, line.text, false);
+      if (line.who === "them") redrawn.push([line.text, node]);
+    }
+    redrawnAt = Date.now();
+    if (from.reply && !from.open) {
+      launcher.dataset.reply = "1";
+      nameLauncher();
+    }
+    transcript.push(...from.transcript);
+    if (from.draft && !input.value) {
+      input.value = from.draft;
+      fit();
+    }
+    restoring = from;
+    if (from.open) {
+      panel.dataset.still = "";
+      setOpen(true);
+    }
+    restoring = null;
+  };
   // The intro first, the same function a clear calls (`drawIntro`). On a site with no settings yet the
   // owner is the first person to open the panel, and its "No settings found" row is THE ONE ROW
   // THAT IS REPAINTED: written at build time, before `/i18n/<code>.json` has landed on a first visit, and
   // the first sentence the owner of a brand-new site ever reads. Every other row in the transcript was
   // said by a person or by a model and is left exactly as it was said.
   drawIntro(parked);
-  if (parked) {
-    for (const line of parked.transcript) say(line.who, line.text, false);
-    transcript.push(...parked.transcript);
-    if (parked.open) setOpen(true);
-  }
+  if (parked) restore(parked);
+  /**
+   * THE PAGE GOES (2026-12-25), by any link, the address bar or a reload, not only by the agent's own hand
+   * (`leaving`). What was typed goes along, and a question still being answered is answered on the next page.
+   */
+  window.addEventListener("pagehide", () => {
+    if (left) return;
+    park(deps.ref, { open, transcript, draft: input.value, typing: deps.shadow.activeElement === input, reply: !!launcher.dataset.reply });
+    if (!busy) return;
+    left = true;
+    setTimeout(() => (left = false), 5000);
+    leaveResume(deps.ref, { at: Date.now(), url: "", question: lastQuestion });
+  });
+  // AND COMES BACK AS IT WAS (the browser's back-forward cache): this page slept while the conversation went on
+  // elsewhere in the tab, so what was said since is drawn, and nothing here overwrites it.
+  window.addEventListener("pageshow", async (e) => {
+    if (!e.persisted) return;
+    const now = readParked(deps.ref);
+    // A turn that slept with the page ends first, while `left` still keeps it from writing over the park.
+    stopRun?.();
+    while (busy) await new Promise((r) => setTimeout(r, 50));
+    left = false;
+    if (!now || JSON.stringify(now.transcript) === JSON.stringify(transcript)) return;
+    transcript.length = 0;
+    body.replaceChildren();
+    drawIntro(now);
+    restore(now);
+    if (!now.open && open) setOpen(false);
+  });
 
   /**
    * AND THE TURN THAT LOAD CUT (`panel/resume.ts`): taken once, whatever happens next. On a page the
@@ -1887,7 +2062,8 @@ export function createPanel(deps: PanelDeps): PanelHandle {
    */
   const resume = takeResume(deps.ref, location.pathname);
   if (resume && !hiddenHere) {
-    setOpen(true);
+    // Closed by the visitor before they went on: it stays closed, and the answer waits inside.
+    if (resume.url) setOpen(true);
     lastQuestion = resume.question;
     void carryOn({
       settled: deps.settled?.() ?? Promise.resolve(),
@@ -1898,7 +2074,9 @@ export function createPanel(deps: PanelDeps): PanelHandle {
         busy = true;
         paintSend();
         try {
-          await answerWithBrain("", active, () => active.resume(resume.question, location.pathname, transcriptFor(1500).text));
+          const failed = await answerWithBrain("", active, () => active.resume(resume.question, location.pathname, transcriptFor(1500).text, !resume.url));
+          const mine = [...body.querySelectorAll<HTMLElement>(".mini-row.me")].pop();
+          if (failed && mine && !left) keepUnsent(mine, resume.question, null, failed);
         } finally {
           busy = false;
           paintSend();
@@ -1914,6 +2092,7 @@ export function createPanel(deps: PanelDeps): PanelHandle {
     toggle: () => setOpen(!open),
     isOpen: () => open,
     confirm: confirmAsk,
+    settled: (ok) => settleAsk(ok),
     ownerMessage,
     /**
      * A rule's own line, said as the agent (`journey/triggers.ts`).
@@ -1956,7 +2135,7 @@ export function createPanel(deps: PanelDeps): PanelHandle {
       left = true;
       setTimeout(() => (left = false), 5000);
       const said = live && textOf.get(live);
-      park(deps.ref, { open: true, transcript: said ? [...transcript, { who: "them", text: said }] : transcript });
+      park(deps.ref, { open: true, transcript: said ? [...transcript, { who: "them", text: said }] : transcript, draft: input.value });
       // Only a MODEL turn is carried on: the site search has nothing in flight to continue.
       if (busy && brain) leaveResume(deps.ref, { at: Date.now(), url, question: lastQuestion });
     },
@@ -1997,13 +2176,22 @@ export function createPanel(deps: PanelDeps): PanelHandle {
     useBrain: (next, note) => {
       const local = next !== null && next === brain;
       brain = next;
+      // …and on a device nothing fits there is nothing to offer: "No local brain fits an iPhone's memory" is not
+      // something to tell the visitor of a bakery whose own agent is answering (2026-12-25).
+      if (next && !local && !offerBusy && (deps.localAi.blocked || !deps.config.tools?.localAi)) {
+        offerCard?.remove();
+        offerCard = offerBox = null;
+      }
       if (next && !local && offerBox && !offerBusy) {
         offerBox.classList.add("is-alt");
         offerLine?.remove();
         offerLine = null;
       }
       paintAsk();
-      if (note) say("status", note);
+      if (note) {
+        told = true;
+        say("status", note);
+      }
     },
     ownerPresence: (info) => {
       ownerOnline = info.online;
@@ -2029,6 +2217,7 @@ export function createPanel(deps: PanelDeps): PanelHandle {
       maybeLead();
     },
     transcriptFor,
+    transcript,
     crawlProgress,
     siteWarning: (text) => {
       warning = text;
@@ -2051,14 +2240,14 @@ export function createPanel(deps: PanelDeps): PanelHandle {
       if (event.type === "tool_started") noteMood("tool-running");
       else if (event.type === "agent_delta" || event.type === "agent_message") noteMood("answering");
       else if (event.type === "error") noteMood("error");
+      // The filing the visitor said yes to, ended: a refusal is a sentence where an answer is a JSON object. (The
+      // message to the owner says so itself, through the outbox: `settled`.)
+      if (sending && (event.type === "tool_completed" || event.type === "tool_failed") && event.name !== "send_to_owner")
+        settleAsk(filedWell(event), true);
       if (!live) return;
       if (event.type === "error") errored = true;
       const soFar = textOf.get(live) ?? "";
       if (event.type === "agent_message") rewrite(live, event.text);
-      if (event.type === "error") rewrite(live, t("That did not go through. Try again."));
-      // `agent_delta` is landing in @00/agent-runtime as this is written, and its payload may be
-      // `delta` or `text`. Read through a widened view so the panel compiles and behaves both
-      // before and after the union carries it: a token stream appends, a whole message replaces.
       const streaming = event as { type: string; delta?: unknown; text?: unknown };
       if (streaming.type === "agent_delta") {
         const piece = typeof streaming.delta === "string" ? streaming.delta : typeof streaming.text === "string" ? streaming.text : "";
@@ -2099,7 +2288,7 @@ export function createPanel(deps: PanelDeps): PanelHandle {
             node = el("div", { className: `mini-row ${line.who === "visitor" ? "me" : "them"}` });
             if (line.who !== "visitor") node.append(el("div", { className: "mini-md" }));
           }
-          node.dataset.history = "1";
+          node.dataset.history = line.id || "1";
           setText(node, line.text);
           textOf.set(node, line.text);
           pics(node, line.attachments);
@@ -2125,7 +2314,8 @@ export function createPanel(deps: PanelDeps): PanelHandle {
         starterBox?.remove();
         starterBox = null;
         body.append(node);
-        transcript.push({ who: "status", text });
+        // A card with nothing to remember (a report being written, `report/card.ts`) leaves no bare line on the next page.
+        if (text) transcript.push({ who: "status", text });
         down();
       },
       ask: (text) => void ask(text),

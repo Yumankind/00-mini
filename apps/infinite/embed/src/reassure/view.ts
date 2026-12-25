@@ -155,7 +155,7 @@ function drawCard(host: ReassureHost, open: boolean): HTMLElement {
     status.textContent = t("Sending…");
     void sendNote(host, note.text).then((ok) => {
       if (ok) {
-        noteBox.replaceChildren(el("p", { textContent: t("Thanks — the team will see your note.") }));
+        noteBox.replaceChildren(el("p", { textContent: t("Thanks. The team will see your note.") }));
         return;
       }
       send.disabled = false;

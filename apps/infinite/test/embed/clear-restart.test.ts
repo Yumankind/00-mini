@@ -109,7 +109,7 @@ describe("the panel restarts: the intro, drawn by one function", () => {
 
   it("is the same function a first open calls, and the only place the intro is appended", () => {
     expect(panel).toContain("drawIntro(parked);");
-    expect(panel.match(/drawIntro\(/g)).toHaveLength(2); // called by the first open and by the clear, nowhere else
+    expect(panel.match(/drawIntro\(/g)).toHaveLength(3); // the first open, the clear, and a page the browser brings back with a newer conversation
     // The card is built, not appended, where it is made: only the intro puts it in the transcript.
     expect(panel.match(/body\.append\(offerCard\)/g)).toHaveLength(1);
     expect(panel).not.toContain("body.append(offer);");

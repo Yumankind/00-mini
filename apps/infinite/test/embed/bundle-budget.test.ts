@@ -54,7 +54,7 @@ const LAZY_ONLY = [
   // client when it registers.
   "embed/src/registry/pow.ts",
   // The lead FORM — three inputs and four validation sentences only a site with a
-  // registry can show, and by then `m/registry.js` is already in the browser. `leadPrompt` and the
+  // registry can show, in an open panel, where `m/chat.js` already is. `leadPrompt` and the
   // presence line stay in the core; `registry/lead-form.ts` does not.
   "embed/src/registry/lead-form.ts",
   "embed/src/registry/bundle.ts",
@@ -309,8 +309,9 @@ describe("the lazy modules, as their own bundles", () => {
     const registry = walkFrom(resolve(appRoot, "embed/src/entries/registry.ts"));
     expect(registry.files).toContain("embed/src/registry/client.ts");
     expect(registry.files).toContain("embed/src/registry/device.ts");
-    // The lead form rides with the client it posts through, and takes its own copy of the i18n table.
-    expect(registry.files).toContain("embed/src/registry/lead-form.ts");
+    // The lead form rides with the chat's extras (2026-12-25): a site that is only monitored fetches the client without it.
+    expect(registry.files).not.toContain("embed/src/registry/lead-form.ts");
+    expect(walkFrom(resolve(appRoot, "embed/src/entries/chat.ts")).files).toContain("embed/src/registry/lead-form.ts");
     expect(registry.files).toContain("src/i18n/i18n.ts");
     expect(registry.files).not.toContain("embed/src/panel/panel.ts");
     expect(registry.bare.size).toBe(0);

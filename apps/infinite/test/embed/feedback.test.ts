@@ -464,11 +464,11 @@ describe("what may leave the device (registry/send.ts)", () => {
     expect(posted).toEqual([]);
   });
 
-  it("carries the registry's own sentence through when the post is refused", async () => {
+  it("says a refused post in the visitor's words, never the registry's", async () => {
     const { box } = outbox({
       post: async () => ({ ok: false, code: "inbox_full", message: "This agent's inbox is full." }),
     });
-    expect(await box.sendFeedback({ text: "x", element })).toEqual({ ok: false, message: "This agent's inbox is full." });
+    expect(await box.sendFeedback({ text: "x", element })).toEqual({ ok: false, message: "That did not go through. Try again." });
   });
 
   it("registers the device BEFORE the body is built, like every other kind", async () => {

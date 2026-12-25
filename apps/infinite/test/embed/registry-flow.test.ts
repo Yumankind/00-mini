@@ -13,7 +13,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { MemoryStore } from "../../embed/src/index/store.js";
 import { createRegistryState, registryKey, toState } from "../../embed/src/registry/state.js";
-import { createOwnerOutbox, CONFIRM_QUESTION } from "../../embed/src/registry/send.js";
+import { createOwnerOutbox } from "../../embed/src/registry/send.js";
 import { POLL_INTERVAL_MS, createReplyPoller } from "../../embed/src/registry/poll.js";
 import { describeClaimNonce, describeRegistration } from "../../embed/src/panel/setup-model.js";
 import type {
@@ -107,7 +107,7 @@ describe("confirm, then post", () => {
     });
     const permission = await outbox.askPermission({ name: "send_to_owner", args: { text: "call me back" } });
     expect(permission.allowed).toBe(true);
-    expect(asked[0]).toEqual({ question: CONFIRM_QUESTION, detail: "call me back" });
+    expect(asked[0]).toEqual({ question: "Send this to the site owner?", detail: "call me back" });
     expect(sink.calls, "the question is asked BEFORE anything is posted").toEqual([]);
 
     const sent = await outbox.send("lead", "call me back", { email: "a@b.c" });
@@ -149,19 +149,21 @@ describe("confirm, then post", () => {
     const outbox = createOwnerOutbox({ post: sink.post, confirm: async () => true });
     expect((await outbox.askPermission({ name: "page_open", args: {} })).allowed).toBe(false);
     expect((await outbox.askPermission({ name: "send_to_owner", args: { text: "   " } })).allowed).toBe(false);
-    expect(await outbox.send("message", "  ")).toEqual({ ok: false, message: "There was nothing to send." });
+    expect(await outbox.send("message", "  ")).toEqual({ ok: false, message: "Nothing was sent." });
     expect(sink.calls).toEqual([]);
   });
 
-  it("hands the registry's refusal back untouched, and starts nothing", async () => {
+  it("says the registry's refusal in the visitor's words, tells the card, and starts nothing", async () => {
     const started: string[] = [];
     const outbox = createOwnerOutbox({
       post: async () => ({ ok: false, code: "inbox_full", message: "This agent’s mailbox is full." }),
       confirm: async () => true,
       onSent: (mid) => started.push(mid),
+      onAnswered: (ok) => started.push(String(ok)),
     });
     const sent = await outbox.send("message", "hello");
-    expect(sent).toEqual({ ok: false, message: "This agent’s mailbox is full." });
+    expect(sent).toEqual({ ok: false, message: "That did not go through. Try again." });
+    expect(started.splice(0)).toEqual(["false"]);
     expect(started).toEqual([]);
   });
 

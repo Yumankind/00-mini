@@ -64,11 +64,17 @@
 import type { InboxInput, InboxResult } from "./client.js";
 import type { LeadContact } from "./leads.js";
 import type { ElementDescriptor } from "../feedback/element.js";
+import { t } from "../../../src/i18n/i18n.js";
 
 export interface OutboxDeps {
   post: (input: InboxInput) => Promise<InboxResult>;
   /** The panel's own dialog: the question, and the text about to be sent. Never `window.confirm`. */
   confirm: (question: string, detail: string) => Promise<boolean>;
+  /**
+   * How the post a visitor said yes to ENDED (2026-12-25): the panel's card says "Sending…" from the press and
+   * "Sent" only from here. It used to say "Sent" on the press, over a post that then failed.
+   */
+  onAnswered?: (ok: boolean) => void;
   /** Called after a message is accepted — the loader starts the reply poll here. */
   onSent?: (mid: string) => void;
   /**
@@ -102,7 +108,13 @@ export interface OwnerOutbox {
   sendFeedback: (input: { text: string; element?: ElementDescriptor | null; reportId?: string }) => Promise<{ ok: boolean; message: string }>;
 }
 
-export const CONFIRM_QUESTION = "Send this to the site owner?";
+/**
+ * WHY IT DID NOT GO, IN A VISITOR'S WORDS (2026-12-25). The registry's own sentences ("The registry answered 500.",
+ * "could not be reached (TypeError: Failed to fetch)") are for the owner's setup and for a log; under a visitor's own
+ * form they were the raw English of a machine. Too many at once is the one a visitor can act on.
+ */
+export const notSentSentence = (code: string): string =>
+  /limited|_cap$/.test(code) ? t("Not sent: too many messages at once") : t("That did not go through. Try again.");
 
 /** The plan's three kinds, and the safe reading of anything else. */
 const asKind = (kind: string): InboxInput["kind"] => (kind === "lead" || kind === "task" ? kind : "message");
@@ -112,9 +124,9 @@ export function createOwnerOutbox(deps: OutboxDeps): OwnerOutbox {
   const confirmed = new Set<string>();
 
   const ask = async (text: string): Promise<boolean> => {
-    // The message itself is the detail, trimmed to something a bubble can hold: a confirmation that
-    // does not show what is being sent is not a confirmation.
-    const yes = await deps.confirm(CONFIRM_QUESTION, text.slice(0, 300));
+    // The message itself is the detail, all of it (the card scrolls): a confirmation that does not show
+    // what is being sent is not a confirmation.
+    const yes = await deps.confirm(t("Send this to the site owner?"), text);
     if (yes) confirmed.add(text);
     return yes;
   };
@@ -131,7 +143,7 @@ export function createOwnerOutbox(deps: OutboxDeps): OwnerOutbox {
   const deliver = async (input: InboxInput): Promise<{ ok: boolean; message: string }> => {
     await deps.prepare?.();
     const sent = await deps.post({ ...input, ...travelling() });
-    if (!sent.ok) return { ok: false, message: sent.message };
+    if (!sent.ok) return { ok: false, message: notSentSentence(sent.code) };
     deps.onSent?.(sent.mid);
     return { ok: true, message: "Sent. The owner sees it in their agent; a reply appears here." };
   };
@@ -146,23 +158,25 @@ export function createOwnerOutbox(deps: OutboxDeps): OwnerOutbox {
 
     async send(kind, text, contact) {
       const message = text.trim();
-      if (!message) return { ok: false, message: "There was nothing to send." };
+      if (!message) return { ok: false, message: t("Nothing was sent.") };
       if (!confirmed.has(message) && !(await ask(message))) {
-        return { ok: false, message: "Nothing was sent." };
+        return { ok: false, message: t("Nothing was sent.") };
       }
       confirmed.delete(message);
-      return deliver({ kind: asKind(kind), text: message, ...(contact ? { contact } : {}) });
+      const sent = await deliver({ kind: asKind(kind), text: message, ...(contact ? { contact } : {}) });
+      deps.onAnswered?.(sent.ok);
+      return sent;
     },
 
     async sendLead(input) {
       const text = input.text.trim();
-      if (!text) return { ok: false, message: "There was nothing to send." };
+      if (!text) return { ok: false, message: t("Nothing was sent.") };
       return deliver({ kind: "lead", text, ...(input.contact ? { contact: input.contact } : {}) });
     },
 
     async sendFeedback(input) {
       const text = input.text.trim();
-      if (!text) return { ok: false, message: "There was nothing to send." };
+      if (!text) return { ok: false, message: t("Nothing was sent.") };
       // A report's id rides along when the pointer also filed one (`report/own.ts`).
       return deliver({
         kind: "message",

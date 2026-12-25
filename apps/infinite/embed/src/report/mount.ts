@@ -23,12 +23,12 @@ import type { RegistryGate } from "../registry/gate.js";
 import type { OwnerOutbox } from "../registry/send.js";
 import type { SiteConfig } from "../site-config.js";
 import { applyTranslations, currentLanguage, t } from "../../../src/i18n/i18n.js";
-import { allowedCategories, categoryFor, ownCapabilities, readPageFacts, reportPromptLine } from "./caps.js";
+import { allowedCategories, categoryFor, ownCapabilities, readPageFacts, reportDraftKey, reportPromptLine } from "./caps.js";
 import { createFeedbackApi, readyAnnouncer, toOpenResult, type FeedbackOpenOptions, type FeedbackOpenResult, type FeedbackPageApi } from "./api.js";
 import { createNudger, mountEntry } from "./nudge.js";
 import type { OwnInput, SendFeedback } from "./own.js";
 import { decorateFeedback } from "./decorate.js";
-import { reportProblemTool } from "./tool.js";
+import { fileFromCard, reportProblemTool } from "./tool.js";
 import type { CardRequest } from "./tool.js";
 import { setPageReporter } from "./meet.js";
 import type { DoorDeps } from "./door.js";
@@ -84,13 +84,24 @@ export function mount(
   };
 
   // The card's drawing is a chunk of its own, fetched when the agent first offers a report.
+  const draftKey = (): string | null => {
+    const { appId } = registry.state();
+    return appId ? reportDraftKey(appId) : null;
+  };
   const card = async (request: CardRequest) =>
-    (await import("./card.js")).showReportCard({ surface: panel.visitorSurface(), page, language, translations }, request);
+    (await import("./card.js")).showReportCard({ surface: panel.visitorSurface(), page, language, translations, draftKey: draftKey() }, request);
+  /** Filed with no model there to say so: the reference is the line that stays in the conversation. */
+  const sayFiled = (r: FeedbackOpenResult): void => {
+    if (r.filed) panel.visitorSurface().note(r.reference ? `${t("Problem reported")} · ${t("Reference")}: ${r.reference}` : t("Problem reported"));
+  };
 
   /** The tools row's "Report a problem", repainted whenever the answer may have changed. */
   let entry: { paint(): void } | null = null;
   const handle = createFeedbackApi({
-    changed: () => entry?.paint(),
+    changed: () => {
+      entry?.paint();
+      redraw();
+    },
     state: () => registry.state(),
     sign: (canonical) => registry.signFeedback(canonical),
     own: () => ownCapabilities(ownOn(), facts),
@@ -98,26 +109,23 @@ export function mount(
     openOwn: async (opts) => {
       const openedAt = Date.now();
       const kinds = allowedCategories(handle.capabilities());
-      const answer = await card({
+      const result = await fileFromCard(card, {
         summary: opts.message ?? "",
         picker: ownCapabilities(ownOn(), facts).picker,
         handOff: false,
         pickFirst: !!opts.pick,
         categories: kinds,
         category: categoryFor(opts.category, kinds),
-      });
-      if (!answer.send) return { filed: false, reason: "cancelled" };
-      const result = await fileOwn({
-        message: answer.message,
-        category: categoryFor(answer.category ?? opts.category, kinds),
-        element: answer.element,
-        openedAt,
-        trigger: opts.trigger ?? "api",
-      });
-      if (result.filed) {
-        const ref = result.reference;
-        panel.visitorSurface().note(ref ? `${t("Problem reported")} · ${t("Reference")}: ${ref}` : t("Problem reported"));
-      }
+      }, (answer) =>
+        fileOwn({
+          message: answer.message,
+          category: categoryFor(answer.category ?? opts.category, kinds),
+          element: answer.element,
+          openedAt,
+          trigger: opts.trigger ?? "api",
+        }),
+      );
+      sayFiled(result);
       return result;
     },
   });
@@ -157,25 +165,39 @@ export function mount(
    * agent; Send goes to the library's sheet when one is announced and can report, else the embed files it. The
    * visitor is told the reference in the transcript, since no model is there to say it.
    */
-  const cardReport = async (trigger: "button" | "error_prompt"): Promise<FeedbackOpenResult> => {
+  const cardReport = async (trigger: "button" | "error_prompt", draft = ""): Promise<FeedbackOpenResult> => {
     const caps = handle.capabilities();
     if (!caps.available) return { filed: false, reason: "unavailable" };
     const lib = caps.source === "library" ? handle.library() : null;
     const kinds = allowedCategories(caps);
     const openedAt = Date.now();
-    const answer = await card({ summary: "", picker: caps.picker, handOff: !!lib, pickFirst: false, categories: kinds, category: categoryFor(undefined, kinds) });
-    if (!answer.send) return { filed: false, reason: "cancelled" };
-    const category = categoryFor(answer.category, kinds);
-    let result: FeedbackOpenResult;
-    if (lib) {
-      const opts: FeedbackOpenOptions = { message: answer.message, category, pick: answer.pick, trigger };
-      result = await lib(opts).then(toOpenResult, () => ({ filed: false, reason: "library_failed" }));
-    } else {
-      result = await fileOwn({ message: answer.message, category, element: answer.element, openedAt, trigger });
-    }
+    const result = await fileFromCard(
+      card,
+      { summary: draft, picker: caps.picker, handOff: !!lib, pickFirst: false, categories: kinds, category: categoryFor(undefined, kinds), quiet: !!draft },
+      async (answer) => {
+        const category = categoryFor(answer.category, kinds);
+        if (!lib) return fileOwn({ message: answer.message, category, element: answer.element, openedAt, trigger });
+        const opts: FeedbackOpenOptions = { message: answer.message, category, pick: answer.pick, trigger };
+        return lib(opts).then(toOpenResult, () => ({ filed: false, reason: "library_failed" }));
+      },
+    );
     remember(result);
-    if (result.filed) panel.visitorSurface().note(result.reference ? `${t("Problem reported")} · ${t("Reference")}: ${result.reference}` : t("Problem reported"));
+    sayFiled(result);
     return result;
+  };
+  /** A report half written on the page before: put back once, as soon as one can be made here. */
+  let drawn = false;
+  const redraw = (): void => {
+    if (drawn || !handle.capabilities().available) return;
+    drawn = true;
+    let draft: string | null = null;
+    try {
+      const key = draftKey();
+      draft = key && sessionStorage.getItem(key);
+    } catch {
+      /* storage refused */
+    }
+    if (draft) void cardReport("button", draft);
   };
   const surface = panel.visitorSurface();
   const speak = (): void => {
@@ -184,6 +206,7 @@ export function mount(
   entry = mountEntry({
     speak, tools: surface.tools, shadow: surface.shadow, available: () => handle.capabilities().available, open: () => void cardReport("button") });
   entry.paint();
+  redraw();
   const nudge = createNudger({
     speak,
     shadow: surface.shadow,

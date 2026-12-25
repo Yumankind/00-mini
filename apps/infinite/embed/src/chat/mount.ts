@@ -16,7 +16,9 @@ import type { ChatHandle, ChatHost } from "../panel/chat-seam.js";
 import { cardFor } from "./cards-model.js";
 import { renderCard } from "./cards.js";
 import { bindConnection } from "./connection-view.js";
+import { copyButtons, siteLinks } from "./copy.js";
 import { CHAT_CSS } from "./css.js";
+import { LOOKED_AWAY_MS, bringIn, feel, isDone } from "./feel.js";
 import { createGuide } from "./guide.js";
 import { navigateInPlace, type InPlaceWindow } from "./in-place.js";
 import { toolLine } from "./labels.js";
@@ -40,6 +42,12 @@ export function mountChat(host: ChatHost): ChatHandle {
   speak();
   // The answers' renderer: every row the panel drew as text until now, and every one after (`ChatHost.markdown`).
   host.markdown?.(renderMarkdownPlain);
+
+  // Its code blocks come with a Copy button, which only the app had ever wired (`copy.ts`).
+  copyButtons(host.body, win, () => {
+    speak();
+    return t("Copy");
+  });
 
   const phone = (): boolean => !!win.matchMedia?.(PHONE_QUERY).matches;
   const sheet = phoneSheet(win, host.panel, () => host.setOpen(false), host.isOpen);
@@ -79,6 +87,8 @@ export function mountChat(host: ChatHost): ChatHandle {
   // ── `page_open` on a single-page app: no load, and the turn goes on (`in-place.ts`) ────────────
   page.inPlace = (href: string) => navigateInPlace(win as unknown as InPlaceWindow, href);
 
+  siteLinks(host.body, win, (href) => page.open(href), phone);
+
   // ── the transcript grows after the fact (a card, a picture, a font): stay at the end ─────────
   if (typeof ResizeObserver === "function") {
     const grow = new ResizeObserver(() => host.down());
@@ -87,6 +97,9 @@ export function mountChat(host: ChatHost): ChatHandle {
       for (const change of changes) for (const node of change.addedNodes) if (node instanceof Element) grow.observe(node);
     }).observe(host.body, { childList: true });
   }
+
+  // ── what is said now comes in, what is put back is simply there (`feel.ts`) ────────────────
+  new MutationObserver((changes) => bringIn(changes.flatMap((c) => [...c.addedNodes]), host.isOpen())).observe(host.body, { childList: true });
 
   // ── on our own sites only: "Add a chat like this to your website", before the starters ──────
   mountPromo({ doc, win, body: host.body });
@@ -105,6 +118,9 @@ export function mountChat(host: ChatHost): ChatHandle {
 
   /** A turn's tool calls, by id: `tool_completed` carries the output, `tool_started` had the arguments. */
   const calls = new Map<string, { name: string; args: Record<string, unknown> }>();
+  /** The bubble being answered into, and since when: a long wait's answer is felt (`feel.ts`). */
+  let waiting: HTMLElement | null = null;
+  let since = 0;
 
   return {
     // After "Clear memory" the transcript is the empty panel again, so the banner is offered again on the
@@ -121,6 +137,10 @@ export function mountChat(host: ChatHost): ChatHandle {
     event(event: AgentEvent, live: HTMLElement | null): void {
       if (!live) return;
       speak();
+      if (live !== waiting) {
+        waiting = live;
+        since = Date.now();
+      }
       switch (event.type) {
         case "tool_started":
           calls.set(event.callId, { name: event.name, args: event.args ?? {} });
@@ -134,6 +154,7 @@ export function mountChat(host: ChatHost): ChatHandle {
           if (card && live.isConnected) {
             live.before(renderCard(doc, card));
             host.down();
+            if (isDone(event.name)) feel("done", win);
           }
           break;
         }
@@ -143,6 +164,12 @@ export function mountChat(host: ChatHost): ChatHandle {
           break;
         case "agent_delta":
           delete live.dataset.wait;
+          break;
+        case "agent_message":
+          if (Date.now() - since > LOOKED_AWAY_MS) feel("answer", win);
+          break;
+        case "error":
+          feel("problem", win);
           break;
         default:
           break;

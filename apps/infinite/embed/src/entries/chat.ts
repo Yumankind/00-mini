@@ -10,3 +10,11 @@
  */
 
 export { mountChat } from "../chat/mount.js";
+
+/**
+ * AND THE CONTACT FORM. It is only ever drawn in
+ * an open panel, where this module already is, and a site that is only monitored fetches the registry client
+ * without it. `panel/lead-seam.ts` is the door.
+ */
+export { renderLeadForm } from "../registry/lead-form.js";
+export type { LeadFormOptions } from "../registry/lead-form.js";

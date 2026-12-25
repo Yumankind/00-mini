@@ -58,6 +58,18 @@ describe("the special tools", () => {
     expect(notes.some((n) => n.startsWith("tools.localAi"))).toBe(true);
   });
 
+  it("offers no download on a workspace's chat unless its owner asked for it (2026-12-25)", () => {
+    const read = (more: Record<string, unknown>) => toolOn(validateSiteConfig({ ownerKind: "workspace", ...more }).config, "localAi");
+    expect(read({})).toBe(false);
+    expect(read({ tools: { fill: true } })).toBe(false);
+    expect(read({ tools: { localAi: true } })).toBe(true);
+    expect(read({ brain: { mode: "local" } })).toBe(true);
+    expect(read({ brain: { mode: "recommended" } })).toBe(false);
+    // Nothing else moves, and a chat of its own keeps the offer: it may have no other brain.
+    expect(validateSiteConfig({ ownerKind: "workspace", tools: { fill: true } }).config.tools).toEqual({ crawl: true, localAi: false, fill: true, reassure: true });
+    expect(toolOn(validateSiteConfig({}).config, "localAi")).toBe(true);
+  });
+
   it("keeps the reassurance after a server error on unless the document turns it off with a real false", () => {
     expect(toolOn(validateSiteConfig({}).config, "reassure")).toBe(true);
     expect(toolOn(validateSiteConfig({ tools: { reassure: false } }).config, "reassure")).toBe(false);

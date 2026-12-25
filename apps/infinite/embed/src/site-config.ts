@@ -899,8 +899,11 @@ export function validateSiteConfig(input: unknown): { config: SiteConfig; notes:
   const monitoring = monitoringOn(input);
   capabilities.telemetry = monitoring;
   const chat = chatOn(input);
-  const tools = toolsBlock(input.tools, notes);
+  let tools = toolsBlock(input.tools, notes);
   const brain = brainOf(input.brain, tools, notes);
+  if (input.ownerKind === "workspace" && brain?.mode !== "local" && (input.tools as Partial<SiteTools> | undefined)?.localAi !== true) {
+    tools = { ...(tools ?? DEFAULT_TOOLS), localAi: false };
+  }
   if (input.visitorDetails != null && typeof input.visitorDetails !== "boolean") notes.push("visitorDetails ignored");
   if (!chat) notes.push(input.workspaceSwitch === "off" ? "the workspace's website switch is off: no chat on this site" : "chat is switched off for this site");
 

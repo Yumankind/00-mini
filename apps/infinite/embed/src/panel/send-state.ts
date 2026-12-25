@@ -11,12 +11,15 @@
 import { t } from "../../../src/i18n/i18n.js";
 import type { Connection } from "../registry/connection.js";
 
-export type NotSentKind = "offline" | "network" | "rate";
+/** `failed`: the question arrived and the answer did not (2026-12-25), with Retry like the others; only a press resends it. */
+export type NotSentKind = "offline" | "network" | "rate" | "failed";
 
 export interface SendFailure {
   kind: NotSentKind;
   /** Seconds before a retry makes sense (a 429's Retry-After, capped); 0 otherwise. */
   wait: number;
+  /** `failed` after some words had come: the bubble holding them, which stays (`panel.ts::keepUnsent`). */
+  half?: HTMLElement;
 }
 
 /** The brain door's last refusal, as the loader heard it (`overblast/wire.ts::WorkspaceRefusal`). */
@@ -49,9 +52,17 @@ export function turnFailure(input: { online: boolean | undefined; failed: boolea
   return r?.code === "network" ? { kind: "network", wait: 0 } : null;
 }
 
+/**
+ * A filing the visitor said yes to ENDED WELL. A tool that answers with an error is still `tool_completed` for the
+ * runtime; the business's refusal is a sentence, and only a real answer is a JSON object.
+ */
+export function filedWell(event: { type: string; name?: string; output?: string }): boolean {
+  return event.type === "tool_completed" && /^(create_todo|edit_task|request_task_edit)$/.test(event.name ?? "") && /^\{/.test(event.output ?? "");
+}
+
 /** The words under an unsent line. */
 export function notSentLine(kind: NotSentKind): string {
-  return kind === "offline" ? t("Not sent: you are offline") : kind === "rate" ? t("Not sent: too many messages at once") : t("Not sent");
+  return kind === "offline" ? t("Not sent: you are offline") : kind === "rate" ? t("Not sent: too many messages at once") : kind === "failed" ? t("That did not go through. Try again.") : t("Not sent");
 }
 
 /** The composer's countdown while a 429 lasts. */

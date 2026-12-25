@@ -30,6 +30,7 @@
 
 import { OpenAICompatibleProvider } from "@00/agent-models";
 import type { FetchLike, ModelInfo, ModelProvider, Readiness } from "@00/agent-models";
+import { fitBody } from "./fit-body.js";
 import { WORKSPACE_QUIET, asRefusal, doorUrl, refusalCode, refusalSentence, type WorkspaceDoor, type WorkspaceRefusal } from "./wire.js";
 
 /** The provider id §OB2 fixes, and the one the router's order (`sponsored`, then this) is written in. */
@@ -79,7 +80,7 @@ export function signingFetch(opts: WorkspaceProviderOptions): FetchLike {
   const { door } = opts;
   return async (input, init) => {
     const method = (init?.method ?? "POST").toUpperCase();
-    const body = typeof init?.body === "string" ? init.body : "";
+    const body = typeof init?.body === "string" ? fitBody(init.body) : "";
     if (init?.body !== undefined && typeof init.body !== "string") {
       // The sponsored transport refuses this by name for the same reason: a stream cannot be hashed
       // and then sent, so a signature over it would be a signature over content nobody saw.
@@ -102,6 +103,7 @@ export function signingFetch(opts: WorkspaceProviderOptions): FetchLike {
     try {
       res = await door.fetchImpl(input, {
         ...init,
+        ...(body ? { body } : {}),
         mode: "cors",
         credentials: "omit",
         headers: { ...(init?.headers as Record<string, string> | undefined), ...headers },
@@ -125,6 +127,7 @@ export function signingFetch(opts: WorkspaceProviderOptions): FetchLike {
         if (again) {
           res = await door.fetchImpl(input, {
             ...init,
+            ...(body ? { body } : {}),
             mode: "cors",
             credentials: "omit",
             headers: { ...(init?.headers as Record<string, string> | undefined), ...again },

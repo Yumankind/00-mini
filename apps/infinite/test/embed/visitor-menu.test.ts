@@ -243,13 +243,16 @@ describe("the DOM halves (source pins)", () => {
     expect(basket).toContain("const answer = await door.createTask(withEmail(orderBody(menu.items, cart), given));");
     // The receipt is read from the basket BEFORE it is emptied, with the worker's estimate for it.
     expect(basket.indexOf("const receipt = receiptOf({")).toBeLessThan(basket.indexOf("cart = [];"));
-    expect(basket.indexOf("const estimate = await askEstimate().catch(() => null);")).toBeLessThan(basket.indexOf("cart = [];"));
+    expect(basket.indexOf("(await askEstimate().catch(() => null));")).toBeLessThan(basket.indexOf("cart = [];"));
     expect(basket).toContain("surface.card(receiptCard(receipt), receiptText(receipt));");
   });
 
   it("draws Pay as an https anchor the visitor presses, in a new tab with no opener", () => {
-    const card = ui.slice(ui.indexOf("const receiptCard = (r: Receipt)"), ui.indexOf("const openBasket"));
-    expect(card).toContain('el("a", { className: "mv-pay", href: r.pay.url, target: "_blank", rel: "noopener noreferrer"');
+    // One Pay block, for an order's receipt and for a request a form sent (2026-12-25).
+    const card = ui.slice(ui.indexOf("const payActs = (p:"), ui.indexOf("const openBasket"));
+    expect(ui.match(/className: "mv-pay"/g)).toHaveLength(1);
+    expect(card).toContain("if (r.pay) card.append(payActs(r.pay));");
+    expect(card).toContain('el("a", { className: "mv-pay", href: p.url, target: "_blank", rel: "noopener noreferrer"');
     expect(card).toContain('t("Pay later")');
     expect(card).toContain('card.setAttribute("role", "group");');
   });

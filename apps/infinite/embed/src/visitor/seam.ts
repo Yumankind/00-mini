@@ -52,6 +52,10 @@ export interface VisitorHandle {
   closed(): void;
   /** Before the first open (the loader's prefetch): the card and this device's copy of the history, read only. */
   warm?(): void;
+  /** The agent filed or changed something: "Your requests" is read again now, not at its next 30 seconds. */
+  refreshRequests?(): void;
+  /** "Forget me": this browser is nobody now. Its requests, their open screens and every half-typed form go, at once. */
+  forgotten?(): void;
   /** Settles once the basics and this device's copy of the history are drawn: what an open waits on. */
   ready?(): Promise<void>;
 }

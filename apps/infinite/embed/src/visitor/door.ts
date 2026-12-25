@@ -3,11 +3,11 @@
  * signed by this device exactly as every workspace door is (`overblast/wire.ts::callDoor`: the body is
  * stringified once and both signed and sent, the URL — query included — is what is signed).
  *
- * Every answer is `{ status, body }`; a refusal is the worker's sentence (`refusalSentence`), and the
+ * Every answer is `{ status, body }`; a refusal is a customer's sentence (`requestSentence`), and the
  * caller decides whether the visitor reads it.
  */
 
-import { callDoor, doorUrl, refusalSentence, type DoorAnswer, type WorkspaceDoor } from "../overblast/wire.js";
+import { callDoor, doorUrl, requestSentence, type DoorAnswer, type WorkspaceDoor } from "../overblast/wire.js";
 import type { IdentityClaim } from "./prefill.js";
 
 const enc = encodeURIComponent;
@@ -98,7 +98,7 @@ export function ok(answer: DoorAnswer): boolean {
 
 /** The sentence a visitor reads for a refused answer. */
 export function sentenceOf(answer: DoorAnswer): string {
-  return refusalSentence(answer);
+  return requestSentence(answer);
 }
 
 /** A picture as the upload door takes it: base64 of its bytes, its name and its type. */

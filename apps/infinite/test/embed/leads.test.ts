@@ -355,7 +355,7 @@ describe("a lead leaves the device only on the form's own Send", () => {
   it("refuses an empty lead rather than posting a blank row", async () => {
     const out = sink();
     const outbox = createOwnerOutbox({ post: out.post, confirm: async () => true });
-    expect(await outbox.sendLead({ text: "   " })).toEqual({ ok: false, message: "There was nothing to send." });
+    expect(await outbox.sendLead({ text: "   " })).toEqual({ ok: false, message: "Nothing was sent." });
     expect(out.calls).toEqual([]);
   });
 
@@ -420,7 +420,7 @@ describe("a lead leaves the device only on the form's own Send", () => {
     expect(started).toEqual(["iam_7"]);
   });
 
-  it("hands a refusal back untouched, and starts nothing", async () => {
+  it("says a refusal in the visitor's words, and starts nothing", async () => {
     const outbox = createOwnerOutbox({
       post: async () => ({ ok: false, code: "contact_required", message: "A lead needs an email or a phone." }),
       confirm: async () => true,
@@ -428,7 +428,7 @@ describe("a lead leaves the device only on the form's own Send", () => {
     });
     expect(await outbox.sendLead({ text: "call me", contact: { name: "Ada" } })).toEqual({
       ok: false,
-      message: "A lead needs an email or a phone.",
+      message: "That did not go through. Try again.",
     });
   });
 });

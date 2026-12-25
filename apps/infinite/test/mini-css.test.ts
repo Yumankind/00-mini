@@ -4,7 +4,9 @@
  */
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { FEEDBACK_CSS, LOOKS_CSS, MINI_CSS, WIZARD_CSS } from "../src/mini/mini-css.js";
+import { APP_ROWS_CSS, FEEDBACK_CSS, LOOKS_CSS, MINI_CSS, WIZARD_CSS } from "../src/mini/mini-css.js";
+import { MD_CSS } from "../src/mini/md-css.js";
+import { CHAT_CSS } from "../embed/src/chat/css.js";
 import { PANEL_CSS } from "../embed/src/panel/styles.js";
 
 /** The names DESIGN.md freezes, plus the ones the embed's own furniture needs. */
@@ -12,7 +14,7 @@ const CLASSES = [
   "mini", "mini-launcher", "mini-panel", "mini-header", "mini-face", "mini-title", "mini-sub",
   "mini-actions", "mini-body", "mini-row", "mini-md", "mini-composer", "mini-input", "mini-send",
   "mini-footer", "mini-credit", "mini-offer", "mini-ask", "mini-hit", "mini-setup",
-  "mini-presence", "mini-lead",
+  "mini-presence",
   "mini-pick-point", "mini-pick", "mini-bubble",
 ];
 
@@ -31,7 +33,9 @@ describe("the widget's stylesheet", () => {
     // `e.js` carries the widget; the owner's wizard (`m/setup.js`) injects the Looks row and its own sheet
     // when it opens, so together they are the app's sheet to the byte (2026-09-25 and 2026-09-28, the budget).
     // …and the pick round's overlay and bubble, which `feedback/pick.ts` injects when a round starts (2026-10-15).
-    expect(PANEL_CSS + LOOKS_CSS + WIZARD_CSS + FEEDBACK_CSS).toBe(MINI_CSS);
+    // …and rendered markdown, which `m/chat.js` draws and dresses (2026-12-25).
+    expect(PANEL_CSS + APP_ROWS_CSS + MD_CSS + LOOKS_CSS + WIZARD_CSS + FEEDBACK_CSS).toBe(MINI_CSS);
+    expect(CHAT_CSS.startsWith(MD_CSS)).toBe(true);
     expect(PANEL_CSS).not.toContain(".mini-looks-row");
     expect(PANEL_CSS).not.toContain(".mini-wizard");
     const setup = readFileSync(new URL("../embed/src/panel/setup.ts", import.meta.url), "utf8");
@@ -41,7 +45,9 @@ describe("the widget's stylesheet", () => {
 
   it("imports nothing, because the embed carries it", () => {
     const source = readFileSync(new URL("../src/mini/mini-css.ts", import.meta.url), "utf8");
-    expect(source).not.toMatch(/^\s*import\s/m);
+    // Its one import is the markdown rules, for the app: a leaf file, and dropped from `e.js`.
+    expect(source.match(/^\s*import\s.*$/gm)).toEqual(['import { MD_CSS } from "./md-css.js";']);
+    expect(PANEL_CSS).not.toContain(".mini-md");
   });
 
   it("declares light, dark, and the app's explicit theme in both directions", () => {

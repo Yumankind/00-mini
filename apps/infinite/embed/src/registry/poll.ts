@@ -62,6 +62,10 @@ export function pollCadence(ownerOnline: boolean | null, maxWaitSeconds?: number
   return { hold: true, waitSeconds: Math.min(MAX_HOLD_SECONDS, asked) };
 }
 
+/** How often a CLOSED chat looks for a reply, and when it does at all (`loader.ts`, 2026-12-25). */
+export const SLOW_LOOK_MS = 60_000;
+export const slowLookDue = (s: { open: boolean; hidden: boolean; wrote: boolean }): boolean => s.wrote && !s.open && !s.hidden;
+
 /** What one round asks for. `since` is the newest reply this poller has shown; `wait` holds. */
 export interface PollRequest {
   since: string | null;

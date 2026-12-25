@@ -13,6 +13,7 @@
  */
 
 import { applyTranslations, currentLanguage, t } from "../../../src/i18n/i18n.js";
+import { taxName } from "../tax-name.js";
 import type { VisitorSurface } from "../panel/panel.js";
 import type { HumanCheckOptions, MountVisitorOptions, VisitorHandle } from "./seam.js";
 import { readHeaderEnvelope, resolveHeader, wordmarkFont } from "../header-identity.js";
@@ -21,6 +22,10 @@ import { fileToUpload, ok, sentenceOf, visitorDoor, type VisitorDoorClient } fro
 import { idbHistoryStore, loadCachedHistory, mergeHistory, saveCachedHistory, type CachedHistory } from "./history-cache.js";
 import {
   addToCart,
+  asksForTimes,
+  bookingOf,
+  filedSentence,
+  slotQuery,
   closedInBasket,
   closedPartsOf,
   itemNotes,
@@ -52,7 +57,6 @@ import {
   selectionRefusal,
   setQuantity,
   slotField,
-  slotResource,
   tuckedFields,
   stripRows,
   taskViewUrl,
@@ -63,6 +67,7 @@ import {
   type MenuItem,
   type Selection,
   type StripRow,
+  inSentence,
 } from "./model.js";
 import { clampTile, tileFromScroll, tileIndicator, tileKey, tileRestore } from "./tile.js";
 import { FOCUSABLE, trapTarget } from "./a11y.js";
@@ -79,6 +84,8 @@ import { loadModule } from "../modules.js";
 import { svg } from "./icons.js";
 import { footerCredit } from "../panel/credit.js";
 import { mapsLink } from "./maps-link.js";
+import { codeField, colorField, durationField, filledRow, groupField, measureField, MORE_FIELDS_CSS, repeatField } from "./fields-more.js";
+import { feel } from "../chat/feel.js";
 import { emailField, FIELDS_CSS, grow, moreDetails, phoneField, placeField, withSuffix, type FieldBox } from "./fields-view.js";
 
 /** How often the strip is re-read while the panel is open — the chat links' own task cadence. */
@@ -113,8 +120,18 @@ export const VISITOR_CSS = `
 .mv-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; min-width: 0; }
 .mv-acts { flex: none; display: inline-flex; align-items: center; gap: 6px; margin-inline-start: auto; }
 .mv-chip { flex: none; font: 600 10px/1.5 var(--mini-font); padding: 0 7px; border-radius: 999px; color: var(--mini-dim); border: 1px solid currentColor; white-space: nowrap; }
-.mv-chip[data-s="in_progress"] { color: var(--mini-amber); }
+.mv-chip[data-s="in_progress"] { color: var(--mv-warn); }
 .mv-chip[data-s="completed"] { color: var(--mv-ink-accent); }
+.mv-chip[data-s="draft"] { color: var(--mv-warn); }
+.mv-livenow { flex: none; display: inline-flex; align-items: center; gap: 5px; color: var(--mv-ok); font: 600 11px/1.4 var(--mini-font); }
+.mv-livenow::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+/* What a request holds, a name and its value on each line: the opened tile and the request's own screen. */
+.mv-facts { display: grid; grid-template-columns: auto 1fr; gap: 5px 14px; margin: 0; font-size: 12px; }
+.mv-facts dt { color: var(--mini-dim); }
+.mv-facts dd { margin: 0; text-align: end; font-weight: 600; overflow-wrap: anywhere; }
+.mv-facts a { color: var(--mv-ink-accent); }
+.mv-slide .mv-facts { padding: 4px 0 2px; }
+.mv-sheet-body > .mv-facts { font-size: 13.5px; gap: 9px 14px; }
 .mv-title { flex: 1 1 8em; min-width: 0; padding: 0; border: 0; background: transparent; color: var(--mini-ink); font: 600 12.5px/1.35 var(--mini-font); text-align: start; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
 .mv-slide[data-done="1"] .mv-title { color: var(--mini-dim); }
 .mv-slide[data-expanded="1"] .mv-title, .mv-slide[data-expanded="1"] .mv-sub { white-space: normal; }
@@ -134,6 +151,19 @@ export const VISITOR_CSS = `
 .mv-bar .mv-note { font-size: 11px; margin-inline-end: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .mv-live { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 @media (prefers-reduced-motion: reduce) { .mv-track { scroll-behavior: auto; } }
+/* A finger: every press is 40 px (2026-12-25). Dots that near each other cannot be, so the arrows and
+   "2 of 3" stand in for them; the bar takes the strip's own padding back, so it grows by little. */
+.mv-ind .mv-touch { display: none; }
+@media (pointer: coarse) {
+  .mv-dotbtn { display: none; }
+  .mv-ind .mv-touch { display: inline; }
+  .mv-bar[data-many] .mv-nav { display: inline-grid; width: 40px; height: 40px; border: 0; font-size: 20px; }
+  .mv-history-toggle { min-height: 40px; }
+  .mini-strip .mv-bar { margin-block: -5px -4px; }
+  .mv-act, .mv-open-row a, .mv-open-row button, .mini-paylink { display: inline-flex; align-items: center; min-height: 40px; padding: 3px 12px; }
+  .mv-title { min-height: 40px; }
+  .mv-detail-open > a, .mv-detail-open > button, .mv-detail-acts .mv-btn { min-height: 40px; }
+}
 /* "+ New request" and its row: 8 px clear of the composer below, and the same 12 px inset as the composer's
    own edge, so the button starts where the text box does (2026-10-01). */
 .mini-tools { display: flex; flex-wrap: wrap; gap: 6px; padding: 7px 12px 8px; background: var(--mini-card); border-top: 1px solid var(--mini-line); }
@@ -177,7 +207,7 @@ export const VISITOR_CSS = `
 .mv-row { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; padding: 9px 12px; border: 0; border-top: 1px solid var(--mini-line); background: transparent; color: var(--mini-ink); text-align: start; text-decoration: none; font: 400 13px/1.3 var(--mini-font); cursor: pointer; }
 .mv-row:first-child { border-top: 0; }
 .mv-row:hover { background: var(--mini-panel-2); }
-.mv-row[data-confirm] b { color: #b42318; }
+.mv-row[data-confirm] b { color: var(--mv-ink-red); }
 .mv-row-icon { flex: none; display: flex; color: var(--mini-dim); }
 .mv-row-words { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .mv-row-words b { font-weight: 600; overflow-wrap: anywhere; }
@@ -216,6 +246,7 @@ export const VISITOR_CSS = `
 .mv-field textarea { min-height: 70px; resize: vertical; }
 .mv-field textarea.mv-grow { min-height: 34px; resize: none; }
 @media (pointer: coarse) { .mv-field textarea.mv-grow { min-height: 40px; } }
+.mini-sheet ::placeholder { color: var(--mini-dim); opacity: 1; }
 .mv-check { display: flex; gap: 6px; align-items: center; font-weight: 400 !important; }
 .mv-range { display: flex; gap: 6px; align-items: center; }
 .mv-range input { flex: 1; min-width: 0; }
@@ -285,6 +316,15 @@ export const VISITOR_CSS = `
 .mv-receipt { align-self: stretch; background: var(--mini-void); border: 1px solid var(--mini-line); border-radius: var(--mini-r-md); overflow: hidden; box-shadow: 0 1px 2px rgba(0,0,0,.06); }
 .mv-receipt-head { display: flex; gap: 10px; align-items: center; padding: 11px 12px; border-bottom: 1px solid var(--mini-line); }
 .mv-receipt-tick { width: 30px; height: 30px; flex: none; border-radius: 50%; display: grid; place-items: center; background: color-mix(in srgb, var(--mini-accent) 16%, transparent); color: var(--mv-ink-accent); }
+.mv-receipt-tick[data-wait] { background: var(--mv-warn-bg); color: var(--mv-warn); }
+.mv-receipt-head:last-child { border-bottom: 0; }
+.mv-receipt-head + .mv-receipt-acts { padding-top: 11px; }
+@media (prefers-reduced-motion: no-preference) {
+  .mv-receipt-tick:not([data-wait]) { animation: mv-pop .32s cubic-bezier(.2, 1.1, .3, 1) .06s backwards; }
+  .mv-receipt-tick:not([data-wait]) path { stroke-dasharray: 24; animation: mv-tick .3s ease-out .2s backwards; }
+  @keyframes mv-pop { from { transform: scale(.6); opacity: 0 } }
+  @keyframes mv-tick { from { stroke-dashoffset: 24 } }
+}
 .mv-receipt-title { font: 600 13.5px/1.3 var(--mini-font); }
 .mv-receipt-sub { margin: 0; font-size: 12px; color: var(--mini-dim); }
 .mv-receipt-lines { padding: 9px 12px 11px; display: flex; flex-direction: column; gap: 5px; font-size: 12.5px; }
@@ -368,7 +408,7 @@ function storageSet(key: string, value: string | null): void {
 
 function injectCss(shadow: ShadowRoot): void {
   if (shadow.querySelector("style[data-mini-visitor]")) return;
-  const style = el("style", { textContent: VISITOR_CSS + FIELDS_CSS });
+  const style = el("style", { textContent: VISITOR_CSS + FIELDS_CSS + MORE_FIELDS_CSS });
   style.setAttribute("data-mini-visitor", "1");
   // BEFORE A BRAND ALREADY WORN (2026-10-15, `panel/brand-wear.ts`): the brand's fills must stay the last word,
   // and since the panel wears its brand from the first frame, this sheet can arrive after it.
@@ -416,7 +456,7 @@ interface Nav {
   listening: boolean;
 }
 const navs = new WeakMap<VisitorSurface, Nav>();
-/** What Back left typed, per draft key, for this page load. × and a finished screen forget it. */
+/** What Back or × left typed, per draft key, for this page load. A finished screen forgets it. */
 const drafts = new Map<string, Map<string, string>>();
 
 let sheetSeq = 0;
@@ -457,10 +497,12 @@ function draftFields(root: HTMLElement): Array<{ key: string; field: Field }> {
     .map((field) => {
       const label = field.closest(".mv-field")?.querySelector("span")?.textContent ?? "";
       const type = field instanceof HTMLInputElement ? field.type : "";
-      const base = draftKey(label, field.tagName, type, field.name ?? "", 0).slice(0, -2);
+      // A name made new at every draw (a colour's choices) says what it is in `data-draft`.
+      const name = field.dataset.draft ?? field.name ?? "";
+      const base = draftKey(label, field.tagName, type, name, 0).slice(0, -2);
       const nth = counts.get(base) ?? 0;
       counts.set(base, nth + 1);
-      return { key: draftKey(label, field.tagName, type, field.name ?? "", nth), field };
+      return { key: draftKey(label, field.tagName, type, name, nth), field };
     });
 }
 function snapshotDraft(root: HTMLElement): Map<string, string> {
@@ -646,6 +688,12 @@ export function mountVisitor(o: MountVisitorOptions): VisitorHandle {
   let tileIndex = 0;
   let tileIds: string[] = [];
   const tileExpanded = new Set<string>();
+  /** Finished while the panel is open: said once, as a done tile, until the next open. */
+  let finished: StripRow[] = [];
+  /** The refresh asked last: an older answer that arrives after a newer one says nothing. */
+  let stripAsk = 0;
+  /** "Forget me" passed: an answer asked for before it is somebody else's. */
+  let era = 0;
   const cartKey = `infinite-agent:cart:${appKey}`;
   let cart: CartLine[] = [];
 
@@ -658,12 +706,20 @@ export function mountVisitor(o: MountVisitorOptions): VisitorHandle {
   const submitWord = (fallback: string): string => o.config.labels?.submit ?? fallback;
   const uploadsAllowed = (): boolean => o.config.capabilities.attachments && info?.attachments === true;
 
-  /** A create answer said aloud: the sentence, and the payment link as a link when there is one. */
-  const reportCreated = (sent: string, body: Record<string, unknown>): void => {
-    surface.note(sent);
-    noteEmailed(body);
+  /** A create answer, as a card with a small tick: what became of it, the number to quote, and Pay when something is owed. */
+  const reportCreated = (body: Record<string, unknown>): void => {
+    const filed = filedSentence(body);
     const pay = paymentSentence(body.payment);
-    if (pay) surface.link(pay.text, pay.url, pay.label);
+    const ref = filed.reference ? `${t("Reference")}: ${filed.reference}` : "";
+    const tick = el("span", { className: "mv-receipt-tick", innerHTML: svg(filed.state === "draft" ? "list-details" : "check", 18) });
+    if (filed.state === "draft") tick.dataset.wait = "1";
+    const card = el("div", { className: "mv-receipt" }, [
+      el("div", { className: "mv-receipt-head" }, [tick, el("div", {}, [el("div", { className: "mv-receipt-title", textContent: filed.text }), ...(ref ? [el("div", { className: "mv-receipt-sub", textContent: ref })] : [])])]),
+      ...(pay ? [payActs(pay)] : []),
+    ]);
+    surface.card(card, [filed.text, ref, ...(pay ? [`${pay.label}: ${pay.url}`] : [])].filter(Boolean).join("\n"));
+    feel("done");
+    noteEmailed(body);
   };
 
   // THE HEADER'S ONE PICTURE, AT ONCE when the worker resolved it: drawn as this module mounts,
@@ -1004,6 +1060,7 @@ export function mountVisitor(o: MountVisitorOptions): VisitorHandle {
   };
   const openFind = (parent?: () => void): void => {
     const sheet = openSheet(surface, t("Find my requests"), parent ? { back: parent } : {});
+    sheet.body.dataset.mine = "1";
     void recover().then((m) => {
       if (!m) {
         sheet.body.append(el("p", { className: "mv-err", textContent: t("That did not go through. Try again.") }));
@@ -1031,6 +1088,7 @@ export function mountVisitor(o: MountVisitorOptions): VisitorHandle {
     const strip = surface.strip;
     // The pinned strip is what is NOT done; a done one lives in the history ("Show previous").
     const active = stripRows(tasks, locale).filter((r) => !r.done);
+    active.push(...finished.filter((f) => !active.some((r) => r.id === f.id)));
     if (!active.length) {
       strip.hidden = true;
       strip.replaceChildren();
@@ -1079,6 +1137,7 @@ export function mountVisitor(o: MountVisitorOptions): VisitorHandle {
             dot.addEventListener("click", () => goTo(i));
             return dot;
           }),
+          ...(count > 1 ? [el("span", { className: "mv-count mv-touch", textContent: t("{n} of {count}", { n: String(tileIndex + 1), count: String(count) }) })] : []),
         );
       } else {
         indicator.replaceChildren(el("span", { className: "mv-count", textContent: t("{n} of {count}", { n: String(ind.n), count: String(ind.count) }) }));
@@ -1137,6 +1196,7 @@ export function mountVisitor(o: MountVisitorOptions): VisitorHandle {
     toggle.setAttribute("aria-expanded", historyOpen ? "true" : "false");
     toggle.addEventListener("click", () => void toggleHistory());
     const bar = el("div", { className: "mv-bar" }, [el("span", { className: "mv-bar-label", textContent: t("Your requests") }), prev, indicator, next, el("span", { className: "mv-spacer" })]);
+    if (count > 1) bar.dataset.many = "1";
     if (historyOpen && historyRows === null) bar.append(el("span", { className: "mv-note", textContent: historyLoading ? t("Loading…") : t("Could not load previous requests.") }));
     else if (historyOpen && historyRows && !previous.length) bar.append(el("span", { className: "mv-note", textContent: t("No previous requests.") }));
     bar.append(toggle);
@@ -1146,8 +1206,11 @@ export function mountVisitor(o: MountVisitorOptions): VisitorHandle {
     const trackHadFocus = surface.shadow.activeElement?.classList.contains("mv-track") === true;
     strip.replaceChildren(bar, track, live);
     strip.hidden = false;
-    // Back on the slide that was showing before the redraw, without animating there.
+    // Back on the slide that was showing before the redraw, at once: the track's own smooth scroll would glide there from
+    // the first one at every refresh, and read out the slides it passed.
+    track.style.scrollBehavior = "auto";
     track.scrollLeft = offsetOf(tileIndex);
+    track.style.scrollBehavior = "";
     fitHeight();
     if (trackHadFocus) track.focus({ preventScroll: true });
   };
@@ -1159,6 +1222,7 @@ export function mountVisitor(o: MountVisitorOptions): VisitorHandle {
     if (tileExpanded.has(r.id)) slide.dataset.expanded = "1";
     const chip = el("span", { className: "mv-chip", textContent: statusWord(r) });
     chip.dataset.s = r.done ? "completed" : r.status;
+    const opened = tileExpanded.has(r.id);
     const title = el("button", { className: "mv-title", type: "button", textContent: r.title, title: r.title });
     title.setAttribute("aria-expanded", tileExpanded.has(r.id) ? "true" : "false");
     title.addEventListener("click", () => {
@@ -1168,6 +1232,7 @@ export function mountVisitor(o: MountVisitorOptions): VisitorHandle {
     });
     const line = el("div", { className: "mv-line" }, [chip, title]);
     if (!r.done && r.urgent) line.append(el("span", { className: "mv-urgent", textContent: t("Urgent") }));
+    if (r.live) line.append(el("span", { className: "mv-livenow", textContent: t("Live") }));
     // Pay and Open travel together: on a narrow panel they wrap under the title as one group, right-aligned.
     const acts = el("span", { className: "mv-acts" });
     const link = r.pay?.kind === "link" ? r.pay : r.pay?.kind === "partial" ? r.pay.link : null;
@@ -1199,14 +1264,34 @@ export function mountVisitor(o: MountVisitorOptions): VisitorHandle {
       }
       slide.append(row);
     }
-    if (tileExpanded.has(r.id) && !r.done && r.assignee) slide.append(el("div", { className: "mv-sub", textContent: t("With {name}", { name: r.assignee }) }));
+    if (opened && !r.done && r.assignee) slide.append(el("div", { className: "mv-sub", textContent: t("With {name}", { name: r.assignee }) }));
+    const facts = opened ? factsOf(r) : null;
+    if (facts) slide.append(facts);
     return slide;
+  };
+
+  /** The number to quote, what it costs, and what is shared live: a name and its value, only what the worker sent. */
+  const factsOf = (r: StripRow): HTMLElement | null => {
+    const list = el("dl", { className: "mv-facts" });
+    const add = (name: string, value: string | HTMLElement | null | undefined): void => {
+      if (value) list.append(el("dt", { textContent: name }), el("dd", {}, [value]));
+    };
+    add(t("Reference"), r.reference);
+    if (r.price?.tax) add(t("Tax"), r.price.tax);
+    if (r.price) add(r.price.tax ? t("Total") : t("Price"), r.price.total);
+    add(t("Time so far"), r.live?.time);
+    add(t("Distance so far"), r.live?.distance);
+    // A link the visitor presses, never a map drawn by itself: a map in the page would tell a third party they looked.
+    if (r.live?.at) add(t("Where it is now"), el("a", { href: mapsLink(`${r.live.at.lat},${r.live.at.lng}`), target: "_blank", rel: "noopener noreferrer", textContent: t("Open the map") }));
+    return list.childElementCount ? list : null;
   };
 
   const statusWord = (r: StripRow): string => {
     if (r.status === "canceled" || r.status === "cancelled") return t("Cancelled");
     if (r.done) return t("Done");
     if (r.status === "in_progress") return t("In progress");
+    // Not with the team yet as a request: an answer is missing, and the team will ask for it.
+    if (r.status === "draft") return t("Draft");
     return t("Received");
   };
 
@@ -1270,10 +1355,38 @@ export function mountVisitor(o: MountVisitorOptions): VisitorHandle {
 
   const refreshStrip = async (): Promise<void> => {
     if (!tasksAllowed) return;
+    const ask = ++stripAsk;
     const answer = await door.tasks("open");
-    if (ok(answer)) renderStrip(answer.body.tasks);
+    if (ask !== stripAsk) return;
+    if (ok(answer)) {
+      const before = stripRows(stripTasks, locale).filter((r) => !r.done);
+      const now = new Set(stripRows(answer.body.tasks, locale).map((r) => r.id));
+      const left = before.filter((r) => !now.has(r.id));
+      renderStrip(answer.body.tasks);
+      if (left.length) await sayFinished(new Set(left.map((r) => r.id)));
+    }
     // The papers to sign ride the same cadence: a thing the visitor owes somebody does not wait for a reload.
     void signing?.refresh();
+  };
+
+  /**
+   * A REQUEST THAT LEFT THE STRIP IS SAID ONCE. It used to be simply gone. The done list says how it ended (Done, Cancelled,
+   * and a balance still owed), and its tile stays until the next open. One that is in neither list was put away: nothing is said.
+   */
+  const sayFinished = async (gone: Set<string>): Promise<void> => {
+    await readPrevious(true);
+    const ended = (historyRows ?? []).filter((r) => gone.has(r.id) && r.done);
+    if (!ended.length) return;
+    finished = [...ended, ...finished.filter((f) => !gone.has(f.id))];
+    tileIndex = 0;
+    tileIds = [ended[0]!.id];
+    renderStrip(stripTasks);
+    // Into the live region once the strip has settled on that tile: a region that arrives with its words already in it is
+    // often not read, and the scroll there would write "Task 3 of 3" over them.
+    setTimeout(() => {
+      const live = surface.strip.querySelector(".mv-live");
+      if (live) live.textContent = ended.map((r) => `${r.title}: ${statusWord(r)}`).join(". ");
+    }, 800);
   };
 
   const renewPayment = async (taskId: string, button: HTMLButtonElement): Promise<void> => {
@@ -1332,7 +1445,9 @@ export function mountVisitor(o: MountVisitorOptions): VisitorHandle {
   const readPrevious = async (fresh = false): Promise<void> => {
     if ((historyRows !== null && !fresh) || historyLoading) return;
     historyLoading = true;
+    const asked = era;
     const answer = await door.tasks("closed");
+    if (asked !== era) return;
     historyLoading = false;
     if (ok(answer)) historyRows = stripRows(answer.body.tasks, locale);
   };
@@ -1398,6 +1513,7 @@ export function mountVisitor(o: MountVisitorOptions): VisitorHandle {
     // PRIVACY: what each one does, in a line under it. Forget me asks once more before it goes.
     const clearRow = row("eraser", t("Clear memory"), { sub: t("Clears this conversation and what this chat keeps on this device."), onClick: () => {
       sheet.close();
+      drafts.clear();
       void surface.clearMemory();
     } });
     const forgetRow = row("user-off", t("Forget me on this device"), { sub: t("Also forgets your name, email and this browser. Your requests come back only by email."), onClick: () => {
@@ -1419,6 +1535,7 @@ export function mountVisitor(o: MountVisitorOptions): VisitorHandle {
   /** Find my requests: this browser's, newest active first; each opens its details. */
   const openRequests = (parent?: () => void): void => {
     const sheet = openSheet(surface, t("Find my requests"), parent ? { back: parent } : {});
+    sheet.body.dataset.mine = "1";
     const list = el("div", { className: "mv-group-rows" });
     const draw = (): void => {
       const rows = myRequests();
@@ -1443,6 +1560,7 @@ export function mountVisitor(o: MountVisitorOptions): VisitorHandle {
   const openRequest = (taskId: string, parent: () => void): void => {
     const r = myRequests().find((x) => x.id === taskId);
     const sheet = openSheet(surface, r?.title ?? t("Your request"), { back: parent });
+    sheet.body.dataset.mine = "1";
     if (!r) {
       sheet.body.append(el("p", { className: "mv-note", textContent: t("This request is no longer in this browser.") }));
       return;
@@ -1451,6 +1569,7 @@ export function mountVisitor(o: MountVisitorOptions): VisitorHandle {
     chip.dataset.s = r.done ? "completed" : r.status;
     const head = el("div", { className: "mv-line" }, [chip]);
     if (!r.done && r.urgent) head.append(el("span", { className: "mv-urgent", textContent: t("Urgent") }));
+    if (r.live) head.append(el("span", { className: "mv-livenow", textContent: t("Live") }));
     sheet.body.append(head);
     const facts: string[] = [];
     if (!r.done && (r.due ?? r.dueShort)) facts.push(t("Due {date}", { date: (r.due ?? r.dueShort)! }));
@@ -1458,6 +1577,8 @@ export function mountVisitor(o: MountVisitorOptions): VisitorHandle {
     if (!r.done && r.progress) facts.push(r.progress);
     if (!r.done && r.assignee) facts.push(t("With {name}", { name: r.assignee }));
     for (const f of facts) sheet.body.append(el("p", { className: "mv-detail", textContent: f }));
+    const more = factsOf(r);
+    if (more) sheet.body.append(more);
     // What is owed: the same actions the strip's card has.
     const link = r.pay?.kind === "link" ? r.pay : r.pay?.kind === "partial" ? r.pay.link : null;
     const acts = el("div", { className: "mv-detail-acts" });
@@ -1606,7 +1727,7 @@ export function mountVisitor(o: MountVisitorOptions): VisitorHandle {
   const openOptions = (item: MenuItem, after: () => void): void => {
     const picks = new Map<string, Set<string>>();
     const sheet = openSheet(surface, item.name, { back: openMenu });
-    const error = el("p", { className: "mv-err" });
+    const error = errorSlot();
     // Its window while closed, its minimum and its automatic extras: said, never offered as a pick.
     for (const n of itemNotes(item, menu.currency, locale)) sheet.body.append(el("p", { className: "mm-note", textContent: n }));
     for (const group of item.modifierGroups ?? []) {
@@ -1654,6 +1775,21 @@ export function mountVisitor(o: MountVisitorOptions): VisitorHandle {
     });
   };
 
+  /** Pay (an https link the visitor presses) with its sentence, and Pay later. */
+  const payActs = (p: { text: string; url: string; label: string }): HTMLElement => {
+    const pay = el("a", { className: "mv-pay", href: p.url, target: "_blank", rel: "noopener noreferrer", innerHTML: svg("lock", 16) });
+    pay.append(p.label);
+    const later = el("button", { className: "mv-btn", type: "button", textContent: t("Pay later") });
+    const acts = el("div", { className: "mv-receipt-acts" }, [
+      el("p", { className: "mv-receipt-sub", textContent: p.text }),
+      pay,
+      later,
+      el("div", { className: "mv-receipt-fine", textContent: t("Secure payment, in a new tab.") }),
+    ]);
+    later.addEventListener("click", () => acts.replaceChildren(el("div", { className: "mv-receipt-fine", textContent: t("You can pay any time from Your requests.") })));
+    return acts;
+  };
+
   /** An order's receipt card: the lines, the estimate, and a real Pay button (https only) with Pay later. */
   const receiptCard = (r: Receipt): HTMLElement => {
     const id = `mv-receipt-${++sheetSeq}`;
@@ -1662,7 +1798,7 @@ export function mountVisitor(o: MountVisitorOptions): VisitorHandle {
     const card = el("div", { className: "mv-receipt" }, [
       el("div", { className: "mv-receipt-head" }, [
         el("span", { className: "mv-receipt-tick", innerHTML: svg("check", 18) }),
-        el("div", {}, [title, el("div", { className: "mv-receipt-sub", textContent: r.sub })]),
+        el("div", {}, [title, el("div", { className: "mv-receipt-sub", textContent: r.sub }), ...(r.reference ? [el("div", { className: "mv-receipt-sub", textContent: r.reference })] : [])]),
       ]),
     ]);
     card.setAttribute("role", "group");
@@ -1676,19 +1812,7 @@ export function mountVisitor(o: MountVisitorOptions): VisitorHandle {
     if (r.tax) lines.append(el("div", { className: "mv-receipt-line" }, [el("span", { textContent: r.tax.label }), el("span", { textContent: r.tax.amount })]));
     lines.append(el("div", { className: "mv-receipt-total" }, [el("span", { textContent: r.total.label }), el("span", { textContent: r.total.amount })]));
     card.append(lines);
-    if (r.pay) {
-      const pay = el("a", { className: "mv-pay", href: r.pay.url, target: "_blank", rel: "noopener noreferrer", innerHTML: svg("lock", 16) });
-      pay.append(r.pay.label);
-      const later = el("button", { className: "mv-btn", type: "button", textContent: t("Pay later") });
-      const acts = el("div", { className: "mv-receipt-acts" }, [
-        el("p", { className: "mv-receipt-sub", textContent: r.pay.text }),
-        pay,
-        later,
-        el("div", { className: "mv-receipt-fine", textContent: t("Secure payment, in a new tab.") }),
-      ]);
-      later.addEventListener("click", () => acts.replaceChildren(el("div", { className: "mv-receipt-fine", textContent: t("You can pay any time from Your requests.") })));
-      card.append(acts);
-    }
+    if (r.pay) card.append(payActs(r.pay));
     return card;
   };
 
@@ -1707,7 +1831,7 @@ export function mountVisitor(o: MountVisitorOptions): VisitorHandle {
 
   const openBasket = (parent?: () => void): void => {
     const sheet = openSheet(surface, basketWord, { onClose: paintTools, ...(parent ? { back: parent } : {}) });
-    const error = el("p", { className: "mv-err" });
+    const error = errorSlot();
     const send = el("button", { className: "mv-btn mv-primary", type: "button", textContent: submitWord(t("Send order")) });
     const total = el("span", { className: "mv-grow" });
     // The email row outlives every redraw of the lines: the same node, moved back under them.
@@ -1757,7 +1881,7 @@ export function mountVisitor(o: MountVisitorOptions): VisitorHandle {
           p.node.textContent = e && l && l.amount != null ? formatMoney(l.amount, e.currency, locale) : "";
         }
         taxRow.hidden = !e?.tax;
-        if (e?.tax) taxRow.replaceChildren(el("span", { textContent: t("Tax") }), el("span", { textContent: formatMoney(e.tax, e.currency, locale) }));
+        if (e?.tax) taxRow.replaceChildren(el("span", { textContent: taxName(e.lines.map((l) => l.amount), e.total) }), el("span", { textContent: formatMoney(e.tax, e.currency, locale) }));
         total.textContent = e ? estimateSentence(e, locale) : "";
         // The estimate door refused a closed item or pick: named here, before Send.
         if (e?.unavailable) error.textContent = unavailableSentence(e.unavailable.length ? e.unavailable : closedInBasket(cart, menu.items, true), locale);
@@ -1786,6 +1910,7 @@ export function mountVisitor(o: MountVisitorOptions): VisitorHandle {
       const answer = await door.createTask(withEmail(orderBody(menu.items, cart), given));
       if (!ok(answer)) {
         error.textContent = unavailableRefusal(answer.body) ?? sentenceOf(answer);
+        feel("problem");
         send.disabled = false;
         return;
       }
@@ -1793,7 +1918,9 @@ export function mountVisitor(o: MountVisitorOptions): VisitorHandle {
       // estimate for it (already known from the basket in the usual case, so no second call).
       const business = (info?.business ?? {}) as Record<string, unknown>;
       // The order is filed already: a failed estimate must not lose its receipt (the local sum stands in).
-      const estimate = await askEstimate().catch(() => null);
+      // What was really filed first: the request's own price is the one its payment is a part of.
+      const stored = (answer.body.todo as { taskPricing?: { needsQuote?: unknown } } | undefined)?.taskPricing;
+      const estimate = readEstimate({ pricing: stored, exact: stored?.needsQuote !== true }, cart, menu.currency) ?? (await askEstimate().catch(() => null));
       const receipt = receiptOf({
         items: menu.items,
         cart,
@@ -1801,6 +1928,7 @@ export function mountVisitor(o: MountVisitorOptions): VisitorHandle {
         ...(locale ? { locale } : {}),
         businessName: typeof business.name === "string" ? business.name : null,
         payment: answer.body.payment,
+        reference: filedSentence(answer.body).reference,
         estimate,
       });
       cart = [];
@@ -1808,6 +1936,7 @@ export function mountVisitor(o: MountVisitorOptions): VisitorHandle {
       sheet.close();
       paintTools();
       surface.card(receiptCard(receipt), receiptText(receipt));
+      feel("done");
       noteEmailed(answer.body);
       void refreshStrip();
     });
@@ -1833,6 +1962,13 @@ export function mountVisitor(o: MountVisitorOptions): VisitorHandle {
     sheet.body.append(find);
   };
 
+  /** Where a form says what stops it: read aloud as it appears. */
+  const errorSlot = (): HTMLElement => {
+    const slot = el("p", { className: "mv-err" });
+    slot.setAttribute("role", "alert");
+    return slot;
+  };
+
   const openSimple = (): void => {
     const sheet = openSheet(surface, newRequestWord, { back: openForms, draft: "simple" });
     const title = el("input", { type: "text", maxLength: 200 });
@@ -1842,11 +1978,19 @@ export function mountVisitor(o: MountVisitorOptions): VisitorHandle {
       el("label", { className: "mv-field" }, [el("span", { textContent: t("What do you need?") }), details]),
     );
     const email = attachEmailRow(sheet.body, "request");
-    const error = el("p", { className: "mv-err" });
+    const error = errorSlot();
     const send = el("button", { className: "mv-btn mv-primary", type: "button", textContent: submitWord(t("Send")) });
     sheet.foot.hidden = false;
     sheet.foot.append(error, el("span", { className: "mv-grow" }), send);
+    sheet.body.addEventListener("input", () => (error.textContent = ""));
     send.addEventListener("click", async () => {
+      // Both, as the worker asks: a title to find it by, and what it is about.
+      const empty = [title, details].find((f) => !f.value.trim());
+      if (empty) {
+        error.textContent = t("Please fill in {label}.", { label: inSentence(empty === title ? t("Title") : t("What do you need?")) });
+        empty.focus();
+        return;
+      }
       const given = email.read();
       if ("error" in given) {
         error.textContent = given.error;
@@ -1857,10 +2001,11 @@ export function mountVisitor(o: MountVisitorOptions): VisitorHandle {
       send.disabled = false;
       if (!ok(answer)) {
         error.textContent = sentenceOf(answer);
+        feel("problem");
         return;
       }
       sheet.close();
-      reportCreated(t("Sent. The team will pick it up shortly."), answer.body);
+      reportCreated(answer.body);
       void refreshStrip();
     });
     title.focus();
@@ -1882,43 +2027,52 @@ export function mountVisitor(o: MountVisitorOptions): VisitorHandle {
     const tucked = new Set(tuckedFields(fields));
     const more = tucked.size ? moreDetails() : null;
     for (const f of fields) {
-      // A field drawn from several boxes is a group, not a <label>, so a tap on its words does not jump.
-      const composite = f.kind === "place" || f.kind === "tel";
-      const box = el(composite ? "div" : "label", { className: "mv-field" }, [el("span", { textContent: f.label + (f.required ? " *" : "") })]);
-      if (f.help) box.append(el("span", { className: "mv-note", textContent: f.help }));
-      drawField(f, box, answers, inputs, readers);
+      const box = fieldBox(f, answers, inputs, readers);
       (more && tucked.has(f.id) ? more.body : sheet.body).append(box);
     }
     if (more) sheet.body.append(more.el);
     // FREE TIMES: a form with a date question and a resource question gets a picker.
-    const when = slotField(fields);
+    // Only where there is something to look up: a form that books, or one with a resource question.
+    const booking = bookingOf(answer.body.template);
+    const when = asksForTimes(fields, booking) ? slotField(fields) : null;
     if (when) {
       const slots = el("div", { className: "mv-slots" });
+      // Free times and hints belong to the answers they were asked with: another party size takes them away (2026-12-25).
+      let askedWith = "";
+      sheet.body.addEventListener("input", () => {
+        if (askedWith && JSON.stringify(slotQuery(fields, answers, booking)) !== askedWith) {
+          askedWith = "";
+          slots.replaceChildren();
+        }
+      });
       const find = el("button", { className: "mv-btn", type: "button", textContent: t("Pick a time") });
       find.addEventListener("click", async () => {
-        const resource = slotResource(fields, answers);
-        if (!resource) {
-          slots.replaceChildren(el("span", { className: "mv-note", textContent: t("Choose what to book first.") }));
+        const asked = slotQuery(fields, answers, booking);
+        askedWith = JSON.stringify(asked) ?? "null";
+        if (!asked || "missing" in asked) {
+          slots.replaceChildren(el("span", { className: "mv-note", textContent: asked ? t("Please fill in {label}.", { label: inSentence(asked.missing) }) : t("Choose what to book first.") }));
           return;
         }
         find.disabled = true;
-        const found = await door.slots({ templateId, from: new Date().toISOString(), ...(resource as Record<string, string>) });
+        const found = await door.slots({ templateId, from: new Date().toISOString(), ...asked.query });
         find.disabled = false;
         if (!ok(found)) {
           slots.replaceChildren(el("span", { className: "mv-note", textContent: sentenceOf(found) }));
           return;
         }
-        const list = Array.isArray(found.body.slots) ? (found.body.slots as Array<{ start: string }>) : [];
+        const list = Array.isArray(found.body.slots) ? (found.body.slots as Array<{ start: string; firstDay?: string }>) : [];
         if (!list.length) {
           slots.replaceChildren(el("span", { className: "mv-note", textContent: t("No free times found.") }));
           return;
         }
         slots.replaceChildren(
           ...list.map((s) => {
-            const at = new Date(s.start);
-            let label = s.start;
+            // Whole days and nights are the business's own days: the day it named, never an hour read in another zone.
+            const day = when.kind === "date" ? s.firstDay : undefined;
+            const at = new Date(day ? `${day}T00:00:00Z` : s.start);
+            let label = day ?? s.start;
             try {
-              label = new Intl.DateTimeFormat(locale, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }).format(at);
+              label = new Intl.DateTimeFormat(locale, { weekday: "short", day: "numeric", month: "short", ...(day ? { timeZone: "UTC" } : { hour: "2-digit", minute: "2-digit" }) }).format(at);
             } catch {
               /* the ISO string */
             }
@@ -1926,7 +2080,7 @@ export function mountVisitor(o: MountVisitorOptions): VisitorHandle {
             chip.addEventListener("click", () => {
               for (const other of slots.querySelectorAll(".mv-slot")) (other as HTMLElement).dataset.on = "0";
               chip.dataset.on = "1";
-              const value = localInputValue(s.start, when.kind === "date" ? "date" : "datetime");
+              const value = day ?? localInputValue(s.start, when.kind === "date" ? "date" : "datetime");
               const input = inputs.get(when.id);
               if (input) input.value = value;
               answers[when.id] = when.kind === "date" ? value : s.start;
@@ -1938,10 +2092,11 @@ export function mountVisitor(o: MountVisitorOptions): VisitorHandle {
       sheet.body.append(el("div", { className: "mv-field" }, [find, slots]));
     }
     const email = attachEmailRow(sheet.body, "request");
-    const error = el("p", { className: "mv-err" });
+    const error = errorSlot();
     const send = el("button", { className: "mv-btn mv-primary", type: "button", textContent: submitWord(t("Send")) });
     sheet.foot.hidden = false;
     sheet.foot.append(error, el("span", { className: "mv-grow" }), send);
+    sheet.body.addEventListener("input", () => (error.textContent = ""));
     send.addEventListener("click", async () => {
       for (const [id, read] of readers) {
         try {
@@ -1955,7 +2110,7 @@ export function mountVisitor(o: MountVisitorOptions): VisitorHandle {
       }
       const missing = firstMissing(fields, answers);
       if (missing) {
-        error.textContent = t("Please fill in {label}.", { label: missing });
+        error.textContent = t("Please fill in {label}.", { label: inSentence(missing) });
         return;
       }
       const given = email.read();
@@ -1965,17 +2120,43 @@ export function mountVisitor(o: MountVisitorOptions): VisitorHandle {
       }
       send.disabled = true;
       const templateData: Record<string, unknown> = {};
-      for (const f of fields) if (answers[f.id] !== undefined && answers[f.id] !== "" && f.kind !== "note" && f.kind !== "fixed") templateData[f.id] = answers[f.id];
+      Object.assign(templateData, answered(fields, answers));
       const created = await door.createTask(withEmail({ templateId, templateData }, given));
       send.disabled = false;
       if (!ok(created)) {
         error.textContent = sentenceOf(created);
+        feel("problem");
         return;
       }
       sheet.close();
-      reportCreated(t("Sent. The team will pick it up shortly."), created.body);
+      reportCreated(created.body);
       void refreshStrip();
     });
+  };
+
+  /** What goes to the worker: the answered questions, and "no" for a required yes/no left alone. */
+  const answered = (fields: FormField[], answers: Record<string, unknown>): Record<string, unknown> => {
+    const out: Record<string, unknown> = {};
+    for (const f of fields) {
+      if (f.kind === "note" || f.kind === "fixed") continue;
+      const v = answers[f.id] ?? (f.kind === "toggle" && f.required ? false : undefined);
+      if (v !== undefined && v !== "") out[f.id] = v;
+    }
+    return out;
+  };
+
+  /** One question: its words, its help, and its control. */
+  const fieldBox = (f: FormField, answers: Record<string, unknown>, inputs: Map<string, HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>, readers: Map<string, () => unknown>): HTMLElement => {
+    // A field drawn from several boxes is a group, not a <label>, so a tap on its words does not jump.
+    const composite = ["place", "tel", "duration", "measure", "color", "group"].includes(f.kind);
+    const box = el(composite ? "div" : "label", { className: "mv-field" }, [el("span", { textContent: f.label + (f.required ? " *" : "") })]);
+    if (composite) {
+      box.setAttribute("role", "group");
+      box.setAttribute("aria-label", f.label);
+    }
+    if (f.help) box.append(el("span", { className: "mv-note", textContent: f.help }));
+    drawField(f, box, answers, inputs, readers);
+    return box;
   };
 
   const drawField = (
@@ -2008,16 +2189,51 @@ export function mountVisitor(o: MountVisitorOptions): VisitorHandle {
       case "place":
         mount(placeField({ value: f.value, ...(f.placeholder ? { placeholder: f.placeholder } : {}) }));
         return;
+      case "duration":
+        mount(durationField(f, locale));
+        return;
+      case "repeat":
+        mount(repeatField(f));
+        return;
+      case "measure":
+        mount(measureField(f));
+        return;
+      case "color":
+        mount(colorField(f));
+        return;
+      case "code":
+        mount(codeField(f));
+        return;
+      case "group": {
+        const nested = f.fields ?? [];
+        mount(
+          groupField(f, (into) => {
+            const own: Record<string, unknown> = {};
+            const reads = new Map<string, () => unknown>();
+            const boxes = new Map<string, HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>();
+            for (const n of nested) into.append(fieldBox(n, own, boxes, reads));
+            return () => {
+              for (const [id, read] of reads) own[id] = read();
+              const row = answered(nested, own);
+              const missing = firstMissing(nested, own);
+              if (missing && filledRow(row)) throw new Error(t("Please fill in {label}.", { label: `${inSentence(f.label)}: ${inSentence(missing)}` }));
+              return row;
+            };
+          }),
+        );
+        return;
+      }
       case "number": {
         // The right keyboard, and the unit inside the box.
         const input = el("input", { type: "number", inputMode: f.type === "number" ? "numeric" : "decimal", step: f.type === "number" ? "1" : "any", placeholder: f.placeholder ?? "" });
         input.addEventListener("input", () => set(input.value === "" ? undefined : Number(input.value)));
+        if (typeof f.value === "number") set(Number((input.value = String(f.value))));
         inputs.set(f.id, input);
         box.append(withSuffix(input, f.suffix));
         return;
       }
       case "note":
-        box.append(el("span", { className: "mv-note", textContent: t("The team will ask you for this.") }));
+        box.append(el("span", { className: "mv-note", textContent: f.required ? t("The team will ask you for this. Until then your request is kept as a draft.") : t("The team will ask you for this.") }));
         return;
       case "fixed":
         box.append(el("span", { textContent: f.options?.find((opt) => opt.value === f.value)?.label ?? (f.value == null ? "" : String(f.value)) }));
@@ -2025,6 +2241,7 @@ export function mountVisitor(o: MountVisitorOptions): VisitorHandle {
       case "textarea": {
         const input = grow(el("textarea", { placeholder: f.placeholder ?? "" }));
         input.addEventListener("input", () => set(input.value));
+        if (typeof f.value === "string" && f.value) set((input.value = f.value));
         inputs.set(f.id, input);
         box.append(input);
         return;
@@ -2033,6 +2250,8 @@ export function mountVisitor(o: MountVisitorOptions): VisitorHandle {
         const select = el("select");
         select.append(el("option", { value: "", textContent: "—" }), ...(f.options ?? []).map((opt) => el("option", { value: opt.value, textContent: opt.label })));
         select.addEventListener("change", () => set(select.value || undefined));
+        // The form's own answer is the one shown, and the one sent.
+        if (f.options?.some((opt) => opt.value === f.value)) set((select.value = String(f.value)));
         inputs.set(f.id, select);
         box.append(select);
         return;
@@ -2064,7 +2283,8 @@ export function mountVisitor(o: MountVisitorOptions): VisitorHandle {
         return;
       }
       case "toggle": {
-        const input = el("input", { type: "checkbox" });
+        const input = el("input", { type: "checkbox", checked: f.value === true });
+        if (f.value === true) set(true);
         input.addEventListener("change", () => set(input.checked));
         box.append(el("label", { className: "mv-check" }, [input, f.label]));
         return;
@@ -2103,6 +2323,13 @@ export function mountVisitor(o: MountVisitorOptions): VisitorHandle {
           else if (f.type === "tags") set(input.value.split(",").map((x) => x.trim()).filter(Boolean));
           else set(input.value);
         });
+        if (typeof f.value === "string" && f.value) {
+          input.value = f.kind === "datetime" ? localInputValue(f.value, "datetime") : f.value;
+          if (input.value) set(f.kind === "datetime" ? new Date(input.value).toISOString() : input.value);
+        } else if (f.type === "tags" && Array.isArray(f.value) && f.value.length) {
+          input.value = f.value.join(", ");
+          set(f.value);
+        }
         inputs.set(f.id, input);
         box.append(input);
       }
@@ -2128,10 +2355,26 @@ export function mountVisitor(o: MountVisitorOptions): VisitorHandle {
       void loadHistory();
       void sendIdentity();
       maybeAskName();
+      finished = []; // said on the last open; what ended since is found by this refresh and said now
       void refreshStrip();
       void redeemOnce();
       clearInterval(stripTimer);
       stripTimer = setInterval(() => void refreshStrip(), STRIP_POLL_MS);
+    },
+    refreshRequests: () => void refreshStrip(),
+    forgotten: () => {
+      era++;
+      stripAsk++;
+      historyRows = null;
+      historyLoading = historyOpen = false;
+      finished = [];
+      tileExpanded.clear();
+      viewUrls.clear();
+      tileIndex = 0;
+      drafts.clear();
+      renderStrip([]);
+      const screen = navs.get(surface)?.current;
+      if (screen?.page.querySelector("[data-mine]")) screen.end("done");
     },
     closed: () => {
       clearInterval(stripTimer);

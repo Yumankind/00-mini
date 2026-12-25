@@ -22,6 +22,9 @@
  * document it is the rule that keeps a widget stylesheet from restyling the landing page behind it.
  */
 
+// Only the app's own widget takes it from here (`MINI_CSS`); a bundler drops it from `e.js`, whose chat module has it.
+import { MD_CSS } from "./md-css.js";
+
 /**
  * THE LOOKS ROW — the one block of this sheet that is ALSO used outside the widget.
  *
@@ -40,7 +43,7 @@ export const LOOKS_CSS = `
   --looks-line: var(--mini-line, var(--color-line, #e4e4e7));
   --looks-ink: var(--mini-ink, var(--color-ink, #111113));
   --looks-dim: var(--mini-dim, var(--color-ink-dim, #6b6b74));
-  --looks-faint: var(--mini-faint, var(--color-ink-faint, #9b9ba3));
+  --looks-faint: var(--mini-faint, var(--color-ink-faint, #6e6e77));
   --looks-font: var(--mini-font, -apple-system, "Inter", "Segoe UI", system-ui, sans-serif);
   --looks-mono: var(--mini-mono, "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace);
   display: flex; flex-direction: column; align-items: stretch; gap: 10px;
@@ -121,7 +124,7 @@ export const MINI_CORE_CSS = `
 .mini [hidden] { display: none !important; }
 .mini {
   --mini-void: #ffffff; --mini-card: #fafafa; --mini-panel: #f4f4f5; --mini-panel-2: #ececee;
-  --mini-line: #e4e4e7; --mini-ink: #111113; --mini-dim: #686871; --mini-faint: #9b9ba3;
+  --mini-line: #e4e4e7; --mini-ink: #111113; --mini-dim: #686871; --mini-faint: #6e6e77;
   --mini-accent: #16a37a; --mini-red: #d64545; --mini-amber: #c98a12;
   --mini-shadow: 0 12px 40px rgba(0,0,0,.18);
   --mini-font: -apple-system, "Inter", "Segoe UI", system-ui, sans-serif;
@@ -155,20 +158,20 @@ export const MINI_CORE_CSS = `
 @media (prefers-color-scheme: dark) {
   .mini {
     --mini-void: #0f0f10; --mini-card: #131315; --mini-panel: #18181b; --mini-panel-2: #212124;
-    --mini-line: #2a2a2e; --mini-ink: #ededef; --mini-dim: #9a9aa3; --mini-faint: #64646c;
+    --mini-line: #2a2a2e; --mini-ink: #ededef; --mini-dim: #9a9aa3; --mini-faint: #8b8b94;
     --mini-accent: #4ade9b; --mini-red: #f0555f; --mini-amber: #ecc36b;
     --mini-shadow: 0 12px 40px rgba(0,0,0,.5);
   }
 }
 [data-theme="dark"] .mini, .mini[data-theme="dark"] {
   --mini-void: #0f0f10; --mini-card: #131315; --mini-panel: #18181b; --mini-panel-2: #212124;
-  --mini-line: #2a2a2e; --mini-ink: #ededef; --mini-dim: #9a9aa3; --mini-faint: #64646c;
+  --mini-line: #2a2a2e; --mini-ink: #ededef; --mini-dim: #9a9aa3; --mini-faint: #8b8b94;
   --mini-accent: #4ade9b; --mini-red: #f0555f; --mini-amber: #ecc36b;
   --mini-shadow: 0 12px 40px rgba(0,0,0,.5);
 }
 [data-theme="light"] .mini, .mini[data-theme="light"] {
   --mini-void: #ffffff; --mini-card: #fafafa; --mini-panel: #f4f4f5; --mini-panel-2: #ececee;
-  --mini-line: #e4e4e7; --mini-ink: #111113; --mini-dim: #686871; --mini-faint: #9b9ba3;
+  --mini-line: #e4e4e7; --mini-ink: #111113; --mini-dim: #686871; --mini-faint: #6e6e77;
   --mini-accent: #16a37a; --mini-red: #d64545; --mini-amber: #c98a12;
   --mini-shadow: 0 12px 40px rgba(0,0,0,.18);
 }
@@ -335,6 +338,7 @@ export const MINI_CORE_CSS = `
 .mini-body {
   flex: 1; overflow-y: auto; overflow-x: hidden; padding: 14px 12px;
   display: flex; flex-direction: column; gap: 10px;
+  scrollbar-width: thin; scrollbar-color: var(--mini-line) transparent;
 }
 .mini-row { max-width: 100%; overflow-wrap: anywhere; }
 .mini-row.me {
@@ -354,11 +358,6 @@ export const MINI_CORE_CSS = `
   align-self: stretch; color: var(--mini-dim); font-size: 11.5px;
   display: flex; align-items: center; flex-wrap: wrap; gap: 5px 7px; font-family: var(--mini-mono);
 }
-.mini-row.tool .mini-dot {
-  width: 5px; height: 5px; border-radius: 50%; background: var(--mini-faint); flex: none;
-}
-.mini-row.tool[data-state="running"] .mini-dot { background: var(--mini-accent); }
-.mini-row.tool[data-state="failed"] .mini-dot { background: var(--mini-red); }
 .mini-row.error {
   align-self: stretch; color: var(--mini-red); font-size: 12px;
   border: 1px solid color-mix(in srgb, var(--mini-red) 35%, transparent);
@@ -369,7 +368,6 @@ export const MINI_CORE_CSS = `
   border-radius: 8px; padding: 4px 9px; cursor: pointer; font: 600 11px/1 var(--mini-font);
   color: var(--mini-ink);
 }
-.mini-row.footer { color: var(--mini-faint); font-size: 11px; }
 /* A LINE THAT DID NOT GO (embed/src/panel/send-state.ts): the bubble stays, dimmed, and under it the
    reason and Retry; offline is a bar under the header, a 429 a countdown above the composer. */
 .mini-row.me[data-unsent] { opacity: .72; }
@@ -377,69 +375,9 @@ export const MINI_CORE_CSS = `
 .mini-unsent button { display: inline-block; margin: 0; }
 .mini-wait { padding: 7px 12px 0; font-size: 11.5px; color: var(--mini-dim); background: var(--mini-card); border-top: 1px solid var(--mini-line); }
 .mini-offline { color: var(--mini-ink); }
-/* The sponsor's links (components/SponsorLine.vue), which this shadow root would otherwise paint the
-   browser's own blue: a receipt reads as a receipt, and the underline waits for the pointer. */
-.mini-row.footer a { color: inherit; text-decoration: none; }
-.mini-row.footer a:hover { text-decoration: underline; }
-.mini-row.owner {
-  align-self: stretch; border-inline-start: 3px solid var(--mini-accent); padding-inline-start: 9px;
-}
-.mini-row.owner b { display: block; font-size: 10.5px; color: var(--mini-dim); font-weight: 600; }
 /* The bar takes what the line leaves, and never shrinks to a dot on a long download line. */
 .mini-bar { height: 3px; border-radius: 999px; background: var(--mini-panel-2); overflow: hidden; flex: 1 0 72px; }
 .mini-bar i { display: block; height: 100%; background: var(--mini-accent); transition: width .16s ease-out; }
-
-/* ── rendered markdown ────────────────────────────────────────────────────────────────────────── */
-.mini-md { font-size: 13px; line-height: 1.6; }
-.mini-md > :first-child { margin-top: 0; }
-.mini-md > :last-child { margin-bottom: 0; }
-.mini-md p { margin: 0 0 8px; }
-.mini-md h1, .mini-md h2, .mini-md h3, .mini-md h4 { margin: 14px 0 6px; font-size: 13.5px; font-weight: 650; }
-.mini-md ul, .mini-md ol { margin: 0 0 8px; padding-inline-start: 20px; }
-.mini-md li { margin: 2px 0; }
-/* LINKS ARE INK, NOT PAINT: the mint accent is 3.2:1 on white, so a link is the accent mixed toward the
-   ink (4.5:1 on every surface, both themes), or the workspace's own ink where a brand set one. */
-.mini-md a { color: var(--mini-accent-ink, color-mix(in srgb, var(--mini-accent) 70%, var(--mini-ink))); }
-.mini-md code {
-  font: 400 12px/1.4 var(--mini-mono); background: var(--mini-panel); border-radius: 5px; padding: 1px 4px;
-}
-.mini-md pre, .mini-md .md-code {
-  margin: 0 0 8px; padding: 9px 10px; background: var(--mini-panel); border-radius: 10px;
-  overflow-x: auto; max-height: 260px;
-}
-.mini-md pre code { background: transparent; padding: 0; font-size: 12px; white-space: pre; }
-/* CODE DOES NOT MIRROR. A snippet, a path and a six-word code read left to right in every language,
-   so they are bidi islands of their own rather than lines the panel's direction gets to reorder. */
-.mini-md pre, .mini-md code, .mini-pre {
-  direction: ltr; unicode-bidi: isolate; text-align: left;
-}
-.mini-md blockquote {
-  margin: 0 0 8px; padding-inline-start: 10px; border-inline-start: 2px solid var(--mini-line); color: var(--mini-dim);
-}
-.mini-md hr { border: 0; border-top: 1px solid var(--mini-line); margin: 12px 0; }
-.mini-md img { max-width: 100%; height: auto; border-radius: 8px; }
-.mini-md table { border-collapse: collapse; width: 100%; margin: 0 0 8px; font-size: 12px; display: block; overflow-x: auto; }
-.mini-md th, .mini-md td { border: 1px solid var(--mini-line); padding: 4px 7px; text-align: start; }
-.mini-md th { background: var(--mini-panel); font-weight: 600; }
-/* A TOOL CALL, DRAWN AS ONE — the same chip the app draws (src/style.css, .md-toolcall), because a
-   local model on the prompt-tool fallback writes its calls as JSON into the answer and the raw object
-   streams into the bubble before the final message replaces it. Both themes come free: every colour
-   here is a --mini-* token. The gear is a ::before, not an icon: the renderer returns a string. */
-.mini-md .md-toolcall {
-  display: inline-flex; align-items: baseline; gap: 5px; max-width: 100%; vertical-align: baseline;
-  font: 400 11.5px/1.5 var(--mini-mono); background: var(--mini-panel);
-  border: 1px solid var(--mini-line); border-radius: 8px; padding: 1px 7px; padding-inline-start: 5px;
-  white-space: nowrap; overflow: hidden;
-}
-.mini-md .md-toolcall::before { content: "⚙"; flex: none; color: var(--mini-faint); font-size: 10px; }
-.mini-md .md-toolcall-name { flex: none; color: var(--mini-ink); font-weight: 600; }
-/* The arguments are the half that gives: a long note ellipses rather than pushing the name out. */
-.mini-md .md-toolcall-args { min-width: 0; color: var(--mini-dim); overflow: hidden; text-overflow: ellipsis; }
-.mini-md .md-toolcall-count { flex: none; color: var(--mini-faint); }
-.mini-md .md-toolcall-typing { color: var(--mini-dim); }
-@media (prefers-reduced-motion: no-preference) {
-  .mini-md .md-toolcall-typing { animation: mini-pulse 1.4s ease-in-out infinite; }
-}
 
 /* ── the composer ─────────────────────────────────────────────────────────────────────────────── */
 .mini-composer {
@@ -526,14 +464,8 @@ export const MINI_CORE_CSS = `
   font: 500 12.5px/1.3 var(--mini-font);
 }
 .mini-starter:hover { border-color: var(--mini-accent, var(--mini-ink)); }
-.mini-hit {
-  border: 1px solid var(--mini-line); border-radius: var(--mini-r-md); padding: 9px 11px; background: transparent;
-  text-align: start; cursor: pointer; width: 100%; color: inherit; font: inherit;
-}
-.mini-hit:hover { border-color: var(--mini-accent); }
-.mini-hit b { display: block; font-weight: 600; }
-.mini-hit span { color: var(--mini-dim); font-size: 11.5px; }
 .mini-note { color: var(--mini-dim); font-size: 11px; }
+.mini-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 
 /* ── is the owner there, and how to reach this visitor ──────────────────────────── */
 /* The presence row wears the crawl bar's strip: one 11 px line on the card, under the header. */
@@ -544,21 +476,18 @@ export const MINI_CORE_CSS = `
 }
 .mini-presence-dot { width: 6px; height: 6px; border-radius: 999px; background: var(--mini-faint); flex: none; }
 .mini-presence[data-online] .mini-presence-dot { background: var(--mini-accent); }
-.mini-lead { border: 1px solid var(--mini-accent); border-radius: var(--mini-r-md); padding: 10px; display: flex; flex-wrap: wrap; gap: 8px; }
-.mini-lead > p { margin: 0; flex-basis: 100%; font-size: 12px; }
-.mini-lead-head { font-weight: 600; }
-.mini-lead-field {
-  flex: 1 1 100%; min-width: 0; padding: 7px 9px; border-radius: 10px; border: 1px solid var(--mini-line);
-  background: var(--mini-void); color: var(--mini-ink); font: inherit; font-size: 13px;
+.mini-presence button { border: 0; background: transparent; padding: 0; font: inherit; color: inherit; text-align: start; }
+.mini-presence button:enabled { cursor: pointer; text-decoration: underline; }
+
+/* A FINGER needs 40 px (2026-12-25): the same controls, with room around the same words. */
+@media (pointer: coarse) {
+  .mini-ask button, .mini-offer button, .mini-starter,
+  .mini-unsent button, .mini-row.error button, .mini-presence button:enabled, .mini-footer > button, .mini-input { min-height: 40px; }
+  .mini-send, .mini-stop, .mini-attach, .mini-pick-point, .mini-icon { width: 40px; height: 40px; }
+  .mini-input { padding-block: 9px; }
+  .mini-presence, .mini-footer { padding-block: 0; min-height: 34px; }
+  .mini-nudge-x { min-width: 40px; min-height: 40px; margin: -8px -10px; }
 }
-.mini-lead-error:empty { display: none; }
-.mini-lead-error { color: var(--mini-red); font-size: 11px; }
-.mini-lead button {
-  border: 1px solid var(--mini-line); background: transparent; color: var(--mini-ink);
-  border-radius: 10px; padding: 6px 12px; cursor: pointer; font: 600 12px/1.2 var(--mini-font);
-}
-.mini-lead button.yes { background: var(--mini-ink); color: var(--mini-void); border-color: var(--mini-ink); }
-.mini-lead button[disabled] { opacity: .55; cursor: default; }
 
 /* ── a phone: the panel is a sheet, the launcher stays out of the page's own buttons ──────────── */
 @media (max-width: 480px) {
@@ -592,12 +521,18 @@ export const MINI_CORE_CSS = `
     padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
   }
   /* One line under the header, whatever the language: the sentence ends in dots when it is longer. */
-  .mini-presence:not(.mini-offline) > span:last-child { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .mini-presence:not(.mini-offline) > :last-child { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   /* The end of the transcript is the end: a flick past it does not scroll the page underneath. */
   .mini-body { overscroll-behavior: contain; }
 }
 @media (prefers-reduced-motion: no-preference) {
   .mini-panel[data-open="1"] { animation: mini-rise .16s ease-out; }
+  .mini .mini-panel[data-still] { animation: none !important; }
+  /* AND GOES THE WAY IT CAME (2026-12-25). Only a browser that can hold 'display' back plays it; the others close at once. */
+  .mini-panel { transition: opacity .14s ease-in, transform .14s ease-in, display .14s allow-discrete; }
+  .mini-panel:not([data-open="1"]) { opacity: 0; transform: translateY(8px); pointer-events: none; }
+  /* Out of the column while it goes, or the launcher coming back would push it up on its way out. */
+  @media (min-width: 481px) { .mini:not([data-panel="drawer"]) .mini-panel:not([data-open="1"]) { position: absolute; bottom: 0; } }
   /* The drawer comes in from ITS OWN edge rather than up from the floor, and is skipped whole where
      motion is not welcome — the panel is simply there, which is the same panel. */
   .mini[data-panel="drawer"] .mini-panel[data-open="1"] { animation: mini-slide .18s ease-out; }
@@ -929,6 +864,9 @@ export const FEEDBACK_CSS = `
   font-weight: 400; border-color: var(--mini-accent); max-width: min(320px, calc(100vw - 32px));
 }
 .mini-launcher[data-picking] > span { white-space: normal; text-align: start; }
+/* The round launcher shows no words, so the way out was never said there (2026-12-25): while a round is up it is a pill. */
+.mini[data-launcher] .mini-launcher[data-picking] { width: auto; height: auto; min-height: 40px; padding: 9px 16px; flex-direction: row; }
+.mini[data-launcher] .mini-launcher[data-picking] > span:last-child { display: inline; writing-mode: horizontal-tb; }
 /* THE BUBBLE: the lead form's card, small, anchored to whatever was clicked. */
 .mini-bubble {
   position: fixed; z-index: 2; display: flex; flex-direction: column; gap: 7px;
@@ -965,4 +903,18 @@ export const FEEDBACK_CSS = `
 .mini-bubble button[disabled] { opacity: .55; cursor: default; }
 `;
 
-export const MINI_CSS = MINI_CORE_CSS + LOOKS_CSS + WIZARD_CSS + FEEDBACK_CSS;
+/** The two rows only the app's own widget draws (`MiniWidget.vue`): a tool's step and the sponsor's receipt. Not `e.js`'s to carry. */
+export const APP_ROWS_CSS = `
+.mini-row.tool .mini-dot {
+  width: 5px; height: 5px; border-radius: 50%; background: var(--mini-faint); flex: none;
+}
+.mini-row.tool[data-state="running"] .mini-dot { background: var(--mini-accent); }
+.mini-row.tool[data-state="failed"] .mini-dot { background: var(--mini-red); }
+.mini-row.footer { color: var(--mini-faint); font-size: 11px; }
+/* The sponsor's links (components/SponsorLine.vue), which this shadow root would otherwise paint the
+   browser's own blue: a receipt reads as a receipt, and the underline waits for the pointer. */
+.mini-row.footer a { color: inherit; text-decoration: none; }
+.mini-row.footer a:hover { text-decoration: underline; }
+`;
+
+export const MINI_CSS = MINI_CORE_CSS + APP_ROWS_CSS + MD_CSS + LOOKS_CSS + WIZARD_CSS + FEEDBACK_CSS;

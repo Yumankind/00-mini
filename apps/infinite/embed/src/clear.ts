@@ -112,6 +112,7 @@ export async function clearSiteMemory(memory: SiteMemory): Promise<string[]> {
       memory.session.removeItem(parkKey(memory.ref));
       // And a turn a page load cut, so a cleared conversation is not carried on by the next page.
       memory.session.removeItem(resumeKey(memory.ref));
+      if (memory.visitor?.appId) memory.session.removeItem(`infinite-agent:report:${memory.visitor.appId}`); // `report/caps.ts::reportDraftKey`
       cleared.push(t("this tab's conversation"));
     } catch {
       /* storage refused; nothing was parked there either */
@@ -130,7 +131,7 @@ export async function clearSiteMemory(memory: SiteMemory): Promise<string[]> {
   if (memory.brain) {
     try {
       await memory.brain.forget();
-      cleared.push(t("the local AI's notes"));
+      cleared.push(t("what this chat had noted"));
     } catch {
       /* nothing */
     }

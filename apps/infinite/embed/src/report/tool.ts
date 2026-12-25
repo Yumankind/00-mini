@@ -36,7 +36,18 @@ export type ToolCategory = "bug" | "question" | "other";
 
 /** What the visitor did with the card. */
 export type CardAnswer =
-  | { send: true; message: string; element: ElementDescriptor | null; pick: boolean; category?: ReportCategory }
+  | {
+      send: true;
+      message: string;
+      element: ElementDescriptor | null;
+      pick: boolean;
+      category?: ReportCategory;
+      /**
+       * How it ended (2026-12-25). The card said "Sending…" for ever, whatever happened. Filed: it goes, and whoever
+       * filed says so. Failed: it is the form again, words and all, with Retry, and the next answer is the promise.
+       */
+      done?(result: FeedbackOpenResult): Promise<CardAnswer> | null;
+    }
   | { send: false };
 
 export interface CardRequest {
@@ -54,6 +65,26 @@ export interface CardRequest {
   categories?: ReportCategory[];
   /** The kind chosen to start with, when there is a choice. */
   category?: ReportCategory;
+  /** The visitor pressed Stop: a card nobody has answered is a no. */
+  signal?: AbortSignal;
+  /** Put back after a page change: no window is opened for it and no cursor taken. */
+  quiet?: boolean;
+}
+
+/** The card, the filing, and the card again until it is filed or let go. The one road for the agent and the button. */
+export async function fileFromCard(
+  card: (request: CardRequest) => Promise<CardAnswer>,
+  request: CardRequest,
+  file: (answer: CardAnswer & { send: true }) => Promise<FeedbackOpenResult>,
+): Promise<FeedbackOpenResult> {
+  let answer = await card(request);
+  for (;;) {
+    if (!answer.send) return { filed: false, reason: "cancelled" };
+    const result = await file(answer).catch((): FeedbackOpenResult => ({ filed: false, reason: "not_sent" }));
+    const again = answer.done?.(result);
+    if (!again) return result;
+    answer = await again;
+  }
 }
 
 export interface ReportToolDeps {
@@ -99,7 +130,7 @@ export function reportProblemTool(deps: ReportToolDeps): Tool {
       },
     },
     tier: "confirm",
-    async run(args) {
+    async run(args, ctx) {
       const caps = deps.capabilities();
       if (!caps.available) return { output: toolAnswer({ filed: false, reason: "unavailable" }) };
       const summary = (typeof args.summary === "string" ? args.summary : "").trim().slice(0, SUMMARY_MAX);
@@ -108,27 +139,24 @@ export function reportProblemTool(deps: ReportToolDeps): Tool {
       const categories = allowedCategories(caps);
       const openedAt = (deps.now ?? Date.now)();
       const lib = caps.source === "library" ? deps.library() : null;
-      const answer = await deps.card({
+      const result = await fileFromCard(deps.card, {
         summary,
         picker: caps.picker,
         handOff: !!lib,
         pickFirst: args.pick === true && caps.picker,
         categories,
         category: categoryFor(args.category, categories),
-      });
-      if (!answer.send) return { output: toolAnswer({ filed: false, reason: "cancelled" }) };
-      const category = categoryFor(answer.category ?? args.category, categories);
-      let result: FeedbackOpenResult;
-      if (lib) {
+        signal: ctx.signal,
+      }, async (answer) => {
+        const category = categoryFor(answer.category ?? args.category, categories);
+        if (!lib) return deps.fileOwn({ message: answer.message, category, element: answer.element, openedAt });
         const opts: FeedbackOpenOptions = { message: answer.message, category, pick: answer.pick, trigger: "agent" };
         try {
-          result = toOpenResult(await lib(opts));
+          return toOpenResult(await lib(opts));
         } catch {
-          result = { filed: false, reason: "library_failed" };
+          return { filed: false, reason: "library_failed" };
         }
-      } else {
-        result = await deps.fileOwn({ message: answer.message, category, element: answer.element, openedAt });
-      }
+      });
       if (result.filed) deps.onFiled(result);
       return { output: toolAnswer(result) };
     },

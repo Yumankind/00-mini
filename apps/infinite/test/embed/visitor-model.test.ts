@@ -422,7 +422,7 @@ describe("a public form as fields", () => {
 
   it("draws what a visitor can answer, a picture picker only where the owner allows pictures, and the note for the rest", () => {
     const kinds = Object.fromEntries(formFields(TEMPLATE, true).map((f) => [f.id, f.kind]));
-    expect(kinds).toEqual({ name: "text", when: "datetime", chair: "select", photo: "upload", sig: "note", size: "select", colour: "note", fixed: "fixed" });
+    expect(kinds).toEqual({ name: "text", when: "datetime", chair: "select", photo: "upload", sig: "note", size: "select", colour: "color", fixed: "fixed" });
     expect(formFields(TEMPLATE, false).find((f) => f.id === "photo")!.kind).toBe("note");
   });
 

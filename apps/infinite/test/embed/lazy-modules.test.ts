@@ -287,8 +287,10 @@ describe("the module entries are the contract the seams expect", () => {
 
     const registry = await import("../../embed/src/entries/registry.js");
     expect(typeof registry.createRegistryClient).toBe("function");
-    // `panel/lead-seam.ts` reaches the same module for the lead form.
-    expect(typeof registry.renderLeadForm).toBe("function");
+    // `panel/lead-seam.ts` reaches the chat's module for the lead form, so a monitored-only site never fetches it.
+    expect("renderLeadForm" in registry).toBe(false);
+    const chat = await import("../../embed/src/entries/chat.js");
+    expect(typeof chat.renderLeadForm).toBe("function");
 
     // The sixth, 2026-09-12: the journey's batching loop, and only the loop.
     const telemetry = await import("../../embed/src/entries/telemetry.js");

@@ -14,3 +14,5 @@
 export { createBrain, threadFs } from "../brain-impl.js";
 export { pickLocalProvider, progressLine } from "../model-entry.js";
 export type { Brain, BrainOptions, BrainModule } from "../brain.js";
+/** The language, handed over by the loader (`modules.ts`). */
+export { applyTranslations as speak } from "../../../src/i18n/i18n.js";

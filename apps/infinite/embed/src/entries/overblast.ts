@@ -23,3 +23,5 @@ export { asRefusal, callDoor, doorUrl, readDoor, refusalSentence, workspaceRefus
 export type { OpenWorkspaceOptions, WorkspaceSession } from "../overblast/session.js";
 export type { WorkspaceDoor, WorkspaceRefusal } from "../overblast/wire.js";
 export type { TranscriptTurn, TurnJoiner } from "../overblast/transcript.js";
+/** The language, handed over by the loader (`modules.ts`). */
+export { applyTranslations as speak } from "../../../src/i18n/i18n.js";

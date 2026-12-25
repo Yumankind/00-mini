@@ -149,10 +149,19 @@ export function useModuleImporter(fn: ModuleImporter | null): void {
 
 /** One in-flight promise per URL: pressing the gear twice fetches the wizard once. */
 const cache = new Map<string, Promise<unknown>>();
+/** What is done with a module when it lands, once per module (`module-language.ts`). Set by the chat's own
+ *  entry, never imported here: the monitoring runner uses this file too and carries no words. */
+let greet: ((mod: unknown) => void) | null = null;
+const greeted = new Set<string>();
+
+export function greetModules(fn: ((mod: unknown) => void) | null): void {
+  greet = fn;
+}
 
 /** Forget what has been loaded — for tests, which swap the importer between cases. */
 export function resetModuleCache(): void {
   cache.clear();
+  greeted.clear();
 }
 
 /**
@@ -171,7 +180,12 @@ export async function loadModule<T>(
     cache.set(url, pending);
   }
   try {
-    return (await pending) as T;
+    const mod = (await pending) as T;
+    if (greet && !greeted.has(url)) {
+      greeted.add(url);
+      greet(mod);
+    }
+    return mod;
   } catch (err) {
     // A failed load is not remembered: the owner who opens the gear again after the network came
     // back gets a second attempt rather than the first failure for ever.

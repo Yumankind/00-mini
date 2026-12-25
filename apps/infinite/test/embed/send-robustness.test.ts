@@ -85,9 +85,9 @@ describe("the loader and the panel (source pins)", () => {
 
   it("asks nothing of a network brain while offline, and keeps the line as not sent", () => {
     expect(panel).toContain('if (!ready.ready && ready.reason === "offline") return { kind: "offline", wait: 0 };');
-    expect(panel).toContain("if (failed && !left) keepUnsent(mine, question, pic, failed);"); // a load-cut turn is not unsent (page-open.test.ts)
+    expect(panel).toContain("if (failed && !left) {\n          keepUnsent(mine, question, pic, failed);"); // a load-cut turn is not unsent (page-open.test.ts)
     // The waiting bubble goes: nobody answered, so nothing is drawn as an answer.
-    expect(panel.match(/bubble\.remove\(\);\n\s+return failure;/g)).toHaveLength(2);
+    expect(panel).toContain("if (!soFar()) bubble.remove();");
   });
 
   it("marks the line, says why, and offers Retry with the same words and picture", () => {
@@ -105,7 +105,7 @@ describe("the loader and the panel (source pins)", () => {
     expect(panel).toContain('window.addEventListener("offline", () => showOffline(true));');
     const online = panel.slice(panel.indexOf('window.addEventListener("online"'), panel.indexOf("const ask = async"));
     expect(online).toContain("showOffline(false);");
-    expect(online).toContain('for (const entry of unsent.filter((u) => u.kind !== "rate")) await resend(entry);');
+    expect(online).toContain('for (const entry of unsent.filter((u) => /^(off|net)/.test(u.kind))) await resend(entry);');
     expect(panel).toContain('t("You’re offline. We’ll send when you’re back.")');
   });
 

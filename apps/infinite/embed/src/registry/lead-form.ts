@@ -1,5 +1,5 @@
 /**
- * THE LEAD FORM ITSELF — and it is in `m/registry.js`, not in `e.js`.
+ * THE LEAD FORM ITSELF — and it is in `m/chat.js`, not in `e.js`.
  *
  * WHY HERE AND NOT IN THE PANEL. `e.js` is one script on every page load of every site running the
  * embed, and the whole product at level 0 is a site search. A lead form is none of that: it is three
@@ -75,6 +75,7 @@ export function leadHeading(): string {
 /** The line that says which of the three moments this is. `away` needs none — the row above said it. */
 export function leadNote(reason: LeadReason): string | null {
   if (reason === "no-reply") return t("No reply yet. Leave your details and the owner will get back to you.");
+  if (reason === "person") return t("Leave your details and a person will get back to you.");
   if (reason === "stuck") return t("I could not answer that one. Leave your details and a person will.");
   return null;
 }
@@ -132,6 +133,26 @@ export interface LeadFormOptions {
   translations: Record<string, string>;
 }
 
+/** The form's own sheet, in this lazy bundle and not in `e.js` (2026-12-25): the rows are drawn here and nowhere else. */
+export const LEAD_CSS = `
+.mini-lead { border: 1px solid var(--mini-accent); border-radius: var(--mini-r-md); padding: 10px; display: flex; flex-wrap: wrap; gap: 8px; }
+.mini-lead > p { margin: 0; flex-basis: 100%; font-size: 12px; }
+.mini-lead-head { font-weight: 600; }
+.mini-lead-field {
+  flex: 1 1 100%; min-width: 0; padding: 7px 9px; border-radius: 10px; border: 1px solid var(--mini-line);
+  background: var(--mini-void); color: var(--mini-ink); font: inherit; font-size: 13px;
+}
+.mini-lead-error:empty { display: none; }
+.mini-lead-error { color: var(--mini-red); font-size: 11px; }
+.mini-lead button {
+  border: 1px solid var(--mini-line); background: transparent; color: var(--mini-ink);
+  border-radius: 10px; padding: 6px 12px; cursor: pointer; font: 600 12px/1.2 var(--mini-font);
+}
+.mini-lead button.yes { background: var(--mini-ink); color: var(--mini-void); border-color: var(--mini-ink); }
+.mini-lead button[disabled] { opacity: .55; cursor: default; }
+@media (pointer: coarse) { .mini-lead button, .mini-lead-field { min-height: 40px; font-size: 16px; } .mini-lead button { font-size: 13px; } }
+`;
+
 const el = <K extends keyof HTMLElementTagNameMap>(
   tag: K,
   props: Partial<HTMLElementTagNameMap[K]> = {},
@@ -145,6 +166,7 @@ export function renderLeadForm(host: HTMLElement, opts: LeadFormOptions): void {
   applyTranslations(opts.translations, opts.language);
 
   const box = el("div", { className: "mini-lead" });
+  box.append(el("style", { textContent: LEAD_CSS }));
   box.append(el("p", { className: "mini-lead-head", textContent: leadHeading() }));
   const note = leadNote(opts.reason);
   if (note) box.append(el("p", { className: "mini-note", textContent: note }));
@@ -196,7 +218,7 @@ export function renderLeadForm(host: HTMLElement, opts: LeadFormOptions): void {
         // Said out loud: "never truncate silently" is the rule the clip exists under.
         if (result.clipped) box.append(el("p", { className: "mini-note", textContent: t("[earlier messages omitted]") }));
       })
-      .catch((err: unknown) => settle(String(err)));
+      .catch(() => settle(t("That did not go through. Try again.")));
   };
 
   send.addEventListener("click", submit);
@@ -212,6 +234,8 @@ export function renderLeadForm(host: HTMLElement, opts: LeadFormOptions): void {
     box.replaceChildren(el("p", { className: "mini-note", textContent: t("Nothing was sent.") }));
   });
 
+  // THE CURSOR STAYS WHERE IT IS (2026-12-25): the form comes by itself, seconds or minutes after a message, and taking
+  // the focus put the rest of the visitor's next sentence in "Your name" and a phone's keyboard over the answer.
+  // The panel moves it here only when the visitor pressed for the form (`panel.ts::showLead`).
   host.append(box);
-  name.focus();
 }

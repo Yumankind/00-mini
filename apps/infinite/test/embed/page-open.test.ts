@@ -252,6 +252,25 @@ describe("the resume note (panel/resume.ts)", () => {
     expect(takeResume("r", "/book", store, 10)).not.toBeNull();
   });
 
+  it("a visitor who went by themselves takes it to any page of the site", () => {
+    const store = memoryStore();
+    leaveResume("r", note(0, ""), store);
+    expect(takeResume("r", "/anything", store, 10)).toEqual(note(0, ""));
+    expect(continuation("how much?", "/two", "visitor: how much?", true)).toContain('The visitor went to /two before you had answered: "how much?". Answer that now.');
+    // They may have pressed Send on a request just before: never sent twice.
+    expect(continuation("q", "/two", "", true)).toContain("look at their requests before you send or change it again");
+  });
+
+  it("the page going, by any link, parks the question, what was typed, and opens nothing the visitor had closed", () => {
+    const gone = panelSource.slice(panelSource.indexOf('window.addEventListener("pagehide"'), panelSource.indexOf('window.addEventListener("pageshow"'));
+    expect(gone).toContain("draft: input.value");
+    expect(gone).toContain('leaveResume(deps.ref, { at: Date.now(), url: "", question: lastQuestion });');
+    expect(gone.indexOf("park(")).toBeLessThan(gone.indexOf("left = true;"));
+    expect(panelSource).toContain("if (resume.url) setOpen(true);");
+    const asked = panelSource.slice(panelSource.indexOf("    lastQuestion = question;\n"), panelSource.indexOf("// SENT BEFORE THE FIRST OPEN WAS READY"));
+    expect(asked).toContain("if (!left) park(deps.ref, { open, transcript });");
+  });
+
   it("is one per site: another ref's note is not this one's", () => {
     const store = memoryStore();
     leaveResume("other", note(0), store);
@@ -265,7 +284,7 @@ describe("the resume note (panel/resume.ts)", () => {
     const leaving = panelSource.slice(panelSource.indexOf("leaving: (url) => {"), panelSource.indexOf("repaint: paintStrings,"));
     expect(leaving).toContain("left = true;\n      setTimeout(() => (left = false), 5000);");
     expect(leaving.indexOf("left = true;")).toBeLessThan(leaving.indexOf("park(deps.ref"));
-    expect(panelSource).toContain("if (failed && !left) keepUnsent(mine, question, pic, failed);");
+    expect(panelSource).toContain("if (failed && !left) {\n          keepUnsent(mine, question, pic, failed);");
     expect(panelSource).toContain("if (!left) park(deps.ref, { open, transcript });");
     expect(panelSource).not.toMatch(/\n\s+if \(failed\) keepUnsent\(/);
   });
@@ -311,7 +330,7 @@ describe("the hidden continuation", () => {
 
   it("is never drawn or parked as a visitor line: it goes to the brain alone", () => {
     const block = panelSource.slice(panelSource.indexOf("const resume = takeResume("), panelSource.indexOf("  return {\n    open: () => setOpen(true),"));
-    expect(block).toContain('await answerWithBrain("", active, () => active.resume(resume.question, location.pathname, transcriptFor(1500).text));');
+    expect(block).toContain('await answerWithBrain("", active, () => active.resume(resume.question, location.pathname, transcriptFor(1500).text, !resume.url));');
     expect(block).not.toContain('say("me"');
     expect(block).not.toContain("ask(");
     expect(block).not.toContain('"visitor"');

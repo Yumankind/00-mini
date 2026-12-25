@@ -2,8 +2,8 @@
  * ONE NAVIGATION RULE FOR EVERY SCREEN OF THE WEBSITE CHAT. The rule, decided here and
  * drawn by `ui.ts::openSheet`:
  *
- *   · × ALWAYS CLOSES THE WHOLE CHAT, top right, on every screen. It never means back. What was half
- *     typed on the screen is dropped: × asks nothing.
+ *   · × ALWAYS CLOSES THE WHOLE CHAT, top right, on every screen. It never means back, and it asks nothing:
+ *     what was half typed is kept (2026-12-25), so the same form opened again has it.
  *   · Every sub-screen (the About sheet, Find my requests, a request's details, the menu, a form …) has
  *     "‹ Back" top left and its own name as the title. Back goes up EXACTLY ONE LEVEL (details → Find my
  *     requests → About → the chat) and keeps what was typed, so returning to the screen finds it there.
@@ -27,7 +27,7 @@ export interface NavStep {
 export function navStep(action: NavAction, hasParent: boolean): NavStep {
   if (action === "back") return { to: hasParent ? "parent" : "chat", draft: "keep" };
   if (action === "done") return { to: "chat", draft: "drop" };
-  return { to: "closed", draft: "drop" };
+  return { to: "closed", draft: "keep" };
 }
 
 /** Escape: Back while a screen is open, and the whole chat only from the chat. */

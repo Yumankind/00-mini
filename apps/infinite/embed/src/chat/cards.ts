@@ -23,7 +23,7 @@ export function renderCard(doc: CardDoc, card: Card): HTMLElement {
     if (text !== undefined) node.textContent = text;
     return node;
   };
-  const box = make("div", `mini-tcard mini-tcard-${card.kind}`);
+  const box = make("div", `mini-tcard mini-tcard-${card.kind}${card.done ? " mini-tcard-done" : ""}`);
   box.setAttribute("role", "group");
   box.setAttribute("aria-label", cardText(card));
   box.append(make("div", "mini-tcard-head", card.heading));

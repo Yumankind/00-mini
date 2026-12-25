@@ -13,6 +13,9 @@
  * holds the four facts and asks; this file answers. That is what makes the three triggers a test
  * rather than a screen somebody has to sit in front of for three minutes.
  *
+ * AND A FOURTH, WHICH THE VISITOR MAKES (2026-12-25): `person`. They asked for somebody, in so many words, so the
+ * form comes whatever was asked before, and it no longer says "I could not answer that one" under an answer.
+ *
  * WHAT IS IN THIS FILE AND WHAT IS NOT. This one is in `e.js`, so it carries only what the loader
  * genuinely needs: the decision, the presence line, the transcript that rides on EVERY owner message
  * (not only a lead), and the reading of a contact a MODEL produced. The form — its DOM, its
@@ -31,7 +34,7 @@ export interface LeadContact {
   phone?: string;
 }
 
-export type LeadReason = "away" | "no-reply" | "stuck";
+export type LeadReason = "away" | "no-reply" | "stuck" | "person";
 
 export interface LeadState {
   /** `capabilities.messages` AND `capabilities.leads`, and a registry to post to. */
@@ -46,6 +49,8 @@ export interface LeadState {
   waitedMs: number | null;
   /** The agent could not answer: the run errored, it refused, or the visitor asked for a person. */
   agentStuck: boolean;
+  /** The visitor asked for a person (`asksForPerson`): their own request, so it is answered every time. */
+  person?: boolean;
 }
 
 /**
@@ -57,7 +62,9 @@ export interface LeadState {
  * could not answer could not answer whoever is online.
  */
 export function leadPrompt(state: LeadState): LeadReason | null {
-  if (!state.allowed || state.asked || state.captured) return null;
+  if (!state.allowed || state.captured) return null;
+  if (state.person) return state.ownerOnline === false ? "away" : "person";
+  if (state.asked) return null;
   if (state.waitedMs !== null) {
     if (state.ownerOnline === false) return "away";
     if (state.ownerOnline === true && state.waitedMs >= LEAD_WAIT_MS) return "no-reply";
@@ -68,10 +75,13 @@ export function leadPrompt(state: LeadState): LeadReason | null {
 /**
  * The line under the header. `null` when this browser does not know — a row that guesses is worse
  * than no row, because "the owner is away" is a thing a visitor changes their plans over.
+ *
+ * `canLeave` is false where there is no form to leave anything in (the owner turned it off, or the details have
+ * gone already): the row then says the fact and promises nothing. Where it is true, the row opens the form.
  */
-export function presenceLine(ownerOnline: boolean | null): string | null {
+export function presenceLine(ownerOnline: boolean | null, canLeave = true): string | null {
   if (ownerOnline !== false) return null;
-  return t("The owner is away — leave your details and they will get back to you");
+  return canLeave ? t("The owner is away. Leave your details and they will get back to you") : t("The owner is away");
 }
 
 // ── the transcript that travels with EVERY owner message ────────────────────────────────────────
@@ -165,9 +175,12 @@ export function toContact(raw: unknown, maxField: number): LeadContact | undefin
  * "is this human written?", and a form nobody asked for is worse than no form.
  */
 export function asksForPerson(question: string): boolean {
-  const phrases = t(
+  // Two lists: the second is the other half of how people ask it (2026-12-25), and stays its own key.
+  const phrases = `${t(
     "talk to a human, talk to a person, speak to a human, speak to a person, speak to someone, contact a human, a real person, a real human, customer service, talk to the owner, speak to the owner, contact the owner",
-  );
+  )},${t(
+    "talk to someone, talk with a person, talk with a human, talk with someone, speak with a person, speak with a human, speak with someone, talk to your team, speak to your team, human agent, live agent",
+  )}`;
   const q = question.toLowerCase();
   return phrases
     .split(",")

@@ -438,7 +438,7 @@ export function createAgentRuntime(opts: AgentRuntimeOptionsExt): AgentRuntime {
         now,
       });
 
-      const history = resuming ? await sessions.load(sessionId) : [];
+      const history = resuming ? await sessions.load(sessionId) : (run.history ?? []);
       await sessions.appendUser(run.prompt);
       const messages: ChatMessage[] = [
         { role: "system", content: "" },

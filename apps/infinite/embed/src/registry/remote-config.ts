@@ -58,6 +58,9 @@ export interface RemoteSiteConfig {
  */
 export const SWR_MS = 24 * 60 * 60 * 1000;
 
+/** The settings request gives up after this and answers with the copy this browser holds, or none. */
+const SETTINGS_TIMEOUT_MS = 10_000;
+
 /**
  * Read the document, conditionally, and keep the copy.
  *
@@ -85,6 +88,8 @@ async function fetchRemote(input: RemoteConfigInput, held: CachedSiteConfig | nu
       method: "GET",
       mode: "cors",
       credentials: "omit",
+      // A line that hangs is a line that failed: without an end the chat was never drawn at all (2026-12-25).
+      ...(AbortSignal.timeout ? { signal: AbortSignal.timeout(SETTINGS_TIMEOUT_MS) } : {}),
       // `If-None-Match` is not CORS-safelisted, so this is a preflight; the route is documented as
       // answering one. A worker that does not is a worker that answers 200 with the whole document,
       // which costs a few hundred bytes and is not worth a second code path.

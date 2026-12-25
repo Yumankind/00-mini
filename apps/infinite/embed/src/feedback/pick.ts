@@ -379,7 +379,8 @@ function run(deps: PickDeps, first: PickEvent): PickHandle {
   const paint = (): void => {
     if (state.phase === "picking") {
       mountOverlay();
-      deps.hint(t("Click anything on the page · Esc to stop"));
+      // A phone has no click and no Esc key: there the pill itself is the way out (a tap on it ends the round).
+      deps.hint(window.matchMedia?.("(pointer: coarse)").matches ? t("Tap anything on the page · Tap here to stop") : t("Click anything on the page · Esc to stop"));
       return;
     }
     if (state.phase === "bubble") {

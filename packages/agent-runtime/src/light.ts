@@ -22,3 +22,4 @@ export type {
   Tool,
   ToolContext,
 } from "./api.js";
+export type { ChatMessage } from "@00/agent-models";

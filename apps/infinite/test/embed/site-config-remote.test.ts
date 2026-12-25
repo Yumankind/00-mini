@@ -127,3 +127,15 @@ describe("the precedence it takes", () => {
     expect(resolved.carrier).toBe("bundle");
   });
 });
+
+describe("a line that hangs", () => {
+  it("is given a time limit, so the chat is drawn from the copy this browser holds", async () => {
+    let signal: AbortSignal | null | undefined;
+    const answer = await loadRemoteSiteConfig(input((async (_url: string, init?: RequestInit) => {
+      signal = init?.signal;
+      throw new DOMException("timed out", "TimeoutError");
+    }) as unknown as typeof fetch));
+    expect(signal).toBeInstanceOf(AbortSignal);
+    expect(answer).toBeNull();
+  });
+});

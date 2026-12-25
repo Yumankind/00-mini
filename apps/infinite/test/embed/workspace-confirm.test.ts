@@ -87,6 +87,9 @@ function callingProvider(calls: ToolCall[]): ModelProvider & { seen: ChatRequest
   };
 }
 
+/** What was FILED: the reads the question is written from (`about.ts`) file nothing. */
+const filed = (posted: { path: string }[]): string[] => posted.map((p) => p.path).filter((p) => !p.startsWith("/tools/get_task") && p !== "/tools/list_menu_items" && !p.startsWith("/visitor/"));
+
 /** What the model read back for each call, by id. */
 function toolResults(provider: { seen: ChatRequest[] }): Record<string, string> {
   const out: Record<string, string> = {};
@@ -207,7 +210,7 @@ describe("create_todo and edit_task reach the visitor's card (the runtime, end t
   it("edit_task: the same card, worded as a change, and the press sends it", async () => {
     const r = await run([call("e1", "edit_task", { task_id: "tsk_1", title: "Haircut, Saturday" })]);
     expect(r.asked).toEqual([{ question: "Send this change to the team?", detail: "Haircut, Saturday" }]);
-    expect(r.posted.map((p) => p.path)).toEqual(["/tools/edit_task"]);
+    expect(filed(r.posted)).toEqual(["/tools/edit_task"]);
   });
 
   it("asks again for a second filing: a yes is never remembered", async () => {
@@ -229,7 +232,7 @@ describe("nothing is filed without the press", () => {
     const r = await run([call("c1", "create_todo", { title: "Haircut" }), call("e1", "edit_task", { task_id: "tsk_1", title: "Saturday" })], {
       press: (n) => n === 2,
     });
-    expect(r.posted.map((p) => p.path)).toEqual(["/tools/edit_task"]);
+    expect(filed(r.posted)).toEqual(["/tools/edit_task"]);
   });
 
   it("a brain with no panel to ask with refuses, and never runs the tool", async () => {
@@ -241,7 +244,7 @@ describe("nothing is filed without the press", () => {
   it("a call with nothing to show the visitor is refused without asking", async () => {
     const r = await run([call("c1", "create_todo", { template_id: "tpl_haircut" })]);
     expect(r.asked).toEqual([]);
-    expect(r.posted).toEqual([]);
+    expect(filed(r.posted)).toEqual([]);
     expect(r.results.c1).toMatch(/^Denied/);
   });
 

@@ -25,7 +25,7 @@ import { startersForPath } from "./suggest/by-path.js";
 import { ownScript, refFromSrc } from "./script-ref.js";
 import type { MonitorHandle, MonitorOptions } from "./monitor/run.js";
 import { createPanel, readParked, setSponsorFooter, type PanelHandle } from "./panel/panel.js";
-import type { HeardRefusal } from "./panel/send-state.js";
+import { filedWell, type HeardRefusal } from "./panel/send-state.js";
 import { hiddenOnPath } from "./panel/chrome.js";
 import { MINI_FONT_FAMILY } from "./panel/font.js";
 import { loadFaceFrames } from "./panel/avatar-seam.js";
@@ -46,7 +46,8 @@ import { cleanClaim, deepLinkQuestion, identityFromScript, mergeClaims, snippetA
 import { loadVisitorModule, type VisitorHandle } from "./visitor/seam.js";
 import type { Tool } from "@00/agent-runtime";
 import { createOwnerOutbox } from "./registry/send.js";
-import { BRAIN_MODULE, BRAND_MODULE, FACES_MODULE, FAILURES_MODULE, MONITOR_MODULE, PROMPTS_MODULE, REASSURE_MODULE, REPORT_MODULE, loadModule } from "./modules.js";
+import { BRAIN_MODULE, BRAND_MODULE, FACES_MODULE, FAILURES_MODULE, MONITOR_MODULE, PROMPTS_MODULE, REASSURE_MODULE, REPORT_MODULE, greetModules, loadModule } from "./modules.js";
+import { tellLanguage } from "./module-language.js";
 import { brandKey, brandSite, brandTheme, wearBrand, type WornBrand } from "./panel/brand-wear.js";
 import { loadChatModule } from "./panel/chat-seam.js";
 import type { ReportModule } from "./report/mount.js";
@@ -54,7 +55,7 @@ import type { FeedbackPageApi } from "./report/api.js";
 import type { ReassureModule } from "./reassure/model.js";
 import { faultToReassure } from "./journey/reassure-rule.js";
 import type { PromptsModule } from "./prompts/start.js";
-import { pollCadence, pollerFor } from "./registry/poll.js";
+import { pollCadence, pollerFor, SLOW_LOOK_MS, slowLookDue } from "./registry/poll.js";
 import { clipPage } from "./registry/leads.js";
 import { pointedAtLine } from "./feedback/prompt.js";
 import type { ElementDescriptor } from "./feedback/element.js";
@@ -101,6 +102,8 @@ export const LOCAL_AI_MODEL = LOCAL_AI_OFFER.model;
  */
 export const LOCAL_MODEL_MODULE = BRAIN_MODULE;
 const WELL_KNOWN = "/.well-known/infinite-agent.json";
+
+greetModules(tellLanguage);
 
 /** `m/failures.js` and `m/monitor.js`, as the loader reaches them. */
 interface FailuresModule {
@@ -577,6 +580,7 @@ export async function start(): Promise<EmbedHandle | null> {
     // The reply comes back to this device and nowhere else, so the poll starts the moment there is
     // something to wait for — and the first look is a PEEK, with no hold, so the item the visitor just
     // sent appears in their own conversation straight away (the wire's own client shape).
+    onAnswered: (ok) => panel?.settled?.(ok),
     onSent: () => {
       panel?.ownerMessageSent();
       poller.start();
@@ -656,9 +660,10 @@ export async function start(): Promise<EmbedHandle | null> {
       // new tab's first poll answers every team line there is.
       onTeamReply: (reply) => {
         const key = reply.id || `${reply.createdAt ?? ""}:${reply.text}`;
-        if (teamShown.has(key)) return;
+        const drawn = teamShown.has(key);
         teamShown.add(key);
-        panel?.ownerMessage(reply.text);
+        // Drawn by the history: only its files, which that door answers without a name, are still to come.
+        if (!drawn || reply.draw) panel?.ownerMessage(reply.text, reply.draw, drawn ? key : undefined);
       },
     },
   );
@@ -781,6 +786,8 @@ export async function start(): Promise<EmbedHandle | null> {
       heardRefusal = { code: refusal.code, at: Date.now(), ...(refusal.retryAfter ? { retryAfter: refusal.retryAfter } : {}) };
       return;
     }
+    // One question too long for the door is that question's trouble (2026-12-25): the brain stays for the next.
+    if (refusal.code === "too_large" && workspaceBrain) return panel?.useBrain(workspaceBrain, refusal.sentence);
     const said = refusalSaid === refusal.code;
     refusalSaid = refusal.code;
     panel?.useBrain(fallbackBrain(), said ? undefined : refusal.sentence);
@@ -814,6 +821,15 @@ export async function start(): Promise<EmbedHandle | null> {
       }
       workspaceSettled();
     }
+  };
+  /**
+   * A REPLY WHILE THE CHAT IS SHUT (2026-12-25): somebody who wrote, closed the chat and went on reading learned of the
+   * team's answer only by opening it again. One look a minute, with the window closed and the page in front, and
+   * never for a visitor who has written nothing: for them no request leaves at all.
+   */
+  let slowTimer: ReturnType<typeof setInterval> | undefined;
+  const slowLook = (): void => {
+    if (slowLookDue({ open: !!panel?.isOpen(), hidden: document.hidden, wrote: !!panel?.transcript.some((l) => l.who === "me") })) void poller.peek();
   };
   const openWorkspaceNow = async (): Promise<void> => {
     connection.set("connecting");
@@ -877,7 +893,11 @@ export async function start(): Promise<EmbedHandle | null> {
     if (panel?.isOpen()) {
       poller.start();
       void poller.peek();
-    } else peekDue = true;
+    } else {
+      peekDue = true;
+      slowLook();
+    }
+    slowTimer ??= setInterval(slowLook, SLOW_LOOK_MS);
     // The page's own questions, now that the workspace can make them — on an OPEN, never on a prefetch:
     // a generated set is a model call on the workspace's credits and a per-browser rate.
     if (panel?.isOpen()) openStarters();
@@ -894,12 +914,15 @@ export async function start(): Promise<EmbedHandle | null> {
       page,
       config,
       systemContext,
+      history: () => panel?.transcript ?? [],
       origin,
       askPermission: (req) => outbox.askPermission(req),
       confirm: visitorConfirm,
       onEvent: (event) => {
         if (event.type === "model_completed" && event.footer) setSponsorFooter(shadow, event.footer);
         panel?.onAgentEvent(event);
+        // Filed or changed by the agent's hand: the strip of requests is about it now.
+        if (filedWell(event)) visitor?.refreshRequests?.();
       },
     });
     // Held as THE brain of this visit: "clear memory" reaches its thread folder exactly as it reaches
@@ -912,11 +935,11 @@ export async function start(): Promise<EmbedHandle | null> {
   /** What the background registration also does: the opt-in visitor details, when the owner turned them on. */
   const prewarmOpts = () => ({ details: config.visitorDetails === true });
   /**
-   * ONE SENTENCE FOR A CHAT THAT DID NOT CONNECT. A cap names itself (the worker's words: trying again
-   * now will not help); everything else is the generic line, because Retry is the answer to it.
+   * ONE SENTENCE FOR A CHAT THAT DID NOT CONNECT. A cap names itself (trying again now will not help),
+   * in the visitor's words and not the worker's; everything else is the generic line: Retry is the answer.
    */
   const connectionFailed = (r: { code?: string; message?: string } | null): void => {
-    const said = r?.message && /limited/.test(r.code ?? "") ? r.message : t("That did not go through. Try again.");
+    const said = /limited/.test(r?.code ?? "") ? t("This chat is busy right now. Please try again later.") : t("That did not go through. Try again.");
     connection.set("failed", said);
     // A panel that does not draw the connection still says it, once, in the transcript.
     if (!connectionDrawn) panel?.useBrain(fallbackBrain(), said);
@@ -1028,6 +1051,7 @@ export async function start(): Promise<EmbedHandle | null> {
       page,
       config,
       systemContext,
+      history: () => panel?.transcript ?? [],
       origin,
       /**
        * `send_to_owner` is answered here: the panel asks the visitor, with their own words under the
@@ -1074,7 +1098,11 @@ export async function start(): Promise<EmbedHandle | null> {
        * it cleared so the panel can print that rather than a promise.
        */
       // Called only from a linked site's About sheet (the visitor module), the one place it is offered.
-      forgetMe: registry.forgetMe,
+      forgetMe: async () => {
+        const ok = await registry.forgetMe();
+        visitor?.forgotten?.();
+        return ok;
+      },
       clearMemory: () =>
         clearSiteMemory({
           index,

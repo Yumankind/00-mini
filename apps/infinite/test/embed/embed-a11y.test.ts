@@ -10,6 +10,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { FOCUSABLE, trapTarget } from "../../embed/src/visitor/a11y.js";
 import { contrastRatio } from "../../embed/src/visitor/brand-contrast.js";
+import { MD_CSS } from "../../src/mini/md-css.js";
 import { MINI_CORE_CSS } from "../../src/mini/mini-css.js";
 import { VISITOR_CSS } from "../../embed/src/visitor/ui.js";
 
@@ -80,7 +81,7 @@ describe("the panel's own rules", () => {
   });
 
   it("draws links and accent text as ink: the accent mixed toward the ink, or the brand's own ink", () => {
-    expect(MINI_CORE_CSS).toContain(".mini-md a { color: var(--mini-accent-ink, color-mix(in srgb, var(--mini-accent) 70%, var(--mini-ink))); }");
+    expect(MD_CSS).toContain(".mini-md a { color: var(--mini-accent-ink, color-mix(in srgb, var(--mini-accent) 70%, var(--mini-ink))); }");
     expect(VISITOR_CSS).toContain("--mv-ink-accent: var(--mini-accent-ink, color-mix(in srgb, var(--mini-accent) 70%, var(--mini-ink)));");
     // 70% of the mint toward the light ink is 4.5:1 on the panel's darkest light surface (sRGB mix).
     const mix = (a: string, b: string, t: number): string =>

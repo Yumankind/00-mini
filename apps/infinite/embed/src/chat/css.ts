@@ -13,7 +13,9 @@
  * edge hand pointer events back to every child of `.mini` (`.mini[data-pos] > *`), and a spotlight that
  * took them would be a sheet of glass over somebody's website.
  */
-export const CHAT_CSS = `
+import { MD_CSS } from "../../../src/mini/md-css.js";
+
+export const CHAT_CSS = `${MD_CSS}
 .mini-row[data-wait]::after {
   display: block; font-size: 12.5px;
   background: linear-gradient(90deg, var(--mini-dim) 30%, var(--mini-ink) 50%, var(--mini-dim) 70%) 0 0 / 250% 100%;
@@ -22,6 +24,23 @@ export const CHAT_CSS = `
 }
 .mini-row[data-wait] .mini-md:not(:empty) { margin-bottom: 4px; }
 @keyframes mini-shimmer { from { background-position: 100% 0 } to { background-position: 0 0 } }
+
+/* CODE IN AN ANSWER (2026-12-25). The renderer writes a head with the language and a Copy button; the app's own
+   sheet dressed it and the chat's never did. Only the text scrolls, so there is one scrollbar and not two. */
+.mini-md .md-code { padding: 0; overflow: hidden; max-height: none; border: 1px solid var(--mini-line); }
+.mini-md .md-code-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 4px 6px 4px 10px; border-bottom: 1px solid var(--mini-line); direction: ltr;
+}
+.mini-md .md-lang { font: 400 11px/1.4 var(--mini-mono); color: var(--mini-dim); }
+.mini-md .md-copy {
+  border: 0; background: transparent; color: var(--mini-dim); cursor: pointer; border-radius: 7px;
+  padding: 5px 8px; font: 600 11.5px/1.2 var(--mini-font); white-space: nowrap;
+}
+.mini-md .md-copy:hover { background: var(--mini-panel-2); color: var(--mini-ink); }
+.mini-md .md-code pre { margin: 0; background: transparent; border-radius: 0; }
+.mini-md pre { scrollbar-width: thin; scrollbar-color: var(--mini-line) transparent; }
+@media (pointer: coarse) { .mini-md .md-copy { padding: 9px 10px; } }
 
 .mini-conn {
   display: flex; align-items: center; gap: 8px; padding: 7px 12px; font-size: 12px;
@@ -42,13 +61,31 @@ export const CHAT_CSS = `
   align-self: stretch; border: 1px solid var(--mini-line); border-radius: var(--mini-r-md);
   background: var(--mini-card); padding: 10px 12px; display: flex; flex-direction: column; gap: 6px;
 }
+@media (prefers-reduced-motion: no-preference) {
+  .mini-row[data-in], .mini-ask[data-in] { animation: mini-say .22s cubic-bezier(.2, .8, .2, 1); }
+  .mini-row.me[data-in] { transform-origin: 100% 100%; animation: mini-send .24s cubic-bezier(.2, 1.1, .3, 1); }
+  [dir="rtl"] .mini-row.me[data-in] { transform-origin: 0 100%; }
+  .mini-tcard[data-in] { animation: mini-card .3s cubic-bezier(.2, 1.1, .3, 1); }
+  .mini-tcard-done[data-in] .mini-tcard-head::before { animation: mini-tick .42s .12s cubic-bezier(.2, 1.6, .4, 1) backwards; }
+  .mini-tcard[data-in] .mini-tcard-row { animation: mini-say .24s ease-out backwards; }
+  .mini-tcard[data-in] .mini-tcard-row:nth-child(2) { animation-delay: .04s; }
+  .mini-tcard[data-in] .mini-tcard-row:nth-child(3) { animation-delay: .08s; }
+  .mini-tcard[data-in] .mini-tcard-row:nth-child(n+4) { animation-delay: .12s; }
+  .mini button, .mini-tcard-link, .mini-promo-go { transition: transform .1s ease-out, background-color .12s ease-out, opacity .12s ease-out; }
+  .mini button:not(:disabled):active, .mini-tcard-link:active, .mini-promo-go:active { transform: scale(.96); }
+}
+@keyframes mini-say { from { transform: translateY(8px); opacity: 0 } }
+@keyframes mini-send { from { transform: translateY(12px) scale(.94); opacity: 0 } }
+@keyframes mini-tick { from { transform: scale(0); opacity: 0 } }
+@keyframes mini-card { from { transform: translateY(10px) scale(.98); opacity: 0 } }
 .mini-tcard-head { font: 600 10.5px/1.3 var(--mini-font); letter-spacing: .04em; text-transform: uppercase; color: var(--mini-dim); }
+.mini-tcard-done .mini-tcard-head::before { content: "✓"; display: inline-grid; place-items: center; width: 15px; height: 15px; margin-inline-end: 6px; border-radius: 50%; background: var(--mini-accent); color: var(--mini-void); font: 700 10px/1 var(--mini-font); }
 .mini-tcard-title { font-weight: 600; font-size: 13.5px; }
 .mini-tcard-rows { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
 .mini-tcard-row { display: flex; justify-content: space-between; gap: 12px; padding: 5px 0; border-top: 1px solid var(--mini-line); font-size: 12.5px; }
 .mini-tcard-row:first-child { border-top: 0; }
 .mini-tcard-label { min-width: 0; overflow-wrap: anywhere; }
-.mini-tcard-value { flex: none; font-variant-numeric: tabular-nums; color: var(--mini-ink); font-weight: 600; }
+.mini-tcard-value { flex: 0 1 auto; max-width: 62%; text-align: end; font-variant-numeric: tabular-nums; color: var(--mini-ink); font-weight: 600; }
 .mini-tcard-more, .mini-tcard-note { margin: 0; font-size: 11.5px; color: var(--mini-dim); }
 .mini-tcard-link {
   align-self: flex-start; margin-top: 2px; padding: 7px 14px; border-radius: var(--mini-pill);

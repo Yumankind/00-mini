@@ -62,7 +62,7 @@ describe("clearSiteMemory", () => {
       "8 pages of this site",
       "this tab's conversation",
       "the pages it had read into memory",
-      "the local AI's notes",
+      "what this chat had noted",
     ]);
   });
 

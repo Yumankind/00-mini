@@ -24,7 +24,7 @@
  * model, and the panel says it once.
  */
 
-import { t } from "../../../src/i18n/i18n.js";
+import { currentLanguage, t } from "../../../src/i18n/i18n.js";
 
 /**
  * THE ONE LINE FOR EVERY WAY A WORKSPACE CAN BE UNABLE TO ANSWER: out of credits, spending locked,
@@ -123,7 +123,7 @@ export function workspaceRefusalLine(code: string): string | null {
     case "link_revoked":
       return t("This site is no longer connected to a workspace, so I am answering from its own pages.");
     case "too_large":
-      return t("This conversation has grown longer than the workspace brain takes. Ask again in a sentence or two.");
+      return t("This conversation is too long to go on with. Ask again in a sentence or two.");
     // AN ORDER THE BUSINESS'S PRICE LIST CANNOT PRICE: its lines are in two currencies,
     // or the price list names none. Nothing was filed, and the visitor's way on is the chat, where a
     // person can price it. Not the quiet line: the workspace answered, and "working from the site's
@@ -143,6 +143,80 @@ export function workspaceRefusalLine(code: string): string | null {
  */
 export function refusalSentence(answer: DoorAnswer): string {
   return workspaceRefusalLine(refusalCode(answer.body)) ?? WORKSPACE_QUIET();
+}
+
+/**
+ * WHAT WENT WRONG WITH A REQUEST, in words a customer can act on (2026-12-25). A form, a basket or a filing that is
+ * refused is not "the workspace being quiet": the time is taken, an answer is missing, it is already paid. Until
+ * now every one of those read "The workspace cannot answer just now", under a form somebody had just filled in.
+ * null for a code that is not about the request.
+ */
+export function requestRefusalLine(code: string): string | null {
+  switch (code) {
+    case "AVAILABILITY_CONFLICT":
+    case "ASSET_CONFLICT":
+    case "changed_since":
+      return t("That time is not free any more. Please choose another time.");
+    case "OUT_OF_HOURS":
+      return t("That is outside the opening hours. Please choose another time.");
+    case "TIMING":
+    case "date_in_past":
+      return t("That date or time does not work. Please choose another one.");
+    case "TEMPLATE_VALIDATION":
+      return t("One of the answers needs another look, so nothing was sent.");
+    case "resource_unavailable":
+    case "unavailable_choice":
+    case "nobody":
+    case "too_many_people":
+      return t("That choice is not available. Please pick another one.");
+    case "resource_required":
+      return t("Choose what to book first.");
+    case "AVAILABILITY_UNKNOWN":
+    case "calendar_unavailable":
+      return t("The calendar cannot be checked right now. Write the time you want in the chat, and the team will confirm it.");
+    case "bad_email":
+      return t("That email address does not look right.");
+    case "already_paid":
+      return t("This is already paid.");
+    case "nothing_to_pay":
+      return t("There is nothing to pay right now.");
+    case "payment_unavailable":
+      return t("Paying online is not possible right now. The team will tell you how to pay.");
+    case "catalog_ordering_disabled":
+      return t("Orders are not taken here. Write what you would like in the chat, and the team will help.");
+    case "template_archived":
+      return t("This form is not offered any more.");
+    case "task_payment_locked":
+    case "agent_work_locked":
+    case "task_not_open":
+    case "task_archived":
+    case "feedback_read_only":
+      return t("This can no longer be changed here. Write in the chat, and the team will help.");
+    default:
+      return null;
+  }
+}
+
+/** The codes whose own sentence was written for the customer (`visitor-tasks.ts`): which answer, which item, when. */
+const FOR_CUSTOMERS = new Set(["TEMPLATE_VALIDATION", "OUT_OF_HOURS", "AVAILABILITY_CONFLICT", "too_many_people"]);
+
+/** The worker's sentence for the customer, or "": never for a code that is the owner's to read. */
+export function wordedForCustomers(body: Record<string, unknown>): string {
+  const code = refusalCode(body);
+  return FOR_CUSTOMERS.has(code) || (code === "PRICING" && body.pricing === "item_unavailable") ? refusalDetail(body) : "";
+}
+
+/**
+ * The sentence for a refused form, basket, payment or filing. The caps and the check keep their lines; anything
+ * that would have been the quiet line (an outage, a server's own trouble, a code nobody here knows) says the one
+ * thing that is true and useful: it was not sent. The worker's detail is English, so it joins an English chat only.
+ */
+export function requestSentence(answer: DoorAnswer): string {
+  const code = refusalCode(answer.body);
+  const line = workspaceRefusalLine(code);
+  if (line && line !== WORKSPACE_QUIET() && !wordedForCustomers(answer.body)) return line;
+  const own = currentLanguage() === null ? wordedForCustomers(answer.body) : "";
+  return own || requestRefusalLine(code) || (code === "PRICING" && line) || t("That did not go through, and nothing was sent. Please try again, or write it in the chat.");
 }
 
 /** A body that is not JSON is an empty object: every caller reads named fields and nothing else. */

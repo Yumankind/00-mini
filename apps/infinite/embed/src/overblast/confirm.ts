@@ -28,6 +28,7 @@
  */
 
 import { t, tn } from "../../../src/i18n/i18n.js";
+import { changeLines, isId, plainValue } from "./about.js";
 
 /**
  * The workspace tools that file something, and are therefore asked about first. Held as a list rather than
@@ -51,20 +52,11 @@ type Rec = Record<string, unknown>;
 const rec = (v: unknown): Rec | null => (v && typeof v === "object" && !Array.isArray(v) ? (v as Rec) : null);
 const str = (v: unknown): string => (typeof v === "string" ? v.replace(/\s+/g, " ").trim() : "");
 
-const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/;
-
-/** One answer as the visitor would recognise it: a time in their locale, a number, or the words. */
+/** One answer as the visitor would recognise it: a time in their locale, a number, or the words. Never an id. */
 function shown(v: unknown, locale?: string): string {
   if (typeof v === "number" && Number.isFinite(v)) return String(v);
   const s = str(v);
-  if (!ISO.test(s)) return s;
-  const at = new Date(s);
-  if (Number.isNaN(at.getTime())) return s;
-  try {
-    return new Intl.DateTimeFormat(locale, { weekday: "short", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }).format(at);
-  } catch {
-    return s;
-  }
+  return isId(s) ? "" : plainValue(s, locale);
 }
 
 /**
@@ -87,26 +79,29 @@ function answers(data: unknown, locale?: string): string[] {
   return out;
 }
 
+/** The question itself. */
+function questionFor(name: string, args: Rec): string {
+  if (name === "request_task_edit" && args.action === "cancel") return t("Ask the team to cancel this?");
+  if (name !== "create_todo") return t("Send this change to the team?");
+  return Array.isArray(args.pricing_items) && args.pricing_items.length ? t("Send this order to the team?") : t("Send this request to the team?");
+}
+
 /**
  * WHAT THE CARD SAYS for one call, or null when there is nothing to show the visitor (and so nothing they
  * could be asked about). Exported for its test.
  */
 export function confirmCopy(name: string, args: Rec, locale?: string): { question: string; detail: string } | null {
   if (!isWorkspaceConfirmTool(name)) return null;
-  const parts = [str(args.title), str(args.description), ...answers(args.template_data, locale)];
-  let question: string;
+  const parts = [str(args.title), str(args.description), ...changeLines(args, locale), ...answers(args.template_data, locale)];
   if (name === "create_todo") {
     const lines = Array.isArray(args.pricing_items) ? args.pricing_items.length : 0;
     if (lines) parts.push(tn(lines, "{n} item", "{n} items"));
     // The address the request comes back to is the visitor's own, and it leaves with the request.
     parts.push(str(args.email));
-    question = lines ? t("Send this order to the team?") : t("Send this request to the team?");
-  } else {
-    question = t("Send this change to the team?");
   }
   const detail = parts.filter(Boolean).join(" · ");
   if (!detail) return null;
-  return { question, detail: detail.length > DETAIL_MAX ? `${detail.slice(0, DETAIL_MAX - 1)}…` : detail };
+  return { question: questionFor(name, args), detail: detail.length > DETAIL_MAX ? `${detail.slice(0, DETAIL_MAX - 1)}…` : detail };
 }
 
 /** The panel's confirm, as the loader lends it: resolves true only on the visitor's press. */
@@ -121,11 +116,16 @@ export async function askWorkspaceCall(
   req: { name: string; args: Rec },
   confirm: VisitorConfirm | undefined,
   locale?: string,
+  about?: (args: Rec) => Promise<string | null>,
 ): Promise<{ allowed: boolean }> {
-  const copy = confirm ? confirmCopy(req.name, req.args ?? {}, locale) : null;
-  if (!confirm || !copy) return { allowed: false };
+  if (!confirm) return { allowed: false };
+  // What the business says about the ids in the call (`about.ts`): names, prices, the total, the questions.
+  const known = about ? await about(req.args ?? {}).catch(() => null) : null;
+  const copy = confirmCopy(req.name, req.args ?? {}, locale);
+  const detail = known || copy?.detail;
+  if (!detail) return { allowed: false };
   try {
-    return { allowed: (await confirm(copy.question, copy.detail)) === true };
+    return { allowed: (await confirm(questionFor(req.name, req.args ?? {}), detail)) === true };
   } catch {
     return { allowed: false };
   }

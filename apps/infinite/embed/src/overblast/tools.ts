@@ -28,8 +28,9 @@
  */
 
 import type { Tool } from "@00/agent-runtime";
-import { asRefusal, callDoor, readDoor, type WorkspaceDoor, type WorkspaceRefusal } from "./wire.js";
+import { asRefusal, callDoor, readDoor, refusalDetail, requestSentence, wordedForCustomers, type WorkspaceDoor, type WorkspaceRefusal } from "./wire.js";
 import { isEmbedTool } from "../tools/allowlist.js";
+import { aboutCall } from "./about.js";
 import { isWorkspaceConfirmTool } from "./confirm.js";
 
 export type WorkspaceToolKind = "knowledge" | "tasks";
@@ -76,6 +77,9 @@ export async function fetchWorkspaceTools(door: WorkspaceDoor): Promise<Workspac
   return answer.body.tools.map(toToolSpec).filter((spec): spec is WorkspaceToolSpec => spec !== null);
 }
 
+/** A workspace tool, and what its question to the visitor says when it files something. */
+export type WorkspaceTool = Tool & { about?: (args: Record<string, unknown>) => Promise<string | null> };
+
 export interface WorkspaceToolOptions {
   door: WorkspaceDoor;
   /** `capabilities.workspace`: with it off the two knowledge tools are NOT REGISTERED (§OB3). */
@@ -94,11 +98,16 @@ export interface WorkspaceToolOptions {
  * whichever surface asked. A refusal is the visitor's sentence with `isError`, so the model says the
  * true thing rather than inventing a booking nobody took.
  */
-function resultOf(status: number, body: Record<string, unknown>, onRefusal?: (r: WorkspaceRefusal) => void): { output: string; isError?: boolean } {
+function resultOf(kind: WorkspaceToolSpec["kind"], status: number, body: Record<string, unknown>, onRefusal?: (r: WorkspaceRefusal) => void): { output: string; isError?: boolean } {
   if (status === 200 || status === 201 || status === 204) return { output: JSON.stringify(body) };
   const refusal = asRefusal({ status, body }, "tools");
   onRefusal?.(refusal);
-  return { output: refusal.sentence, isError: true };
+  if (kind !== "tasks") return { output: refusal.sentence, isError: true };
+  // A request's refusal says what is wrong with the request (`requestSentence`), and the model also reads the detail
+  // written for customers (which answer, which item, when it opens), to say it in the visitor's language.
+  const said = requestSentence({ status, body });
+  const detail = wordedForCustomers(body);
+  return { output: detail && detail !== said ? `${said} (${detail})` : said, isError: true };
 }
 
 /**
@@ -108,14 +117,16 @@ function resultOf(status: number, body: Record<string, unknown>, onRefusal?: (r:
  * registered, so the model cannot see it, cannot reach for it, and is never told about a door that
  * would refuse it.
  */
-export function buildWorkspaceTools(specs: WorkspaceToolSpec[], opts: WorkspaceToolOptions): Tool[] {
+export function buildWorkspaceTools(specs: WorkspaceToolSpec[], opts: WorkspaceToolOptions): WorkspaceTool[] {
   const wanted = specs.filter((spec) => (spec.kind === "knowledge" ? opts.knowledge : opts.tasks));
   return wanted.map((spec) => ({
     schema: { name: spec.name, description: spec.description, parameters: spec.parameters },
     tier: isWorkspaceConfirmTool(spec.name) ? ("confirm" as const) : ("safe" as const),
+    // What the visitor's yes is asked over (`about.ts`); the brain hands it to the question, the model never sees it.
+    ...(isWorkspaceConfirmTool(spec.name) ? { about: (args: Record<string, unknown>) => aboutCall(opts.door, spec.name, args) } : {}),
     async run(args: Record<string, unknown>) {
       const answer = await callDoor(opts.door, "POST", `/tools/${encodeURIComponent(spec.name)}`, args ?? {});
-      return resultOf(answer.status, answer.body, opts.onRefusal);
+      return resultOf(spec.kind, answer.status, answer.body, opts.onRefusal);
     },
   }));
 }
